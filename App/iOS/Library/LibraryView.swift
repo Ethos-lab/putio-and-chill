@@ -98,6 +98,8 @@ struct LibraryView: View {
                     }
                 }
             }
+            // Full width even when only the sign-in card shows (the grid usually stretches it).
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Metrics.gutter(sizeClass))
             .padding(.top, 12)
             .padding(.bottom, 120)
