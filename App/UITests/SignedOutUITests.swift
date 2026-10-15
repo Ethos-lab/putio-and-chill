@@ -39,10 +39,16 @@ final class SignedOutUITests: XCTestCase {
         let app = launch("title")
         let signIn = app.buttons["sign-in-to-play"]
         XCTAssertTrue(signIn.waitForExistence(timeout: 30), "where Play would be, the page offers sign-in")
-        XCTAssertTrue(app.buttons["Add to My List"].exists, "My List works without an account")
         XCTAssertFalse(app.descendants(matching: .any)["not-in-putio"].exists)
-        app.buttons["Add to My List"].tap()
-        XCTAssertTrue(app.buttons["Remove from My List"].waitForExistence(timeout: 5))
+        // My List works without an account (and is kept between runs, so the title may already be on it).
+        let add = app.buttons["Add to My List"], remove = app.buttons["Remove from My List"]
+        XCTAssertTrue(add.exists || remove.exists, "My List works without an account")
+        if remove.exists {
+            remove.tap()
+            XCTAssertTrue(add.waitForExistence(timeout: 5))
+        }
+        add.tap()
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
         shot("signed-out-title")
     }
 
