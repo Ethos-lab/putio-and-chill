@@ -1,0 +1,9 @@
+Build 42
+
+Subtitles over AirPlay on non-Apple TVs (onn, Roku, LG, Samsung)
+• Turning on a subtitle while AirPlaying no longer gives up on TVs that are slow to reload the video. Before, the app switched back after 8 seconds and showed "The TV couldn't load this subtitle"; now the TV gets time to start.
+• The subtitle is switched on before the TV loads the video, so the TV reloads once instead of twice.
+• The app no longer flips the TV back and forth between streams while it reloads.
+• If a subtitle stream fails on the TV, the movie goes back to playing without it. Before, it could stop loading on the TV.
+
+Please try: AirPlay a movie to the onn TV, turn on a put.io subtitle and wait up to a minute without touching anything. Then try an OpenSubtitles one. If it still fails, note the time so the log can be matched.
