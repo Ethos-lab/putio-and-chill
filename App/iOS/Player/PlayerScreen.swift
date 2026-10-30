@@ -204,7 +204,7 @@ final class PlayerCoordinator {
                     BuiltInPlayer.log.notice("file \(self.request.file.id): playing with \(self.engine.kind.rawValue)")
                     plan?.succeeded(engine.kind)
                 }
-            } else {
+            } else if !airPlaySubtitles.handlesFailures {
                 waitedForReady += 1
             }
             // Apple's player not playing after 20 s: if put.io says the format needs converting, that's why.
@@ -212,7 +212,7 @@ final class PlayerCoordinator {
             if engine.kind == .apple, waitedForReady == 20, plan != nil {
                 stuck = await app.conversions.needsConversion(fileID: request.file.id)
             }
-            if status.isFailed || stuck || (status != .ready && waitedForReady >= 60) {
+            if !airPlaySubtitles.handlesFailures, status.isFailed || stuck || (status != .ready && waitedForReady >= 60) {
                 waitedForReady = 0
                 await handleUnplayable()
             }

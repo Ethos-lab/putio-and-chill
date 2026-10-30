@@ -176,3 +176,42 @@ import Testing
         #expect(LocalNetworkAddress.isPrivate("10.0.0.2"))
     }
 }
+
+@Suite struct ReceiverWatchTests {
+    /// Feeds one tick a second; returns the tick (1-based) that called the receiver stuck, or nil.
+    private func stuckAt(_ positions: [Double], airPlay: Bool = true, playing: Bool = true,
+                         buffering: (Int) -> Bool = { _ in false }) -> Int? {
+        var watch = ReceiverWatch()
+        for (index, position) in positions.enumerated()
+        where watch.tick(position: position, airPlay: airPlay, playing: playing, buffering: buffering(index)) {
+            return index + 1
+        }
+        return nil
+    }
+
+    @Test func aSlowStartIsNotAFailure() {
+        // The TV reloads put.io's stream at the position: 30 s without movement, then it plays.
+        let positions = Array(repeating: 968.0, count: 30) + (1...20).map { 968 + Double($0) }
+        #expect(stuckAt(positions) == nil)
+    }
+
+    @Test func aReceiverThatNeverStartsIsStuck() {
+        #expect(stuckAt(Array(repeating: 968, count: 60)) == ReceiverWatch.startLimit + 1)
+    }
+
+    @Test func aReceiverThatFreezesAfterPlayingIsStuck() {
+        let positions = (0..<5).map { 100 + Double($0) } + Array(repeating: 104.0, count: 30)
+        #expect(stuckAt(positions) == 5 + ReceiverWatch.stallLimit)
+    }
+
+    @Test func bufferingAfterTheStartIsLeftAlone() {
+        let positions = (0..<5).map { 100 + Double($0) } + Array(repeating: 104.0, count: 30)
+        #expect(stuckAt(positions, buffering: { $0 >= 5 }) == nil)
+    }
+
+    @Test func pausedOrNotOnAirPlayNeverCounts() {
+        let frozen = Array(repeating: 50.0, count: 120)
+        #expect(stuckAt(frozen, playing: false) == nil)
+        #expect(stuckAt(frozen, airPlay: false) == nil)
+    }
+}

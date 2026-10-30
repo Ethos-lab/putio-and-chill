@@ -1,5 +1,6 @@
 import AMDBKit
 import AVKit
+import os
 import UIKit
 
 /// A view whose backing layer is the AVPlayerLayer.
@@ -22,6 +23,8 @@ final class AVPlayerBackend: PlayerBackend {
     private var audioGroup: AVMediaSelectionGroup?
     private var audioOptions: [AVMediaSelectionOption] = []
     private var routeObserver: NSObjectProtocol?
+    private var errorLogObserver: NSObjectProtocol?
+    private static let airPlayLog = Logger(subsystem: "app.amdb", category: "airplay")
     /// The audio track to pick again once a replaced stream is ready.
     private var pendingAudioIndex: Int?
 
@@ -73,6 +76,8 @@ final class AVPlayerBackend: PlayerBackend {
         itemObservations.forEach { $0.invalidate() }
         if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
         routeObserver = nil
+        if let errorLogObserver { NotificationCenter.default.removeObserver(errorLogObserver) }
+        errorLogObserver = nil
         engine = nil
     }
 
@@ -98,7 +103,8 @@ final class AVPlayerBackend: PlayerBackend {
     }
 
     func selectAudio(id: String) {
-        guard let index = Int(id), audioOptions.indices.contains(index), let audioGroup, let item = player.currentItem else { return }
+        guard let index = Int(id), audioOptions.indices.contains(index), let audioGroup, let item = player.currentItem,
+              item.currentMediaSelection.selectedMediaOption(in: audioGroup) != audioOptions[index] else { return }
         item.select(audioOptions[index], in: audioGroup)
     }
 
@@ -127,7 +133,7 @@ final class AVPlayerBackend: PlayerBackend {
         if let audioLanguage, let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
            let index = LanguageMatcher.bestIndex(available: group.options.map { $0.extendedLanguageTag ?? $0.locale?.identifier },
                                                  preferred: audioLanguage) {
-            item.select(group.options[index], in: group)
+            if item.currentMediaSelection.selectedMediaOption(in: group) != group.options[index] { item.select(group.options[index], in: group) }
             engine?.currentAudioID = String(index)
         }
     }
@@ -135,11 +141,17 @@ final class AVPlayerBackend: PlayerBackend {
     /// The stream's subtitle rendition matching `streamSubtitle` (or none). False when the stream has no match.
     @discardableResult
     func selectStreamSubtitle() async -> Bool {
-        guard let item = player.currentItem, let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else {
-            return streamSubtitle == nil
-        }
+        guard let item = player.currentItem else { return streamSubtitle == nil }
+        return await selectStreamSubtitle(on: item)
+    }
+
+    /// Selects on `item`, which may not be playing yet. Leaves an already right selection alone: every change makes
+    /// an AirPlay receiver reload.
+    private func selectStreamSubtitle(on item: AVPlayerItem) async -> Bool {
+        guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return streamSubtitle == nil }
+        let selected = item.currentMediaSelection.selectedMediaOption(in: group)
         guard let wanted = streamSubtitle else {
-            if group.allowsEmptySelection { item.select(nil, in: group) }
+            if group.allowsEmptySelection, selected != nil { item.select(nil, in: group) }
             return true
         }
         let options = group.options.map { option in
@@ -147,10 +159,17 @@ final class AVPlayerBackend: PlayerBackend {
                                  isClosedCaption: option.mediaType == .closedCaption,
                                  isForcedOnly: option.hasMediaCharacteristic(.containsOnlyForcedSubtitles))
         }
-        guard let index = StreamSubtitleOption.bestIndex(options, name: wanted.name, language: wanted.language),
-              item === player.currentItem else { return false }
-        item.select(group.options[index], in: group)
+        guard let index = StreamSubtitleOption.bestIndex(options, name: wanted.name, language: wanted.language) else { return false }
+        if selected != group.options[index] { item.select(group.options[index], in: group) }
         return true
+    }
+
+    /// An item for `url` with `streamSubtitle` already selected, so an AirPlay receiver gets the subtitle as it loads
+    /// the stream instead of a selection change once it plays (some TVs stall on that).
+    func makeItem(url: URL) async -> AVPlayerItem {
+        let item = AVPlayerItem(url: url)
+        if streamSubtitle != nil { await selectStreamSubtitle(on: item) }
+        return item
     }
 
     /// The selected subtitle rendition's name (checks and logs).
@@ -161,9 +180,9 @@ final class AVPlayerBackend: PlayerBackend {
 
     /// Switches to another stream of the same video (AirPlay with or without subtitles), keeping the position, the
     /// audio track and whether it was playing. The TV rebuffers for a moment.
-    func replace(with url: URL, at seconds: Double, rate: Float, playing: Bool) {
+    func replace(with item: AVPlayerItem, at seconds: Double, rate: Float, playing: Bool) {
         pendingAudioIndex = engine?.currentAudioID.flatMap { Int($0) }
-        player.replaceCurrentItem(with: AVPlayerItem(url: url))
+        player.replaceCurrentItem(with: item)
         engine?.status = .loading
         observeItem()
         if seconds > 0 { seek(to: seconds) {} }
@@ -171,7 +190,15 @@ final class AVPlayerBackend: PlayerBackend {
     }
 
     private func externalPlaybackChanged(_ active: Bool) {
-        if engine?.isExternalPlayback != active { engine?.isExternalPlayback = active }
+        guard let engine, engine.isExternalPlayback != active else { return }
+        engine.isExternalPlayback = active
+        Self.airPlayLog.notice("external playback \(active ? "on" : "off", privacy: .public), audio to AirPlay: \(Self.audioRoutedToAirPlay, privacy: .public)")
+    }
+
+    /// The sound goes to an AirPlay device. It stays so while a TV reloads a stream, when the external-playback flag
+    /// can drop for a while.
+    static var audioRoutedToAirPlay: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
     }
 
     // MARK: Observation
@@ -179,6 +206,17 @@ final class AVPlayerBackend: PlayerBackend {
     private func observeItem() {
         itemObservations.forEach { $0.invalidate() }
         guard let item = player.currentItem else { return }
+        if let errorLogObserver { NotificationCenter.default.removeObserver(errorLogObserver) }
+        // What the stream's loads ran into (HTTP errors, a playlist the player rejected), for the AirPlay log. The
+        // URI's query holds the put.io token: only host and path are logged.
+        errorLogObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.newErrorLogEntryNotification, object: item,
+                                                                  queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let event = item.errorLog()?.events.last, self?.engine?.isExternalPlayback == true else { return }
+                let place = event.uri.flatMap(URL.init(string:)).map { ($0.host() ?? "") + $0.path() } ?? "?"
+                Self.airPlayLog.notice("stream error \(event.errorStatusCode, privacy: .public) \(event.errorDomain, privacy: .public) at \(place, privacy: .public): \(event.errorComment ?? "", privacy: .public)")
+            }
+        }
         itemObservations = [
             item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
                 let value = item.status
@@ -197,6 +235,10 @@ final class AVPlayerBackend: PlayerBackend {
     }
 
     private func timeControlChanged(_ value: AVPlayer.TimeControlStatus) {
+        if engine?.isExternalPlayback == true {
+            let reason = player.reasonForWaitingToPlay?.rawValue ?? "-"
+            Self.airPlayLog.notice("TV \(value == .playing ? "playing" : value == .paused ? "paused" : "waiting", privacy: .public) (\(reason, privacy: .public)) at \(String(format: "%.1f", self.player.currentTime().seconds), privacy: .public)")
+        }
         engine?.report(playing: value != .paused, buffering: value == .waitingToPlayAtSpecifiedRate)
     }
 

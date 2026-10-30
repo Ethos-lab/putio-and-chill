@@ -178,3 +178,36 @@ public enum DeviceSubtitleStream {
         return (data, response.url ?? url)
     }
 }
+
+/// Watches the TV after it's handed a stream with subtitles, one tick a second, and says when it's stuck. Some
+/// AirPlay receivers blank the picture with a subtitle rendition on and never move while the player reports playing.
+/// Others are just slow: put.io builds the stream on request, so a TV reloading it mid-video can take half a minute
+/// to start. So it gets `startLimit` seconds to start moving, and once it has, `stallLimit` seconds without movement
+/// that aren't buffering. Paused, or AirPlay off, never counts.
+public struct ReceiverWatch: Sendable {
+    public static let startLimit = 45
+    public static let stallLimit = 12
+
+    private var last: Double?
+    private var started = false
+    private var still = 0
+
+    public init() {}
+
+    /// True once the receiver counts as stuck.
+    public mutating func tick(position: Double, airPlay: Bool, playing: Bool, buffering: Bool) -> Bool {
+        defer { last = position }
+        guard let last else { return false }
+        if abs(position - last) > 0.25 {
+            started = true
+            still = 0
+            return false
+        }
+        guard airPlay, playing, !(started && buffering) else {
+            still = 0
+            return false
+        }
+        still += 1
+        return still >= (started ? Self.stallLimit : Self.startLimit)
+    }
+}

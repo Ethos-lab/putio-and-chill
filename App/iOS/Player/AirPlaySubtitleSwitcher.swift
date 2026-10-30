@@ -42,6 +42,9 @@ final class AirPlaySubtitleSwitcher {
     var plainStream: URL?
     /// Switching streams: the player's "can't play" handling waits.
     private(set) var isSwitching = false
+    /// The TV is on a stream with subtitles: if it fails, this goes back to the plain stream itself, so the player's
+    /// "can't play" handling (which may move to the built-in player, sound only over AirPlay) stays out of it.
+    var handlesFailures: Bool { isSwitching || current.drawnByReceiver }
 
     /// What the current stream carries.
     private var current: AirPlaySubtitleRoute = .appDrawn
@@ -86,7 +89,10 @@ final class AirPlaySubtitleSwitcher {
             current = .appDrawn
             failed = nil
         }
+        // While the TV reloads a stream the external-playback flag can drop for a while; the sound still going to
+        // AirPlay keeps a subtitle stream on the TV instead of switching it back and forth.
         let airPlayNow = engine.isExternalPlayback || Self.forcesExternalPlayback
+            || (current.drawnByReceiver && AVPlayerBackend.audioRoutedToAirPlay)
         offSeconds = airPlayNow ? 0 : offSeconds + 1
         let airPlay = airPlayNow || (current.drawnByReceiver && offSeconds < 3)
 
@@ -100,6 +106,7 @@ final class AirPlaySubtitleSwitcher {
         publish(route, airPlay: airPlay)
 
         guard !isSwitching, Self.stream(route) != Self.stream(current) else { return }
+        Self.log.notice("file \(self.fileID): switching \(Self.stream(self.current), privacy: .public) → \(Self.stream(route), privacy: .public) (external \(self.engine.isExternalPlayback, privacy: .public), audio to AirPlay \(AVPlayerBackend.audioRoutedToAirPlay, privacy: .public))")
         isSwitching = true
         Task { await self.switchStream(to: route, on: apple) }
     }
@@ -109,25 +116,29 @@ final class AirPlaySubtitleSwitcher {
     private func switchStream(to route: AirPlaySubtitleRoute, on apple: AVPlayerBackend) async {
         defer { isSwitching = false }
         stopWatchdog()
-        let position = engine.position, playing = engine.isPlaying || engine.status == .loading
+        let playing = engine.isPlaying || engine.status == .loading
         let choice = finder?.choice
+        // The TV keeps playing the current stream until the next one, with its subtitle already on, is ready to hand over.
         guard let url = await streamURL(for: route, choice: choice, apple: apple), engine.backend === apple else {
             if route.drawnByReceiver { fail(route, playing: playing) }
             return
         }
+        let item = await apple.makeItem(url: url)
+        guard engine.backend === apple else { return }
+        let position = engine.position
         Self.log.notice("file \(self.fileID): AirPlay subtitles \(String(describing: route), privacy: .public)")
         #if DEBUG
         debugLog("switch to \(Self.stream(route)) at \(String(format: "%.1f", position))")
         #endif
-        apple.replace(with: url, at: position, rate: engine.rate, playing: playing)
+        apple.replace(with: item, at: position, rate: engine.rate, playing: playing)
         current = route
         guard route.drawnByReceiver else {
             server.stop()
             return
         }
-        // Ready (or not) within 30 s; a stream that doesn't play goes back to the plain one.
+        // Ready (or not) within 45 s; a stream that doesn't play goes back to the plain one.
         var waited = 0
-        while engine.status == .loading, engine.backend === apple, waited < 60 {
+        while engine.status == .loading, engine.backend === apple, waited < 90 {
             try? await Task.sleep(for: .milliseconds(500))
             waited += 1
         }
@@ -135,6 +146,7 @@ final class AirPlaySubtitleSwitcher {
         guard engine.status == .ready else {
             // The user may have paused during the wait; a stream that failed outright can't say, so what was
             // meant before the switch counts.
+            Self.log.notice("file \(self.fileID): subtitle stream not ready after \(waited / 2) s (\(String(describing: self.engine.status), privacy: .public)), back to the plain stream")
             fail(route, playing: engine.status.isFailed ? playing : engine.isPlaying)
             return
         }
@@ -187,11 +199,9 @@ final class AirPlaySubtitleSwitcher {
         }
     }
 
-    /// Some AirPlay receivers blank the picture as soon as a subtitle rendition is on and never move again, while the
-    /// player still reports playing. Once the rendition is selected, this watches the stream: if the position doesn't
-    /// move for 8 s of playing (not paused, not buffering, AirPlay still on), or the item gives up, the route counts
-    /// as failed and the plain stream comes back, as when the stream didn't load. A slow receiver that does move
-    /// is left alone: any movement resets the count.
+    /// Once the rendition is selected, watches the TV (see `ReceiverWatch`): a stream that never starts moving, freezes
+    /// once it has, or that the item gives up on counts as failed, and the plain stream comes back, as when the stream
+    /// didn't load.
     private func startWatchdog(route: AirPlaySubtitleRoute, on apple: AVPlayerBackend) {
         stopWatchdog()
         if let item = apple.player.currentItem {
@@ -201,8 +211,7 @@ final class AirPlaySubtitleSwitcher {
             }
         }
         watchdog = Task { [weak self] in
-            var last = self?.engine.position ?? 0
-            var stalled = 0
+            var watch = ReceiverWatch()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled, engine.backend === apple, current == route, !isSwitching else { return }
@@ -212,16 +221,9 @@ final class AirPlaySubtitleSwitcher {
                     return
                 }
                 let position = engine.position
-                let moved = abs(position - last) > 0.25
-                last = position
-                let airPlay = engine.isExternalPlayback || Self.forcesExternalPlayback
-                guard airPlay, engine.isPlaying, !engine.isBuffering, !moved else {
-                    stalled = 0
-                    continue
-                }
-                stalled += 1
-                guard stalled >= 8 else { continue }
-                Self.log.notice("file \(self.fileID): receiver stuck at \(String(format: "%.1f", position)) with the subtitle rendition on, back to the plain stream")
+                let airPlay = engine.isExternalPlayback || Self.forcesExternalPlayback || AVPlayerBackend.audioRoutedToAirPlay
+                guard watch.tick(position: position, airPlay: airPlay, playing: engine.isPlaying, buffering: engine.isBuffering) else { continue }
+                Self.log.notice("file \(self.fileID): receiver stuck at \(String(format: "%.1f", position), privacy: .public) with the subtitle rendition on, back to the plain stream")
                 fail(route, playing: true)
                 return
             }
@@ -244,7 +246,7 @@ final class AirPlaySubtitleSwitcher {
         current = .unavailable(.failed)
         if let apple = engine.backend as? AVPlayerBackend, let plainStream {
             apple.streamSubtitle = nil
-            apple.replace(with: plainStream, at: engine.position, rate: engine.rate, playing: playing)
+            apple.replace(with: AVPlayerItem(url: plainStream), at: engine.position, rate: engine.rate, playing: playing)
         }
         server.stop()
         publish(.unavailable(.failed), airPlay: true)
