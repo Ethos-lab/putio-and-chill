@@ -6,9 +6,11 @@ import os
 /// Gets subtitles onto the TV during AirPlay. On the device the app draws subtitles over a subtitle-free stream, but
 /// with AirPlay video the TV fetches and plays the stream itself and never sees that drawing. So while AirPlay is on
 /// and a subtitle is picked, the player switches (same position, a short rebuffer) to a stream that carries it:
-/// put.io's own stream with that track for put.io subtitles, or put.io's stream behind a playlist this device serves
-/// for the rest (OpenSubtitles, cached files). When AirPlay ends, it goes back to the plain stream and the app's own
-/// drawing, so style and timing work again. Runs once a second from the player's loop.
+/// put.io's stream behind a playlist this device serves, whose only subtitle is the pick and whose defaults (subtitle
+/// and audio) are what plays, so the TV and this device agree on the tracks (third-party TVs stall when they don't).
+/// Without a local network, put.io's own stream with the track, for put.io subtitles. When AirPlay ends, it goes back
+/// to the plain stream and the app's own drawing, so style and timing work again. Runs once a second from the
+/// player's loop.
 @MainActor
 final class AirPlaySubtitleSwitcher {
     /// DEBUG: `-forceExternalPlayback` acts as if AirPlay were on, so the simulator (which can't AirPlay) runs the
@@ -123,22 +125,20 @@ final class AirPlaySubtitleSwitcher {
             if route.drawnByReceiver { fail(route, playing: playing) }
             return
         }
-        let item = await apple.makeItem(url: url)
-        guard engine.backend === apple else { return }
         let position = engine.position
         Self.log.notice("file \(self.fileID): AirPlay subtitles \(String(describing: route), privacy: .public)")
         #if DEBUG
         debugLog("switch to \(Self.stream(route)) at \(String(format: "%.1f", position))")
         #endif
-        apple.replace(with: item, at: position, rate: engine.rate, playing: playing)
+        apple.replace(with: AVPlayerItem(url: url), at: position, rate: engine.rate, playing: playing, forTV: route.drawnByReceiver)
         current = route
         guard route.drawnByReceiver else {
             server.stop()
             return
         }
-        // Ready (or not) within 45 s; a stream that doesn't play goes back to the plain one.
+        // Ready (or not) within 30 s; a stream that doesn't play goes back to the plain one.
         var waited = 0
-        while engine.status == .loading, engine.backend === apple, waited < 90 {
+        while engine.status == .loading, engine.backend === apple, waited < 60 {
             try? await Task.sleep(for: .milliseconds(500))
             waited += 1
         }
@@ -150,14 +150,17 @@ final class AirPlaySubtitleSwitcher {
             fail(route, playing: engine.status.isFailed ? playing : engine.isPlaying)
             return
         }
+        // Normally already on (picked as the stream loaded, see `replace`); a change here would make the TV reload, so
+        // the log says if one was needed.
+        let before = await apple.selectedStreamSubtitleName()
         let selected = await apple.selectStreamSubtitle()
         let name = await apple.selectedStreamSubtitleName()
-        Self.log.notice("file \(self.fileID): subtitle rendition selected \(selected) (\(name ?? "none", privacy: .public))")
+        Self.log.notice("file \(self.fileID): subtitle rendition \(before == nil ? "selected now" : "on from the start", privacy: .public): \(selected) (\(name ?? "none", privacy: .public))")
         startWatchdog(route: route, on: apple)
         #if DEBUG
         if Self.forcesExternalPlayback {
             debugLog("stream \(url.absoluteString.contains("oauth_token") ? "put.io (token hidden)" : url.absoluteString)")
-            debugLog("selected=\(selected) option=\(name ?? "none")")
+            debugLog("selected=\(selected) option=\(name ?? "none") fromTheStart=\(before != nil)")
             if let item = apple.player.currentItem { legibleLog = LegibleLog(item: item) }
         }
         #endif
@@ -172,18 +175,21 @@ final class AirPlaySubtitleSwitcher {
             return plainStream
         case let .putioRendition(key):
             guard let choice else { return nil }
-            apple.streamSubtitle = (name: choice.release, language: choice.language)
+            apple.streamSubtitle = (name: choice.release, language: LanguageMatcher.code(choice.language))
             return putio.hlsURL(fileID: fileID, subtitleKey: key)
         case .deviceRendition:
             guard let choice, let track = finder?.track, let address = LocalNetworkAddress.current() else { return nil }
             do {
                 let port = try await server.start()
                 guard let base = URL(string: "http://\(address):\(port)") else { return nil }
-                let language = LanguageMatcher.normalize(choice.language)
-                let name = Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? "Subtitles"
+                // A real code: put.io sometimes names the language ("English") instead.
+                let language = LanguageMatcher.code(choice.language)
+                let name = language.isEmpty ? "Subtitles" : Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? "Subtitles"
+                let audio = apple.currentAudio.map { HLSAudioPick(name: $0.name, language: $0.language) }
                 let built = try await DeviceSubtitleStream.build(stream: plainStream, track: track, offset: choice.offset,
                                                                  language: language, name: name, baseURL: base,
-                                                                 fallbackDuration: engine.duration, fetch: DeviceSubtitleStream.urlSession)
+                                                                 fallbackDuration: engine.duration, defaultAudio: audio,
+                                                                 fetch: DeviceSubtitleStream.urlSession)
                 server.publish(built.files)
                 apple.streamSubtitle = (name: name, language: language)
                 #if DEBUG

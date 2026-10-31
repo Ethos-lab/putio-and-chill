@@ -40,5 +40,10 @@ struct HLSAttributes: Equatable {
         if let index = pairs.firstIndex(where: { $0.name == name }) { pairs[index].raw = raw } else { pairs.append((name, raw)) }
     }
 
+    /// An enumerated value (`DEFAULT=YES`), written without quotes.
+    mutating func set(_ name: String, enumerated value: String) {
+        if let index = pairs.firstIndex(where: { $0.name == name }) { pairs[index].raw = value } else { pairs.append((name, value)) }
+    }
+
     var text: String { pairs.map { "\($0.name)=\($0.raw)" }.joined(separator: ",") }
 }

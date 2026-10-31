@@ -25,10 +25,13 @@ import Testing
         #expect(route(choice: openSubtitles, hasText: false) == .appDrawn, "still loading: nothing to send yet")
     }
 
-    @Test func putioTracksComeFromPutioAndOthersFromTheDevice() {
-        #expect(route(choice: putio) == .putioRendition(key: "k1"))
-        #expect(route(choice: putio, network: false) == .putioRendition(key: "k1"), "put.io's stream needs no local network")
+    @Test func onWiFiEverySubtitleComesFromTheDevice() {
+        // The TV gets a stream whose only subtitle is the picked one, on by default (put.io's own stream marks its
+        // tracks as it likes, and third-party TVs stall when the pick isn't the stream's default).
+        #expect(route(choice: putio) == .deviceRendition(id: "putio-k1-1.0"))
         #expect(route(choice: openSubtitles) == .deviceRendition(id: "os-77--0.5"))
+        // Without a local network: put.io's own stream for its tracks (the TV needs nothing from this device).
+        #expect(route(choice: putio, network: false) == .putioRendition(key: "k1"))
         #expect(route(choice: openSubtitles, network: false) == .unavailable(.noLocalNetwork))
     }
 
@@ -36,6 +39,9 @@ import Testing
         var shifted = openSubtitles
         shifted.offset = 0
         #expect(route(choice: shifted) != route(choice: openSubtitles))
+        var shiftedPutio = putio
+        shiftedPutio.offset = 0
+        #expect(route(choice: shiftedPutio) != route(choice: putio))
     }
 
     @Test func downloadsAndTheBuiltInPlayerCantSendSubtitles() {
@@ -190,9 +196,15 @@ import Testing
     }
 
     @Test func aSlowStartIsNotAFailure() {
-        // The TV reloads put.io's stream at the position: 30 s without movement, then it plays.
-        let positions = Array(repeating: 968.0, count: 30) + (1...20).map { 968 + Double($0) }
+        // The TV reloads put.io's stream at the position: 15 s without movement, then it plays.
+        let positions = Array(repeating: 968.0, count: 15) + (1...20).map { 968 + Double($0) }
         #expect(stuckAt(positions) == nil)
+    }
+
+    @Test func aStuckReceiverIsGivenUpOnQuickly() {
+        // Waiting long on a TV that won't start looks like AirPlay not working at all: the plain stream comes back.
+        #expect(ReceiverWatch.startLimit <= 20)
+        #expect(ReceiverWatch.stallLimit <= 12)
     }
 
     @Test func aReceiverThatNeverStartsIsStuck() {

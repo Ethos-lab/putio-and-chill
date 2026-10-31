@@ -2,7 +2,7 @@ import XCTest
 
 /// AirPlay can't run in the simulator: `-forceExternalPlayback` (DEBUG) takes the same path as a real TV. Picking a
 /// subtitle then switches to a stream that carries it (the TV draws it, so the app doesn't), and the menu says the
-/// TV's caption settings decide the look.
+/// TV's caption settings decide the look. On Wi-Fi every subtitle, put.io's too, comes in a stream served from here.
 @MainActor
 final class AirPlaySubtitleUITests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
@@ -15,7 +15,7 @@ final class AirPlaySubtitleUITests: XCTestCase {
         XCTAssertTrue(startOver.waitForExistence(timeout: 20))
         startOver.tap()
 
-        // A put.io subtitle: put.io's stream with that track, drawn by the TV (not over the video here).
+        // A put.io subtitle: put.io's stream behind a playlist from this device, drawn by the TV (not over the video here).
         openMenu(app)
         XCTAssertTrue(text(app, containing: "caption style").waitForExistence(timeout: 10), "the menu explains AirPlay")
         let putioEnglish = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'English'")).firstMatch
@@ -25,7 +25,7 @@ final class AirPlaySubtitleUITests: XCTestCase {
         sleep(6)
         XCTAssertFalse(text(app, containing: "put.io line").exists, "the TV draws it, the app doesn't")
         openMenu(app)
-        XCTAssertTrue(text(app, containing: "Timing changes here don't reach the TV").waitForExistence(timeout: 15))
+        XCTAssertTrue(text(app, containing: "This device sends the subtitle to the TV").waitForExistence(timeout: 15))
         attach("1-putio-on-tv")
 
         // An OpenSubtitles file: served from this device inside put.io's stream.

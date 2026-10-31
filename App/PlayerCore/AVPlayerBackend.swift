@@ -138,16 +138,11 @@ final class AVPlayerBackend: PlayerBackend {
         }
     }
 
-    /// The stream's subtitle rendition matching `streamSubtitle` (or none). False when the stream has no match.
+    /// The stream's subtitle rendition matching `streamSubtitle` (or none). False when the stream has no match. Leaves
+    /// an already right selection alone: every change makes an AirPlay receiver reload.
     @discardableResult
     func selectStreamSubtitle() async -> Bool {
         guard let item = player.currentItem else { return streamSubtitle == nil }
-        return await selectStreamSubtitle(on: item)
-    }
-
-    /// Selects on `item`, which may not be playing yet. Leaves an already right selection alone: every change makes
-    /// an AirPlay receiver reload.
-    private func selectStreamSubtitle(on item: AVPlayerItem) async -> Bool {
         guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return streamSubtitle == nil }
         let selected = item.currentMediaSelection.selectedMediaOption(in: group)
         guard let wanted = streamSubtitle else {
@@ -164,12 +159,10 @@ final class AVPlayerBackend: PlayerBackend {
         return true
     }
 
-    /// An item for `url` with `streamSubtitle` already selected, so an AirPlay receiver gets the subtitle as it loads
-    /// the stream instead of a selection change once it plays (some TVs stall on that).
-    func makeItem(url: URL) async -> AVPlayerItem {
-        let item = AVPlayerItem(url: url)
-        if streamSubtitle != nil { await selectStreamSubtitle(on: item) }
-        return item
+    /// The audio track playing now, so a stream made for the TV can mark it as its default.
+    var currentAudio: (name: String, language: String?)? {
+        guard let audioGroup, let option = player.currentItem?.currentMediaSelection.selectedMediaOption(in: audioGroup) else { return nil }
+        return (option.displayName, option.extendedLanguageTag ?? option.locale?.identifier)
     }
 
     /// The selected subtitle rendition's name (checks and logs).
@@ -180,7 +173,18 @@ final class AVPlayerBackend: PlayerBackend {
 
     /// Switches to another stream of the same video (AirPlay with or without subtitles), keeping the position, the
     /// audio track and whether it was playing. The TV rebuffers for a moment.
-    func replace(with item: AVPlayerItem, at seconds: Double, rate: Float, playing: Bool) {
+    /// - Parameter forTV: a stream with `streamSubtitle` in it for an AirPlay TV. The player picks that subtitle and the
+    ///   audio playing now as the stream loads, so the TV gets them from the start instead of a track change once it
+    ///   plays: third-party TVs (onn/Roku, LG, Samsung) stall or never start on that. A selection made on the item
+    ///   beforehand doesn't hold (the player picks again as the item loads), so it goes through the player's
+    ///   selection criteria. Back on the plain stream they're cleared and the usual picks apply.
+    func replace(with item: AVPlayerItem, at seconds: Double, rate: Float, playing: Bool, forTV: Bool = false) {
+        let subtitle = forTV ? streamSubtitle.map {
+            AVPlayerMediaSelectionCriteria(preferredLanguages: [$0.language.isEmpty ? "und" : $0.language], preferredMediaCharacteristics: [.legible])
+        } : nil
+        let audio = forTV ? currentAudio?.language.map { AVPlayerMediaSelectionCriteria(preferredLanguages: [$0], preferredMediaCharacteristics: nil) } : nil
+        player.setMediaSelectionCriteria(subtitle, forMediaCharacteristic: .legible)
+        player.setMediaSelectionCriteria(audio, forMediaCharacteristic: .audible)
         pendingAudioIndex = engine?.currentAudioID.flatMap { Int($0) }
         player.replaceCurrentItem(with: item)
         engine?.status = .loading

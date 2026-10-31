@@ -13,6 +13,17 @@ public struct HLSSubtitleRendition: Sendable, Equatable {
     }
 }
 
+/// The audio track playing now, to mark as the stream's default for the TV (see `HLSPlaylist.addingSubtitles`).
+public struct HLSAudioPick: Sendable, Equatable {
+    /// The rendition's NAME (AVFoundation's display name for it).
+    public let name: String
+    public let language: String?
+
+    public init(name: String, language: String?) {
+        self.name = name; self.language = language
+    }
+}
+
 /// What the app needs to know about one media playlist (one variant of the video).
 public struct HLSMediaPlaylistInfo: Sendable, Equatable {
     public let firstSegment: URL?
@@ -33,10 +44,15 @@ public enum HLSPlaylist {
     /// `playlist` (put.io's, fetched from `playlistURL`) as a master playlist whose URLs are all absolute, with
     /// `rendition` as its only subtitles, on by default. A media playlist gets a one-variant master around it.
     /// Any subtitle renditions already there are dropped so the TV can't pick another one by default.
-    public static func addingSubtitles(to playlist: String, playlistURL: URL, rendition: HLSSubtitleRendition) -> String {
-        var media = ["TYPE=SUBTITLES", "GROUP-ID=\"\(subtitleGroup)\""]
-        if !rendition.language.isEmpty { media.append("LANGUAGE=\"\(quoted(rendition.language))\"") }
-        media += ["NAME=\"\(quoted(rendition.name))\"", "DEFAULT=YES", "AUTOSELECT=YES", "FORCED=NO", "URI=\"\(quoted(rendition.uri))\""]
+    ///
+    /// Third-party AirPlay TVs play what the stream marks as default and stall (or never start) when the sender's
+    /// pick is something else, so the stream's defaults have to be exactly what the device plays: the subtitle, and
+    /// `defaultAudio` (when given) in each audio group that has it, by name or else by language.
+    public static func addingSubtitles(to playlist: String, playlistURL: URL, rendition: HLSSubtitleRendition,
+                                       defaultAudio: HLSAudioPick? = nil) -> String {
+        let language = rendition.language.isEmpty ? "und" : rendition.language
+        let media = ["TYPE=SUBTITLES", "GROUP-ID=\"\(subtitleGroup)\"", "LANGUAGE=\"\(quoted(language))\"", "NAME=\"\(quoted(rendition.name))\"",
+                     "DEFAULT=YES", "AUTOSELECT=YES", "FORCED=NO", "URI=\"\(quoted(rendition.uri))\""]
         let mediaTag = "#EXT-X-MEDIA:" + media.joined(separator: ",")
 
         guard isMaster(playlist) else {
@@ -46,12 +62,24 @@ public enum HLSPlaylist {
                     playlistURL.absoluteString, ""].joined(separator: "\n")
         }
 
+        let audioDefaults = defaultAudio.map { audioDefaults(in: playlist, for: $0) } ?? [:]
         var output: [String] = []
         var addedMedia = false
         for rawLine in lines(of: playlist) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty { continue }
-            if line.hasPrefix("#EXT-X-MEDIA:"), HLSAttributes(line.dropFirst("#EXT-X-MEDIA:".count))["TYPE"] == "SUBTITLES" { continue }
+            if line.hasPrefix("#EXT-X-MEDIA:") {
+                var attributes = HLSAttributes(line.dropFirst("#EXT-X-MEDIA:".count))
+                if attributes["TYPE"] == "SUBTITLES" { continue }
+                if attributes["TYPE"] == "AUDIO", let group = attributes["GROUP-ID"], let pick = audioDefaults[group] {
+                    let isPick = attributes["NAME"] == pick
+                    attributes.set("DEFAULT", enumerated: isPick ? "YES" : "NO")
+                    // A default rendition must be auto-selectable (HLS spec).
+                    if isPick { attributes.set("AUTOSELECT", enumerated: "YES") }
+                    output.append(absolutized("#EXT-X-MEDIA:" + attributes.text, base: playlistURL))
+                    continue
+                }
+            }
             if line.hasPrefix("#EXT-X-STREAM-INF:") {
                 if !addedMedia {
                     output.append(mediaTag)
@@ -65,6 +93,29 @@ public enum HLSPlaylist {
             output.append(absolutized(line, base: playlistURL))
         }
         return output.joined(separator: "\n") + "\n"
+    }
+
+    /// Audio group id → the NAME of the rendition to make its default: `pick` by name, else the first in its language.
+    /// Groups without either are left as they are.
+    private static func audioDefaults(in playlist: String, for pick: HLSAudioPick) -> [String: String] {
+        var renditions: [(group: String, name: String, language: String?)] = []
+        for rawLine in lines(of: playlist) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("#EXT-X-MEDIA:") else { continue }
+            let attributes = HLSAttributes(line.dropFirst("#EXT-X-MEDIA:".count))
+            guard attributes["TYPE"] == "AUDIO", let group = attributes["GROUP-ID"], let name = attributes["NAME"] else { continue }
+            renditions.append((group, name, attributes["LANGUAGE"]))
+        }
+        var defaults: [String: String] = [:]
+        for group in Set(renditions.map(\.group)) {
+            let inGroup = renditions.filter { $0.group == group }
+            let byName = inGroup.first { $0.name.caseInsensitiveCompare(pick.name) == .orderedSame }
+            let byLanguage = pick.language.flatMap { language in
+                inGroup.first { $0.language?.caseInsensitiveCompare(language) == .orderedSame }
+            }
+            if let match = byName ?? byLanguage { defaults[group] = match.name }
+        }
+        return defaults
     }
 
     /// The first variant's media playlist (the TV may pick another; they share timestamps).

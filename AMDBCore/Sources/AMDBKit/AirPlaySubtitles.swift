@@ -6,10 +6,13 @@ import Foundation
 public enum AirPlaySubtitleRoute: Sendable, Equatable {
     /// put.io's stream without subtitles; the app draws them (or none are on).
     case appDrawn
-    /// put.io's stream with this put.io track in it as a WebVTT rendition: the TV gets everything from put.io.
+    /// put.io's stream with this put.io track in it as a WebVTT rendition: the TV gets everything from put.io. Only
+    /// without a local network: put.io marks its tracks default as it likes, and third-party TVs (onn/Roku, LG,
+    /// Samsung) stall or never start when the picked track isn't the stream's default.
     case putioRendition(key: String)
-    /// put.io's stream behind a playlist served from this device that adds the subtitle (OpenSubtitles, a cached
-    /// file), with the timing shift baked in. `id` changes whenever the TV needs a new copy.
+    /// put.io's stream behind a playlist served from this device that adds the subtitle (any source), with the
+    /// timing shift baked in, as the stream's only subtitle and its default. `id` changes whenever the TV needs a
+    /// new copy.
     case deviceRendition(id: String)
     /// AirPlay is on but this subtitle can't go to the TV: it stays on the device's screen.
     case unavailable(AirPlaySubtitleProblem)
@@ -38,9 +41,11 @@ public enum AirPlaySubtitleRoute: Sendable, Equatable {
                               fromDevice: Bool, localNetwork: Bool) -> AirPlaySubtitleRoute {
         guard externalPlayback, appleEngine, let choice, !choice.isOff, hasText else { return .appDrawn }
         if fromDevice { return .unavailable(.download) }
-        if let key = choice.putioKey { return .putioRendition(key: key) }
-        guard localNetwork else { return .unavailable(.noLocalNetwork) }
-        return .deviceRendition(id: "os-\(choice.subtitleFileID)-\(choice.offset)")
+        guard localNetwork else {
+            return choice.putioKey.map { .putioRendition(key: $0) } ?? .unavailable(.noLocalNetwork)
+        }
+        let source = choice.putioKey.map { "putio-\($0)" } ?? "os-\(choice.subtitleFileID)"
+        return .deviceRendition(id: "\(source)-\(choice.offset)")
     }
 }
 
@@ -126,8 +131,10 @@ public enum DeviceSubtitleStream {
     ///   - stream: put.io's subtitle-free HLS URL.
     ///   - baseURL: where the server is, as the TV reaches it ("http://192.168.1.20:52000").
     ///   - fallbackDuration: the video's length when the playlist doesn't say.
+    ///   - defaultAudio: the audio track playing now, made the stream's default (see `HLSPlaylist.addingSubtitles`).
     public static func build(stream: URL, track: SubtitleTrack, offset: Double, language: String, name: String,
-                             baseURL: URL, fallbackDuration: Double, fetch: Fetch) async throws -> Built {
+                             baseURL: URL, fallbackDuration: Double, defaultAudio: HLSAudioPick? = nil,
+                             fetch: Fetch) async throws -> Built {
         let (masterData, masterURL) = try await fetch(stream, nil)
         let master = String(decoding: masterData, as: UTF8.self)
         guard master.hasPrefix("#EXTM3U") else { throw AppError.decoding(service: "putio", detail: "not a playlist") }
@@ -147,7 +154,8 @@ public enum DeviceSubtitleStream {
         let rendition = HLSSubtitleRendition(uri: baseURL.absoluteString + playlistPath, language: language, name: name)
         let duration = info.duration > 0 ? info.duration : fallbackDuration
         let files: [String: LocalHLSServer.File] = [
-            masterPath: .init(data: Data(HLSPlaylist.addingSubtitles(to: master, playlistURL: masterURL, rendition: rendition).utf8),
+            masterPath: .init(data: Data(HLSPlaylist.addingSubtitles(to: master, playlistURL: masterURL, rendition: rendition,
+                                                                     defaultAudio: defaultAudio).utf8),
                               contentType: "application/vnd.apple.mpegurl"),
             playlistPath: .init(data: Data(HLSPlaylist.subtitlePlaylist(duration: duration, segmentURI: baseURL.absoluteString + vttPath).utf8),
                                 contentType: "application/vnd.apple.mpegurl"),
@@ -181,11 +189,11 @@ public enum DeviceSubtitleStream {
 
 /// Watches the TV after it's handed a stream with subtitles, one tick a second, and says when it's stuck. Some
 /// AirPlay receivers blank the picture with a subtitle rendition on and never move while the player reports playing.
-/// Others are just slow: put.io builds the stream on request, so a TV reloading it mid-video can take half a minute
-/// to start. So it gets `startLimit` seconds to start moving, and once it has, `stallLimit` seconds without movement
-/// that aren't buffering. Paused, or AirPlay off, never counts.
+/// A TV reloading put.io's stream mid-video needs a few seconds to start, so it gets `startLimit` seconds to start
+/// moving, and once it has, `stallLimit` seconds without movement that aren't buffering. Longer waits only made a
+/// TV that won't play look like AirPlay not working at all. Paused, or AirPlay off, never counts.
 public struct ReceiverWatch: Sendable {
-    public static let startLimit = 45
+    public static let startLimit = 20
     public static let stallLimit = 12
 
     private var last: Double?

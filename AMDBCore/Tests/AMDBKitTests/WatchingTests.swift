@@ -45,6 +45,17 @@ import Testing
         #expect(LanguageMatcher.bestIndex(available: ["per"], preferred: "fa") == 0)
         #expect(LanguageMatcher.bestIndex(available: available, preferred: "de") == nil)
     }
+
+    @Test func makesAPlaylistLanguageCode() {
+        #expect(LanguageMatcher.code("eng") == "en")
+        #expect(LanguageMatcher.code("pt-BR") == "pt")
+        #expect(LanguageMatcher.code("per") == "fa")
+        // put.io sometimes gives only the language's name.
+        #expect(LanguageMatcher.code("English") == "en")
+        #expect(LanguageMatcher.code("Persian") == "fa")
+        #expect(LanguageMatcher.code("") == "")
+        #expect(LanguageMatcher.code("Elvish") == "")
+    }
 }
 
 @Suite struct SettingsCompatibilityTests {

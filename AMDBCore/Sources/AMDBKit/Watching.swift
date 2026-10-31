@@ -59,6 +59,21 @@ public enum LanguageMatcher {
         return base
     }
 
+    /// An ISO 639 code for a playlist's LANGUAGE, from a tag ("eng", "pt-BR") or an English name ("English", which
+    /// put.io sometimes gives instead of a code). Empty when unknown.
+    public static func code(_ tagOrName: String) -> String {
+        let trimmed = tagOrName.trimmingCharacters(in: .whitespaces)
+        let tag = normalize(trimmed)
+        if (2...3).contains(tag.count), tag.allSatisfy({ $0.isASCII && $0.isLetter }), Locale.LanguageCode(tag).isISOLanguage {
+            return tag
+        }
+        guard !trimmed.isEmpty else { return "" }
+        let english = Locale(identifier: "en")
+        return Locale.LanguageCode.isoLanguageCodes.first {
+            english.localizedString(forLanguageCode: $0.identifier)?.caseInsensitiveCompare(trimmed) == .orderedSame
+        }.map { normalize($0.identifier) } ?? ""
+    }
+
     public static func bestIndex(available: [String?], preferred: String) -> Int? {
         let wanted = normalize(preferred)
         return available.firstIndex { $0.map(normalize) == wanted }

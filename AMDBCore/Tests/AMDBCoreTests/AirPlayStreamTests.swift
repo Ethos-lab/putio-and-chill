@@ -90,10 +90,37 @@ import Testing
         #expect(!HLSPlaylist.isMaster(media))
     }
 
-    @Test func leavesOutLanguageWhenUnknown() {
+    @Test func marksAnUnknownLanguageUndetermined() {
+        // Apple's spec requires LANGUAGE on subtitles, and a TV matches the sender's pick by it.
         let out = HLSPlaylist.addingSubtitles(to: "#EXTM3U\n#EXTINF:1,\na.ts\n", playlistURL: masterURL,
                                               rendition: HLSSubtitleRendition(uri: "http://h/s.m3u8", language: "", name: "Subtitle"))
-        #expect(!out.contains("LANGUAGE="))
+        #expect(out.contains("LANGUAGE=\"und\""))
+    }
+
+    @Test func thePickedAudioIsTheDefault() {
+        let master = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",LANGUAGE="en",NAME="English",DEFAULT=YES,AUTOSELECT=YES,URI="a/en.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",LANGUAGE="ja",NAME="Japanese",DEFAULT=NO,AUTOSELECT=NO,URI="a/ja.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="ac3",LANGUAGE="en",NAME="English 5.1",DEFAULT=YES,URI="b/en.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="ac3",LANGUAGE="JA",NAME="Japanese 5.1",URI="b/ja.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="other",LANGUAGE="de",NAME="German",DEFAULT=YES,URI="c/de.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=2000000,AUDIO="aac"
+        v.m3u8
+        """
+        let out = HLSPlaylist.addingSubtitles(to: master, playlistURL: masterURL, rendition: rendition,
+                                              defaultAudio: HLSAudioPick(name: "Japanese", language: "ja"))
+        let audio = out.split(separator: "\n").filter { $0.hasPrefix("#EXT-X-MEDIA:TYPE=AUDIO") }.map(String.init)
+        #expect(audio.count == 5)
+        // By name in its group, by language in another; a group without it keeps its own default.
+        #expect(audio[0].contains("NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,"))
+        #expect(audio[1].contains("NAME=\"Japanese\",DEFAULT=YES,AUTOSELECT=YES,"))
+        #expect(audio[2].contains("NAME=\"English 5.1\",DEFAULT=NO,"))
+        #expect(audio[3].hasSuffix("URI=\"https://api.put.io/v2/files/42/hls/b/ja.m3u8\",DEFAULT=YES,AUTOSELECT=YES"))
+        #expect(audio[4].contains("NAME=\"German\",DEFAULT=YES,"))
+        // Without a pick nothing changes.
+        let untouched = HLSPlaylist.addingSubtitles(to: master, playlistURL: masterURL, rendition: rendition)
+        #expect(untouched.contains("NAME=\"Japanese\",DEFAULT=NO,AUTOSELECT=NO,"))
     }
 
     @Test func readsMediaPlaylistInfo() {
