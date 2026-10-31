@@ -1,0 +1,7 @@
+Build 44
+
+Subtitles over AirPlay on non-Apple TVs (onn, Roku, LG, Samsung)
+• Fixed: turning AirPlay on with a subtitle already showing played the movie on the TV without it, until AirPlay was turned off and on again. When AirPlay begins, the TV first starts the movie without subtitles; the app handed it the version with the subtitle while it was still starting, and TVs like the onn stay on the first. Now the app waits until the TV is playing (a few seconds), then switches, with a short reload.
+• The same wait applies when a movie starts while AirPlay is already on, and when a subtitle is picked right after the TV reloaded.
+
+Please try: with the iPhone and the TV on the same Wi-Fi, start a movie on the iPhone, turn on a subtitle, then AirPlay it to the onn TV. The movie should start on the TV, and a few seconds later reload once with the subtitle. Also try starting a movie with a subtitle while AirPlay is already connected.
