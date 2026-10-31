@@ -1,0 +1,9 @@
+Build 43
+
+Subtitles over AirPlay on non-Apple TVs (onn, Roku, LG, Samsung)
+• The likely cause of subtitles working only sometimes: the iPhone and the TV disagreed about which subtitle was on. The TV plays what the video stream marks as its default; the app turned its pick on only after the TV had started, and with put.io's stream the pick often wasn't the default. TVs like the onn freeze or never start when that happens.
+• Now every subtitle, put.io's too, goes to the TV inside a stream where it's the only subtitle and is on from the start. The audio track you're hearing is marked the same way. Nothing changes once the TV has started.
+• put.io subtitles now take your timing changes on the TV too.
+• If the TV still won't start, the movie comes back without subtitles within about 20 seconds, instead of up to a minute and a half (build 42).
+
+Please try: with the iPhone and the TV on the same Wi-Fi, AirPlay a movie to the onn TV and turn on a put.io subtitle, then switch to another one, then try an OpenSubtitles one. Also try starting a movie that already has a subtitle on while AirPlay is connected.
