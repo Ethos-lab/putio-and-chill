@@ -45,6 +45,29 @@ final class AirPlaySubtitleUITests: XCTestCase {
         if let hold = ProcessInfo.processInfo.environment["AIRPLAY_HOLD"].flatMap(UInt32.init) { sleep(hold) }
     }
 
+    /// AirPlay begins mid-movie with a subtitle on: the TV gets the stream with it once it plays the one it has.
+    func testAirPlayBeginningMidMovieGetsTheSubtitle() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoScreen", "player", "-forceExternalPlaybackAfter", "30"]
+        app.launch()
+        let startOver = app.buttons["Start over"]
+        XCTAssertTrue(startOver.waitForExistence(timeout: 20))
+        startOver.tap()
+        openMenu(app)
+        let exact = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Interstellar.2014.1080p.BluRay.x264'")).firstMatch
+        scroll(app, to: exact)
+        XCTAssertTrue(exact.waitForExistence(timeout: 10))
+        exact.tap()
+        if app.buttons["Done"].waitForExistence(timeout: 2) { app.buttons["Done"].tap() }
+        let line = text(app, containing: "Demo subtitle line")
+        XCTAssertTrue(line.waitForExistence(timeout: 15), "before AirPlay the app draws it")
+        sleep(35)
+        XCTAssertFalse(line.exists, "on AirPlay the TV draws it")
+        openMenu(app)
+        XCTAssertTrue(text(app, containing: "This device sends the subtitle to the TV").waitForExistence(timeout: 15))
+        attach("4-airplay-began")
+    }
+
     /// AirPlay ends: back to the plain stream, and the app draws the subtitle over the video again.
     func testTheAppDrawsAgainWhenAirPlayEnds() throws {
         let app = XCUIApplication()

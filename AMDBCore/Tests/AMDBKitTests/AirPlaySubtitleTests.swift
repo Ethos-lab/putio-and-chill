@@ -227,3 +227,33 @@ import Testing
         #expect(stuckAt(frozen, airPlay: false) == nil)
     }
 }
+
+@Suite struct ReceiverSettleTests {
+    /// Feeds one tick a second; returns the tick (1-based) from which the TV counts as settled, or nil.
+    private func settledAt(_ positions: [Double], playing: Bool = true, buffering: (Int) -> Bool = { _ in false }) -> Int? {
+        var settle = ReceiverSettle()
+        for (index, position) in positions.enumerated()
+        where settle.tick(position: position, playing: playing, buffering: buffering(index)) {
+            return index + 1
+        }
+        return nil
+    }
+
+    @Test func aTVStillStartingTheStreamHasNotSettled() {
+        // AirPlay just began: the TV loads the stream at the position for 8 s (the player waits), then plays.
+        let positions = Array(repeating: 968.0, count: 8) + (1...10).map { 968 + Double($0) }
+        #expect(settledAt(positions, buffering: { $0 < 8 }) == 8 + Int(ReceiverSettle.playedSeconds))
+    }
+
+    @Test func pausedOrBufferingIsNotPlaying() {
+        let moving = (0..<30).map { 100 + Double($0) }
+        #expect(settledAt(moving, playing: false) == nil)
+        #expect(settledAt(moving, buffering: { _ in true }) == nil)
+        #expect(settledAt(Array(repeating: 100, count: 30)) == nil)
+    }
+
+    @Test func aSeekIsNotPlayingButDoubleSpeedIs() {
+        #expect(settledAt([100, 110, 120, 130, 140, 141]) == nil)
+        #expect(settledAt([100, 102, 104]) == 3)
+    }
+}

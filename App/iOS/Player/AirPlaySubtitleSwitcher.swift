@@ -8,20 +8,26 @@ import os
 /// and a subtitle is picked, the player switches (same position, a short rebuffer) to a stream that carries it:
 /// put.io's stream behind a playlist this device serves, whose only subtitle is the pick and whose defaults (subtitle
 /// and audio) are what plays, so the TV and this device agree on the tracks (third-party TVs stall when they don't).
-/// Without a local network, put.io's own stream with the track, for put.io subtitles. When AirPlay ends, it goes back
+/// Without a local network, put.io's own stream with the track, for put.io subtitles. The TV gets it once it plays the
+/// stream it has (`ReceiverSettle`): handed over while the TV is still starting, as when AirPlay has just begun, it's
+/// lost on third-party TVs. When AirPlay ends, it goes back
 /// to the plain stream and the app's own drawing, so style and timing work again. Runs once a second from the
 /// player's loop.
 @MainActor
 final class AirPlaySubtitleSwitcher {
     /// DEBUG: `-forceExternalPlayback` acts as if AirPlay were on, so the simulator (which can't AirPlay) runs the
     /// same switch, and logs what the TV would get. `-forceExternalPlaybackSeconds N` turns it off again after N
-    /// seconds (AirPlay ending).
+    /// seconds (AirPlay ending); `-forceExternalPlaybackAfter N` turns it on after N seconds (AirPlay beginning).
     static var forcesExternalPlayback: Bool {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "-forceExternalPlaybackSeconds"), index + 1 < arguments.count,
            let seconds = Double(arguments[index + 1]) {
             return Date().timeIntervalSince(launched) < seconds
+        }
+        if let index = arguments.firstIndex(of: "-forceExternalPlaybackAfter"), index + 1 < arguments.count,
+           let seconds = Double(arguments[index + 1]) {
+            return Date().timeIntervalSince(launched) >= seconds
         }
         return arguments.contains("-forceExternalPlayback")
         #else
@@ -53,6 +59,9 @@ final class AirPlaySubtitleSwitcher {
     private var backendID: ObjectIdentifier?
     /// Seconds AirPlay has looked off: it flickers off for a moment while the TV loads a new stream.
     private var offSeconds = 0
+    private var wasAirPlay = false
+    /// Whether the TV has settled into the stream it has; a stream with a subtitle waits until it has.
+    private var settle = ReceiverSettle()
     /// A stream with a subtitle that didn't play: not tried again until the pick changes.
     private var failed: AirPlaySubtitleRoute?
     /// Watches a subtitle stream once it plays (see startWatchdog).
@@ -90,11 +99,21 @@ final class AirPlaySubtitleSwitcher {
             backendID = ObjectIdentifier(apple)
             current = .appDrawn
             failed = nil
+            settle = ReceiverSettle()
         }
         // While the TV reloads a stream the external-playback flag can drop for a while; the sound still going to
         // AirPlay keeps a subtitle stream on the TV instead of switching it back and forth.
         let airPlayNow = engine.isExternalPlayback || Self.forcesExternalPlayback
             || (current.drawnByReceiver && AVPlayerBackend.audioRoutedToAirPlay)
+        if airPlayNow, !wasAirPlay {
+            // AirPlay just began: the TV is starting the stream now.
+            settle = ReceiverSettle()
+            #if DEBUG
+            if Self.forcesExternalPlayback { debugLog("AirPlay on at \(String(format: "%.1f", engine.position))") }
+            #endif
+        }
+        wasAirPlay = airPlayNow
+        let settled = settle.tick(position: engine.position, playing: engine.isPlaying, buffering: engine.isBuffering)
         offSeconds = airPlayNow ? 0 : offSeconds + 1
         let airPlay = airPlayNow || (current.drawnByReceiver && offSeconds < 3)
 
@@ -108,6 +127,9 @@ final class AirPlaySubtitleSwitcher {
         publish(route, airPlay: airPlay)
 
         guard !isSwitching, Self.stream(route) != Self.stream(current) else { return }
+        // A stream with the subtitle handed to a TV still starting the one it has would leave it on that one, without
+        // the subtitle (onn/Roku): it waits until the TV plays. Back to the plain stream never waits.
+        guard settled || !route.drawnByReceiver else { return }
         Self.log.notice("file \(self.fileID): switching \(Self.stream(self.current), privacy: .public) → \(Self.stream(route), privacy: .public) (external \(self.engine.isExternalPlayback, privacy: .public), audio to AirPlay \(AVPlayerBackend.audioRoutedToAirPlay, privacy: .public))")
         isSwitching = true
         Task { await self.switchStream(to: route, on: apple) }
@@ -132,6 +154,7 @@ final class AirPlaySubtitleSwitcher {
         #endif
         apple.replace(with: AVPlayerItem(url: url), at: position, rate: engine.rate, playing: playing, forTV: route.drawnByReceiver)
         current = route
+        settle = ReceiverSettle()
         guard route.drawnByReceiver else {
             server.stop()
             return
@@ -253,6 +276,7 @@ final class AirPlaySubtitleSwitcher {
         if let apple = engine.backend as? AVPlayerBackend, let plainStream {
             apple.streamSubtitle = nil
             apple.replace(with: AVPlayerItem(url: plainStream), at: engine.position, rate: engine.rate, playing: playing)
+            settle = ReceiverSettle()
         }
         server.stop()
         publish(.unavailable(.failed), airPlay: true)

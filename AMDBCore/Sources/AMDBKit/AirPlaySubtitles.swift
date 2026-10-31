@@ -219,3 +219,28 @@ public struct ReceiverWatch: Sendable {
         return still >= (started ? Self.stallLimit : Self.startLimit)
     }
 }
+
+/// Says when the TV has settled into the stream it was last handed, one tick a second: it has played `playedSeconds`
+/// (playing, not buffering; a jump further than double speed is a seek). A third-party TV (onn/Roku) handed another
+/// stream while it's still starting one, as when AirPlay has only just begun, stays on the first: the movie plays
+/// without the subtitle until AirPlay is turned off and on again. So a stream with a subtitle waits until then.
+public struct ReceiverSettle: Sendable {
+    public static let playedSeconds = 3.0
+    /// The most a tick plays: double speed, and a tick a little late.
+    static let longestStep = 3.0
+
+    private var last: Double?
+    private var played = 0.0
+
+    public init() {}
+
+    /// True once the TV has settled.
+    public mutating func tick(position: Double, playing: Bool, buffering: Bool) -> Bool {
+        defer { last = position }
+        if let last, playing, !buffering {
+            let step = position - last
+            if step > 0, step <= Self.longestStep { played += step }
+        }
+        return played >= Self.playedSeconds
+    }
+}
