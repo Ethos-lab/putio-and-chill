@@ -26,7 +26,7 @@ struct PrimaryActions: View {
             case .get:
                 Button { Task { await get() } } label: {
                     if finding {
-                        HStack(spacing: 8) { ProgressView().controlSize(.small).tint(.black); Text("Finding the best version…") }
+                        HStack(spacing: 8) { ProgressView().controlSize(.small).tint(.black); Text("Matching…") }
                     } else {
                         Label("Get & Watch", systemImage: "play.fill")
                     }

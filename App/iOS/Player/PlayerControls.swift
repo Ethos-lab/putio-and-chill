@@ -607,7 +607,7 @@ struct NextUpCard: View {
     @ViewBuilder private var status: some View {
         switch chrome.nextUpGetting {
         case .searching?:
-            Label("Finding the best version…", systemImage: "magnifyingglass").font(.caption).foregroundStyle(.white.opacity(0.75))
+            Label("Matching…", systemImage: "magnifyingglass").font(.caption).foregroundStyle(.white.opacity(0.75))
         case let .downloading(percent)?:
             VStack(alignment: .leading, spacing: 4) {
                 Text("Getting it from put.io… \(percent)%").font(.caption).foregroundStyle(.white.opacity(0.75))

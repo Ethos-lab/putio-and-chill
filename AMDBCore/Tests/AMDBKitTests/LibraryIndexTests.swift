@@ -53,6 +53,17 @@ import Testing
         #expect(!index.continueWatching.contains { $0.id == 12 })
     }
 
+    @Test func recentlyAddedShowsEachTitleOnce() async {
+        // Another version of a movie, and a show's second episode: each title once, at its newest file.
+        let putio = Self.tree()
+        putio.add(PutioFile(id: 15, name: "Dune.Part.Two.2024.2160p.mkv", fileType: "VIDEO", size: 9_000_000_000,
+                            createdAt: "2026-10-04T00:00:00"), to: 0)
+        let index = LibraryIndex(store: LocalStore(fileURL: nil))
+        index.configure(putio: putio, catalog: Self.catalog)
+        await index.refresh()
+        #expect(index.recentlyAdded.map(\.id) == [15, 12, 11])
+    }
+
     @Test func recentlyAddedByKindShowsEachShowOnce() async {
         let index = makeIndex()
         await index.refresh()

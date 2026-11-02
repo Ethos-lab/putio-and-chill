@@ -104,6 +104,8 @@ public struct LocalState: Codable, Sendable, Equatable {
     public var imdbWatchlist: [SavedTitle] = []
     /// IMDb id → TMDB title, so each watchlist title is looked up once.
     public var imdbMatches: [String: SavedTitle] = [:]
+    /// When new titles in `imdbMatches` were last looked up again for their artwork.
+    public var imdbArtworkCheckedAt: Date?
     /// Shows whose new episodes send a notification.
     public var followedShows: [SavedTitle] = []
     /// Titles picked with Fix Match (by file, folder or name), applied before automatic matching.
@@ -114,7 +116,7 @@ public struct LocalState: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case matches, unmatched, unmatchedAt, pending, recentSearches, lastPlayed, folderIDs, myList, finished, downloads, subtitleChoices
-        case imdbWatchlist, imdbMatches, followedShows, matchOverrides, badReleases
+        case imdbWatchlist, imdbMatches, imdbArtworkCheckedAt, followedShows, matchOverrides, badReleases
     }
 
     /// Every field is optional on disk, so files written by older versions keep loading.
@@ -133,6 +135,7 @@ public struct LocalState: Codable, Sendable, Equatable {
         subtitleChoices = try c.decodeIfPresent([Int64: SubtitleChoice].self, forKey: .subtitleChoices) ?? [:]
         imdbWatchlist = try c.decodeIfPresent([SavedTitle].self, forKey: .imdbWatchlist) ?? []
         imdbMatches = try c.decodeIfPresent([String: SavedTitle].self, forKey: .imdbMatches) ?? [:]
+        imdbArtworkCheckedAt = try c.decodeIfPresent(Date.self, forKey: .imdbArtworkCheckedAt)
         followedShows = try c.decodeIfPresent([SavedTitle].self, forKey: .followedShows) ?? []
         matchOverrides = try c.decodeIfPresent(MatchOverrides.self, forKey: .matchOverrides) ?? MatchOverrides()
         badReleases = try c.decodeIfPresent(Set<String>.self, forKey: .badReleases) ?? []

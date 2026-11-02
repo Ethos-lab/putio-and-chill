@@ -19,6 +19,8 @@ public final class IMDbWatchlistModel {
     @ObservationIgnored private var loadedCache = false
     /// How long a loaded watchlist is fresh before Home refreshes it.
     public static let freshFor: TimeInterval = 15 * 60
+    /// How long saved artwork of new titles is trusted before they're looked up again.
+    public static let artworkFreshFor: TimeInterval = 7 * 24 * 3600
 
     public init(store: LocalStore) { self.store = store }
 
@@ -55,8 +57,16 @@ public final class IMDbWatchlistModel {
             problem = "Couldn't reach IMDb."
             return
         }
-        var known = await store.snapshot.imdbMatches
-        let missing = titles.map(\.imdbID).filter { known[$0] == nil }
+        let saved = await store.snapshot
+        var known = saved.imdbMatches
+        // TMDB replaces (and removes) the early posters of new and upcoming titles, so once a week those, and any
+        // saved without a poster, are looked up again; a lookup that fails keeps what was saved.
+        let checkArtwork = saved.imdbArtworkCheckedAt.map { now.timeIntervalSince($0) >= Self.artworkFreshFor } ?? true
+        let recent = Calendar.current.component(.year, from: now) - 1
+        let missing = titles.filter { title in
+            guard let match = known[title.imdbID] else { return true }
+            return checkArtwork && (match.posterPath == nil || (title.year ?? recent) >= recent)
+        }.map(\.imdbID)
         // Up to four TMDB lookups at a time.
         let found = await withTaskGroup(of: (String, CatalogItem?).self) { group in
             var results: [String: CatalogItem] = [:]
@@ -82,6 +92,7 @@ public final class IMDbWatchlistModel {
         await store.update { state in
             state.imdbWatchlist = list
             state.imdbMatches = matches
+            if checkArtwork { state.imdbArtworkCheckedAt = now }
         }
     }
 }

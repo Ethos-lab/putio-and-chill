@@ -63,6 +63,28 @@ import Testing
         #expect(model.lastLoaded != now)
     }
 
+    @Test func newTitlesGetTheirArtworkAgainEachWeek() async {
+        // TMDB replaces (and removes) the early posters of new and upcoming titles: those are looked up again weekly.
+        let now = Date()
+        let year = Calendar.current.component(.year, from: now)
+        let service = FakeList(titles: [IMDbListTitle(imdbID: "tt1", title: "The Invite", kind: "movie", year: year),
+                                        IMDbListTitle(imdbID: "tt2692904", title: "Locke", kind: "movie", year: 2013)])
+        var catalog = FakeCatalog()
+        catalog.imdb = ["tt1": CatalogItem(tmdbID: 950028, mediaType: .movie, title: "The Invite", posterPath: "/early.jpg"),
+                        "tt2692904": locke]
+        let model = IMDbWatchlistModel(store: LocalStore(fileURL: nil))
+        model.configure(link: "ur123456", service: service, catalog: catalog)
+        await model.load(now: now)
+
+        catalog.imdb = ["tt1": CatalogItem(tmdbID: 950028, mediaType: .movie, title: "The Invite", posterPath: "/final.jpg")]
+        model.configure(link: "ur123456", service: service, catalog: catalog)
+        await model.load(force: true, now: now.addingTimeInterval(3600))
+        #expect(model.items.first?.posterPath == "/early.jpg", "within the week: as saved")
+        await model.load(force: true, now: now.addingTimeInterval(IMDbWatchlistModel.artworkFreshFor + 3600))
+        #expect(model.items.first?.posterPath == "/final.jpg")
+        #expect(model.items.map(\.title) == ["The Invite", "Locke"], "an older title isn't looked up again")
+    }
+
     @Test func disconnectingClearsIt() async {
         var catalog = FakeCatalog()
         catalog.imdb = ["tt2692904": locke]

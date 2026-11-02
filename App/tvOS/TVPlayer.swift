@@ -577,7 +577,7 @@ final class TVPlaybackCoordinator {
     private func getNext() {
         guard let next = nextUp, gettingTask == nil else { return }
         guard let query = next.query else { gettingFailed = true; refreshNextActions(atEnd: false); return }
-        gettingStatus = "Finding the best version…"
+        gettingStatus = "Matching…"
         refreshNextActions(atEnd: false)
         gettingTask = Task { [weak self] in
             guard let self else { return }

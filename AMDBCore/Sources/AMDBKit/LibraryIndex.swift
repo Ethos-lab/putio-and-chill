@@ -375,7 +375,14 @@ public final class LibraryIndex {
         return (a.file.updatedAt ?? "") > (b.file.updatedAt ?? "")
     }
 
-    public var recentlyAdded: [LibraryEntry] { Array(entries.prefix(20)) }
+    /// Newest files, each movie or show once, at its newest file (another version of a movie, a show's next episode).
+    public var recentlyAdded: [LibraryEntry] {
+        var seen: Set<String> = []
+        return Array(entries.filter { entry in
+            guard let match = entry.match else { return true }
+            return seen.insert("\(match.mediaType.rawValue)-\(match.tmdbID)").inserted
+        }.prefix(20))
+    }
 
     /// Newest movies, or newest shows (each show once, at its newest episode), for the Movies / TV Shows tabs.
     public func recentlyAdded(_ kind: MediaKind, limit: Int = 20) -> [LibraryEntry] {

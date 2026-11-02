@@ -158,7 +158,7 @@ struct TVTitleActions: View {
                 TVTransferStatus(transfer: transfer)
             } else {
                 Button { Task { await get(season: next.season, episode: next.episode) } } label: {
-                    if working { Label("Finding the best version…", systemImage: "hourglass") } else {
+                    if working { Label("Matching…", systemImage: "hourglass") } else {
                         Label("Get \(next.episodeLabel)", systemImage: "icloud.and.arrow.down")
                     }
                 }
@@ -183,7 +183,7 @@ struct TVTitleActions: View {
         switch model.action() {
         case .get:
             Button { Task { await get() } } label: {
-                if working { Label("Finding the best version…", systemImage: "hourglass") } else { Label("Get & Watch", systemImage: "play.fill") }
+                if working { Label("Matching…", systemImage: "hourglass") } else { Label("Get & Watch", systemImage: "play.fill") }
             }
             .tvPill().disabled(working).focused($primaryFocused)
             Button { openVersions() } label: { Label("Versions", systemImage: "square.stack.3d.up") }.tvPill()
