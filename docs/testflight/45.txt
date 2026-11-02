@@ -1,0 +1,12 @@
+Build 45
+
+Surprise me knows what you've watched
+• Surprise me no longer picks something you've watched. It learns that from your public IMDb ratings and check-ins (the IMDb profile you connected in Settings) and from what you've played in Putio & Chill. Settings shows how many watched titles IMDb gave; if your IMDb ratings are private, it says so (make them public on imdb.com for this to work).
+• New: Blast from the past, beside Surprise me on Home (and on Apple TV, and in the Mac menu). Same moods, but it picks only from what you've watched, favoring ones you rated 7 or more and haven't seen in over a year, and says how you rated it.
+
+Fixes
+• Recently Added to put.io shows each movie or show once, even with two versions of a movie or several new episodes.
+• Posters of new movies on your IMDb watchlist are refreshed every week (TMDB replaces early posters), and a picture that fails to download is tried once more.
+• "Finding the best version…" now reads "Matching…".
+
+Please try: with IMDb connected, open Settings and check the Watched count, then use Surprise me a few times (it shouldn't offer anything you've rated) and Blast from the past. Also check Recently Added for duplicates.
