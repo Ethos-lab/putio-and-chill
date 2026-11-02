@@ -28,8 +28,10 @@ public struct CatalogItem: Sendable, Hashable, Identifiable, Decodable {
     // Keys are camelCase because decoding uses .convertFromSnakeCase.
     enum CodingKeys: String, CodingKey {
         case id, mediaType, title, name, overview, posterPath, backdropPath, profilePath
-        case releaseDate, firstAirDate, voteAverage, genreIds, knownFor
+        case releaseDate, firstAirDate, voteAverage, genreIds, genres, knownFor
     }
+
+    private struct Genre: Decodable { let id: Int }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -45,7 +47,9 @@ public struct CatalogItem: Sendable, Hashable, Identifiable, Decodable {
         let date = try c.decodeIfPresent(String.self, forKey: .releaseDate) ?? c.decodeIfPresent(String.self, forKey: .firstAirDate)
         year = date.flatMap { Int($0.prefix(4)) }
         voteAverage = try c.decodeIfPresent(Double.self, forKey: .voteAverage)
-        genreIDs = try c.decodeIfPresent([Int].self, forKey: .genreIds) ?? []
+        // Lists give genre_ids; a title on its own (movie/{id}) gives its genres.
+        genreIDs = try c.decodeIfPresent([Int].self, forKey: .genreIds)
+            ?? (try? c.decodeIfPresent([Genre].self, forKey: .genres))?.map(\.id) ?? []
         knownFor = try c.decodeIfPresent([CatalogItem].self, forKey: .knownFor) ?? []
     }
 }

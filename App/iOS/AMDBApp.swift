@@ -29,6 +29,7 @@ struct AMDBApp: App {
                        bundledMDBListKey: Bundle.main.object(forInfoDictionaryKey: "MDBListAPIKey") as? String,
                        subtitleCache: SubtitleFileCache(directory: SubtitleFileCache.defaultDirectory()),
                        libraryCache: LibraryCache(fileURL: LibraryCache.defaultURL()), latestFeedURL: LatestFeed.defaultURL(),
+                       watchHistoryURL: WatchHistory.defaultURL(),
                        watchLogStore: KeychainWatchLogStore(), deviceName: UIDevice.current.name)
         _model = State(initialValue: model)
         _downloader = State(initialValue: OfflineDownloader(app: model))

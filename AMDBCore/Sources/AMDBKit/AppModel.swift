@@ -15,6 +15,8 @@ public struct ServiceFactory: Sendable {
     /// Latest movie / show lists that need no account (MyMoviz).
     public var latestLists: [any LatestTitlesSource]
     public var imdbLists: any IMDbListService
+    /// The user's IMDb ratings and check-ins (what they've watched).
+    public var imdbHistory: any IMDbHistoryService
     /// Reads torrents' file lists to catch fakes (see `ReleaseAggregator`).
     public var fileLists: FileListInspector
 
@@ -38,8 +40,10 @@ public struct ServiceFactory: Sendable {
                 latestLists: [any LatestTitlesSource] = [MyMovizClient(kind: .movie, transport: URLSessionTransport()),
                                                          MyMovizClient(kind: .tv, transport: URLSessionTransport())],
                 imdbLists: any IMDbListService = IMDbWatchlistClient(transport: URLSessionTransport()),
+                imdbHistory: any IMDbHistoryService = IMDbWatchlistClient(transport: URLSessionTransport()),
                 fileLists: FileListInspector = FileListInspector(transport: URLSessionTransport())) {
         self.imdbLists = imdbLists
+        self.imdbHistory = imdbHistory
         self.fileLists = fileLists
         self.makePutio = makePutio
         self.makeCatalog = makeCatalog
@@ -118,6 +122,8 @@ public final class AppModel {
     public let storage = PutioStorage()
     /// The user's public IMDb watchlist, matched to TMDB.
     public let imdbWatchlist: IMDbWatchlistModel
+    /// What the user has watched on IMDb (Surprise Me skips it, Blast from the Past picks from it).
+    public let watchHistory: WatchHistory
     /// Shows that notify about new episodes.
     public let episodeAlerts: EpisodeAlerts
     /// put.io MP4 conversions of videos Apple devices can't play as they are.
@@ -155,7 +161,7 @@ public final class AppModel {
                 bundledTMDBToken: String? = nil, ratingsCache: RatingsCache = RatingsCache(fileURL: nil),
                 bundledTraktClientID: String? = nil, bundledOpenSubtitlesKey: String? = nil, bundledMDBListKey: String? = nil,
                 subtitleCache: SubtitleFileCache = SubtitleFileCache(directory: nil),
-                libraryCache: LibraryCache = LibraryCache(fileURL: nil), latestFeedURL: URL? = nil,
+                libraryCache: LibraryCache = LibraryCache(fileURL: nil), latestFeedURL: URL? = nil, watchHistoryURL: URL? = nil,
                 watchLogStore: (any WatchLogStore)? = nil, deviceName: String = "This device") {
         self.tokens = tokens
         watchLog = WatchLogSync(store: watchLogStore, deviceName: deviceName)
@@ -187,6 +193,7 @@ public final class AppModel {
         downloads = DownloadsIndex(store: store)
         latestFeed = LatestFeed(fileURL: latestFeedURL)
         imdbWatchlist = IMDbWatchlistModel(store: store)
+        watchHistory = WatchHistory(fileURL: watchHistoryURL)
         episodeAlerts = EpisodeAlerts(store: store)
         rebuild()
     }
@@ -278,7 +285,16 @@ public final class AppModel {
         tokens.write(link.trimmingCharacters(in: .whitespacesAndNewlines), for: .imdb)
         rebuild()
         await imdbWatchlist.load(force: true)
+        Task { await loadWatchHistory(force: true) }
         return nil
+    }
+
+    /// Everything the user has watched: IMDb ratings and check-ins, and what they played here.
+    public func watchedTitles() -> [WatchedTitle] { watchHistory.titles(played: library.playedTitles) }
+
+    /// Reads the IMDb watch history again when it's stale (or always, with `force`).
+    public func loadWatchHistory(force: Bool = false) async {
+        await watchHistory.load(played: library.playedTitles, force: force)
     }
 
     public func disconnectIMDb() {
@@ -602,6 +618,7 @@ public final class AppModel {
         conversions.configure(putio: putio)
         episodeAlerts.configure(catalog: catalog)
         imdbWatchlist.configure(link: tokens.read(.imdb), service: factory.imdbLists, catalog: catalog)
+        watchHistory.configure(link: tokens.read(.imdb), service: factory.imdbHistory, catalog: catalog)
         transfers.configure(putio: putio, library: library)
         transfers.layout = FolderLayout(settings: settings)
         transfers.room.isEnabled = settings.makeRoom

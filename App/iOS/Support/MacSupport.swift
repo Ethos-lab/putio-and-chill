@@ -19,6 +19,7 @@ struct MacCommands: Commands {
             Divider()
             Button("Search") { router.tab = .search }.keyboardShortcut("f", modifiers: .command)
             Button("Surprise Me") { router.showSurprise = true }.keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Blast from the Past") { router.showBlast = true }.keyboardShortcut("b", modifiers: [.command, .shift])
             Divider()
             Button("Back") { KeyNav.shared.back() }.keyboardShortcut("[", modifiers: .command)
         }

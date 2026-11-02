@@ -30,4 +30,28 @@ final class SurpriseUITests: XCTestCase {
         XCTAssertTrue(pick.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Shuffle"].exists, "surprise page closes and the title page opens")
     }
+
+    /// Blast from the past, beside Surprise me on Home: a pick from the (demo) IMDb ratings, with what the user did.
+    func testBlastFromThePastPicksSomethingWatched() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoIMDb"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Surprise me"].waitForExistence(timeout: 20))
+        let blast = app.buttons["Blast from the past"]
+        XCTAssertTrue(blast.exists)
+        attach("1-home-card")
+        blast.tap()
+        let note = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'You rated it'")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 20), "the pick says how the user rated it")
+        XCTAssertTrue(app.buttons["Watch Again"].exists)
+        XCTAssertTrue(app.staticTexts["BLAST FROM THE PAST"].exists || app.buttons["Shuffle"].exists)
+        attach("2-blast")
+    }
+
+    private func attach(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 }

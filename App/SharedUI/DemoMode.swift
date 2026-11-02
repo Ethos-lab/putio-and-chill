@@ -43,7 +43,8 @@ enum DemoMode {
             episodeRatings: DemoEpisodeRatings(),
             makeSubtitles: { _ in DemoSubtitles() },
             latestLists: [DemoLatest(kind: .movie), DemoLatest(kind: .tv)],
-            imdbLists: DemoIMDbList())
+            imdbLists: DemoIMDbList(),
+            imdbHistory: DemoIMDbHistory())
         // `-demoIMDb` starts with an IMDb watchlist connected.
         var tokens: [TokenKey: String] = [.putio: "demo", .tmdb: "demo"]
         if ProcessInfo.processInfo.arguments.contains("-demoIMDb") { tokens[.imdb] = "https://www.imdb.com/user/ur12345678/watchlist" }
@@ -98,6 +99,7 @@ enum DemoMode {
         case "person": router.homePath = [.person(900)]
         case "collection": router.homePath = [.collection(8945)]
         case "surprise": router.showSurprise = true
+        case "blast": router.showBlast = true
         case "settings": router.showSettings = true
         case "chart":
             router.tab = .movies
@@ -594,6 +596,18 @@ struct DemoLatest: LatestTitlesSource {
         kind == .tv
             ? DemoCatalog.shows.map { LatestTitle(imdbID: nil, title: $0.title, year: $0.year, kind: .tv, source: "DEMO") }
             : DemoCatalog.movies.reversed().map { LatestTitle(imdbID: nil, title: $0.title, year: $0.year, kind: .movie, source: "DEMO") }
+    }
+}
+
+/// A demo IMDb watch history: the first demo movies and a show, rated years ago (Blast from the Past).
+struct DemoIMDbHistory: IMDbHistoryService {
+    func watchHistory(_ ref: IMDbListRef, limit: Int) async throws -> IMDbWatchHistory {
+        let rated = Date(timeIntervalSinceNow: -3 * 365 * 24 * 3600)
+        let picks = Array(DemoCatalog.movies.prefix(4)) + Array(DemoCatalog.shows.prefix(1))
+        return IMDbWatchHistory(titles: picks.enumerated().map { index, item in
+            IMDbWatchedTitle(imdbID: "tt\(item.tmdbID)", title: item.title, kind: item.mediaType == .tv ? "tvSeries" : "movie",
+                             year: item.year, rating: 9 - index % 2, date: rated)
+        }, ratingsArePrivate: false)
     }
 }
 

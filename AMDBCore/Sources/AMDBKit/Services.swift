@@ -137,3 +137,10 @@ public protocol IMDbListService: Sendable {
 }
 
 extension IMDbWatchlistClient: IMDbListService {}
+
+/// What the user has watched on IMDb (public ratings and check-ins).
+public protocol IMDbHistoryService: Sendable {
+    func watchHistory(_ ref: IMDbListRef, limit: Int) async throws -> IMDbWatchHistory
+}
+
+extension IMDbWatchlistClient: IMDbHistoryService {}

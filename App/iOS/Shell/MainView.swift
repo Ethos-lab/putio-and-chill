@@ -59,6 +59,7 @@ struct MainView: View {
         .sheet(item: $router.fixMatch) { FixMatchSheet(request: $0) }
         .sheet(isPresented: $router.showSettings) { SettingsView() }
         .fullScreenCover(isPresented: $router.showSurprise) { SurprisePage() }
+        .fullScreenCover(isPresented: $router.showBlast) { SurprisePage(mode: .blast) }
         .task {
             KeyNav.shared.router = router
             wireEvents()

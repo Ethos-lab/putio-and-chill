@@ -157,12 +157,16 @@ struct TVCollectionView: View {
     }
 }
 
-/// Surprise Me: pick Movies or Series and a mood; one big pick with its actions, Shuffle, and alternatives.
+/// Surprise Me: pick Movies or Series and a mood; one big pick with its actions, Shuffle, and alternatives. Something
+/// not watched yet; with `mode` Blast from the Past, something watched before.
 struct TVSurpriseView: View {
+    let mode: SurpriseModel.Mode
     @Environment(AppModel.self) private var app
     @State private var model: SurpriseModel?
     @State private var kind: MediaKind = .movie
     @State private var mood: Mood = .anything
+
+    init(mode: SurpriseModel.Mode = .surprise) { self.mode = mode }
 
     var body: some View {
         ScrollView(.vertical) {
@@ -174,7 +178,8 @@ struct TVSurpriseView: View {
                         Color.clear.containerRelativeFrame(.vertical) { height, _ in height * 0.84 }
                             .overlay {
                                 if model?.isEmpty == true {
-                                    Text("Nothing matched. Try another mood.").foregroundStyle(TVMetrics.secondaryText)
+                                    Text(emptyText).foregroundStyle(TVMetrics.secondaryText)
+                                        .multilineTextAlignment(.center).frame(maxWidth: 1100)
                                 } else {
                                     ProgressView()
                                 }
@@ -199,16 +204,34 @@ struct TVSurpriseView: View {
         .toolbar(.hidden, for: .tabBar)
         .task {
             guard model == nil, let catalog = app.catalog else { return }
-            let surprise = SurpriseModel(catalog: catalog)
+            let app = app
+            let surprise = SurpriseModel(catalog: catalog, mode: mode, watched: { app.watchedTitles() })
             model = surprise
             await surprise.roll(kind: kind, mood: mood)
+            // Opened before the IMDb history was read: once it's in, again.
+            guard mode == .blast, surprise.knowsNothing else { return }
+            await app.loadWatchHistory()
+            // Already being read (Home started it): wait for it.
+            var waited = 0
+            while app.watchHistory.isLoading, waited < 240 {
+                try? await Task.sleep(for: .milliseconds(500))
+                waited += 1
+            }
+            if !app.watchedTitles().isEmpty { await surprise.roll(kind: kind, mood: mood) }
         }
+    }
+
+    private var emptyText: String {
+        guard mode == .blast else { return "Nothing matched. Try another mood." }
+        guard model?.knowsNothing == true else { return "Nothing you've watched fits that mood. Try another." }
+        return "Nothing watched yet. Blast from the Past picks from your public IMDb ratings and check-ins (connect your "
+            + "IMDb profile under IMDb Watchlist) and what you've played here."
     }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 14) {
-                Text("Surprise Me").font(.system(size: 40, weight: .bold)).padding(.trailing, 24)
+                Text(mode == .blast ? "Blast from the Past" : "Surprise Me").font(.system(size: 40, weight: .bold)).padding(.trailing, 24)
                 kindChip("Movies", .movie)
                 kindChip("Series", .tv)
                 Spacer()
@@ -222,6 +245,9 @@ struct TVSurpriseView: View {
                     Button { mood = option; roll() } label: { Text(option.title).lineLimit(1).fixedSize() }
                         .tvChip(selected: mood == option)
                 }
+            }
+            if let pick = model?.pick, let note = model?.note(for: pick) {
+                Label(note, systemImage: "clock.arrow.circlepath").font(.system(size: 26, weight: .semibold))
             }
         }
         .padding(.horizontal, TVMetrics.edge)

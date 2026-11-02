@@ -22,19 +22,10 @@ struct TVHomeView: View {
                     TVContinueWatchingShelf(cards: app.library.continueWatchingCards)
                 }
                 TVShelf(title: "Can't decide?") {
-                    Button { router.open(.surprise) } label: {
-                        HStack(spacing: 24) {
-                            Image(systemName: "dice").font(.system(size: 54, weight: .light))
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Surprise Me").font(.system(size: 32, weight: .bold))
-                                Text("Pick a mood. Get a great movie or series.").font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText)
-                            }
-                        }
-                        .padding(.horizontal, 40)
-                        .frame(width: 700, height: 180, alignment: .leading)
-                        .background(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    pickCard("Surprise Me", "Pick a mood. Get a great movie or series.", icon: "dice") { router.open(.surprise) }
+                    pickCard("Blast from the Past", "Pick a mood. Watch a favorite again.", icon: "clock.arrow.circlepath") {
+                        router.open(.blast)
                     }
-                    .buttonStyle(.card)
                 }
                 if !app.myList.items.isEmpty {
                     TVShelf(title: "My List", trailing: AnyView(Text("\(app.myList.items.count) saved").font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText))) {
@@ -75,7 +66,10 @@ struct TVHomeView: View {
         // The featured art runs up behind the floating tab bar.
         .ignoresSafeArea(edges: .top)
         .tvPageBackground()
-        .task { await app.imdbWatchlist.load() }
+        .task {
+            await app.imdbWatchlist.load()
+            await app.loadWatchHistory()
+        }
         // Back on Home: anything watched on another device lately (at most every 30 seconds).
         .onAppear { Task { await app.refreshContinueWatching(minInterval: 30) } }
         .task {
@@ -289,5 +283,24 @@ struct TVHeroCarousel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .focusSection()
         }
+    }
+}
+
+extension TVHomeView {
+    /// A "Can't decide?" card: Surprise Me, or Blast from the Past.
+    func pickCard(_ title: String, _ detail: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 24) {
+                Image(systemName: icon).font(.system(size: 54, weight: .light))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).font(.system(size: 32, weight: .bold))
+                    Text(detail).font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText)
+                }
+            }
+            .padding(.horizontal, 40)
+            .frame(width: 700, height: 180, alignment: .leading)
+            .background(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+        .buttonStyle(.card)
     }
 }

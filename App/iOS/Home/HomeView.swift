@@ -57,7 +57,10 @@ struct HomeView: View {
             await app.imdbWatchlist.load(force: true)
             await app.library.refresh(retryUnmatched: true)
         }
-        .task { await app.imdbWatchlist.load() }
+        .task {
+            await app.imdbWatchlist.load()
+            await app.loadWatchHistory()
+        }
         // Back on Home: anything watched on another device lately (at most every 30 seconds).
         .onAppear { Task { await app.refreshContinueWatching(minInterval: 30) } }
         .task {
@@ -69,28 +72,53 @@ struct HomeView: View {
     }
 }
 
-/// "Can't decide?" entry point for Surprise me.
+/// "Can't decide?": Surprise me (something new) or Blast from the past (something watched before). The buttons sit
+/// beside the words when they fit, under them on a phone.
 private struct SurpriseCard: View {
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        Button { router.showSurprise = true } label: {
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 14) {
-                Text("🎲").font(.system(size: 30))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Can't decide?").font(.headline)
-                    Text("Pick a mood and get a great movie or series").font(.footnote).foregroundStyle(.white.opacity(0.65))
-                }
+                words
                 Spacer(minLength: 8)
-                Text("Surprise me").font(.subheadline.weight(.bold)).foregroundStyle(.black)
-                    .padding(.horizontal, 16).padding(.vertical, 9).background(.white, in: Capsule())
+                buttons
             }
-            .padding(14)
-            .glassRounded(18)
+            VStack(alignment: .leading, spacing: 12) {
+                words
+                buttons
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .glassRounded(18)
+        .frame(maxWidth: 720)
+        .padding(.horizontal, Metrics.gutter(sizeClass))
+    }
+
+    private var words: some View {
+        HStack(spacing: 14) {
+            Text("🎲").font(.system(size: 30))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Can't decide?").font(.headline)
+                Text("Pick a mood: something new, or one you loved").font(.footnote).foregroundStyle(.white.opacity(0.65))
+            }
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            Button { router.showSurprise = true } label: { pill("Surprise me", filled: true) }
+            Button { router.showBlast = true } label: { pill("Blast from the past", filled: false) }
         }
         .buttonStyle(.lift)
-        .frame(maxWidth: 640)
-        .padding(.horizontal, Metrics.gutter(sizeClass))
+    }
+
+    private func pill(_ title: String, filled: Bool) -> some View {
+        Text(title).font(.subheadline.weight(.bold)).lineLimit(1).fixedSize()
+            .foregroundStyle(filled ? .black : .white)
+            .padding(.horizontal, 16).padding(.vertical, 9)
+            .background(filled ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.16)), in: Capsule())
     }
 }

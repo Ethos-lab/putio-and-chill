@@ -27,6 +27,13 @@ import Testing
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer K")
     }
 
+    @Test func oneTitleHasItsGenres() async throws {
+        // A title on its own (movie/{id}) lists its genres by name, not as genre_ids.
+        let stub = StubTransport(json: #"{"id":949,"title":"Heat","release_date":"1995-12-15","genres":[{"id":80,"name":"Crime"},{"id":18,"name":"Drama"}]}"#)
+        let item = try await CatalogClient(accessToken: "K", transport: stub).item(.movie, id: 949)
+        #expect(item.genreIDs == [80, 18])
+    }
+
     @Test func popularWithoutMediaTypeInfersKind() async throws {
         let stub = StubTransport(json: #"{"results":[{"id":1,"name":"Show","first_air_date":""}]}"#)
         let items = try await CatalogClient(accessToken: "K", transport: stub).popular(.tv)

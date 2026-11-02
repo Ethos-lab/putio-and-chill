@@ -47,8 +47,8 @@ public enum IMDbWatchlistError: Error, Equatable, Sendable {
 /// Reads a public IMDb watchlist or list (titles in IMDb's order) through IMDb's GraphQL API, which needs no sign-in
 /// for public lists. Read-only.
 public struct IMDbWatchlistClient: Sendable {
-    private let endpoint: URL
-    private let http: HTTPRequester
+    let endpoint: URL
+    let http: HTTPRequester
 
     public init(transport: any HTTPTransport, endpoint: URL = URL(string: "https://api.graphql.imdb.com/")!) {
         self.endpoint = endpoint
@@ -104,7 +104,7 @@ public struct IMDbWatchlistClient: Sendable {
         return userID
     }
 
-    private static let headers = [
+    static let headers = [
         "x-imdb-client-name": "imdb-web-next-localized",
         "x-imdb-user-country": "US",
         "x-imdb-user-language": "en-US",
@@ -116,7 +116,7 @@ public struct IMDbWatchlistClient: Sendable {
         let data: DataBody?
     }
 
-    private static func clean(_ id: String) -> String { id.filter { $0.isLetter || $0.isNumber } }
+    static func clean(_ id: String) -> String { id.filter { $0.isLetter || $0.isNumber } }
 
     struct Response: Decodable {
         struct DataBody: Decodable { let list: List? }

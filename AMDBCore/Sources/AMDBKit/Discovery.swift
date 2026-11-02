@@ -143,55 +143,65 @@ public enum Mood: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
-/// Random well-rated pick (TMDB rating ≥ 6.5 with ≥ 500 votes) for a mood, avoiding recent repeats.
+/// Random pick for a mood, avoiding recent repeats. Surprise Me: a well-rated title (TMDB rating ≥ 6.5 with ≥ 500
+/// votes) the user hasn't watched. Blast from the Past: one they have, favoring ones they rated well and haven't seen
+/// in a while.
 @Observable @MainActor
 public final class SurpriseModel {
+    public enum Mode: Sendable { case surprise, blast }
+
     /// Lowest TMDB rating a pick can have, and the votes needed for that rating to count.
     public static let minRating = 6.5
     public static let minVotes = 500
 
+    public let mode: Mode
     public private(set) var pick: CatalogItem?
     /// Other good matches for the same mood, offered as "not feeling it?" options.
     public private(set) var alternatives: [CatalogItem] = []
     public private(set) var isRolling = false
     public private(set) var isEmpty = false
+    /// Blast from the Past knows of nothing watched (so it says how it learns).
+    public private(set) var knowsNothing = false
 
     @ObservationIgnored private let catalog: any CatalogService
+    @ObservationIgnored private let watched: @MainActor () -> [WatchedTitle]
+    @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let random: (Range<Int>) -> Int
     @ObservationIgnored private var recent: [String] = []
+    @ObservationIgnored private var watchedByID: [String: WatchedTitle] = [:]
 
-    public init(catalog: any CatalogService, random: @escaping (Range<Int>) -> Int = { Int.random(in: $0) }) {
+    public init(catalog: any CatalogService, mode: Mode = .surprise, watched: @escaping @MainActor () -> [WatchedTitle] = { [] },
+                now: @escaping () -> Date = Date.init, random: @escaping (Range<Int>) -> Int = { Int.random(in: $0) }) {
         self.catalog = catalog
+        self.mode = mode
+        self.watched = watched
+        self.now = now
         self.random = random
     }
 
     public func roll(kind: MediaKind, mood: Mood) async {
         isRolling = true
         defer { isRolling = false }
-        let genres = mood.genreIDs(for: kind)
-        guard let first = try? await catalog.discover(kind, genreIDs: genres, minRating: Self.minRating, minVotes: Self.minVotes, page: 1) else {
-            pick = nil
-            isEmpty = true
-            return
+        switch mode {
+        case .surprise: await rollSurprise(kind: kind, mood: mood)
+        case .blast: rollBlast(kind: kind, mood: mood)
         }
-        var items = first.items
-        let page = random(1..<(min(first.totalPages, 10) + 1))
-        if page > 1, let other = try? await catalog.discover(kind, genreIDs: genres, minRating: Self.minRating, minVotes: Self.minVotes, page: page),
-           !other.items.isEmpty {
-            items = other.items
+    }
+
+    /// Blast from the Past: what the user did with the pick ("You rated it 8 in 2021").
+    public func note(for item: CatalogItem) -> String? {
+        guard mode == .blast, let title = watchedByID[item.id] else { return nil }
+        return Self.note(title)
+    }
+
+    static func note(_ title: WatchedTitle) -> String {
+        let year = title.lastSeen.map { Calendar.current.component(.year, from: $0) }
+        switch (title.rating, year) {
+        case let (rating?, year?): return "You rated it \(rating) in \(year)"
+        case let (rating?, nil): return "You rated it \(rating)"
+        case let (nil, year?): return "You watched it in \(year)"
+        case (nil, nil): return "You've seen it"
         }
-        let fresh = items.filter { !recent.contains($0.id) }
-        let candidates = fresh.isEmpty ? items : fresh
-        guard !candidates.isEmpty else {
-            pick = nil
-            isEmpty = true
-            return
-        }
-        let chosen = candidates[random(0..<candidates.count)]
-        recent = Array((recent + [chosen.id]).suffix(20))
-        pick = chosen
-        alternatives = sample(candidates.filter { $0.id != chosen.id && $0.backdropPath != nil }, count: 6)
-        isEmpty = false
     }
 
     /// Swaps in one of the alternatives; the current pick takes its place in the list.
@@ -200,6 +210,62 @@ public final class SurpriseModel {
         alternatives[index] = current
         recent = Array((recent + [item.id]).suffix(20))
         pick = item
+    }
+
+    private func rollSurprise(kind: MediaKind, mood: Mood) async {
+        let genres = mood.genreIDs(for: kind)
+        let seen = Set(watched().map(\.id))
+        guard let first = try? await catalog.discover(kind, genreIDs: genres, minRating: Self.minRating, minVotes: Self.minVotes, page: 1) else {
+            pick = nil
+            isEmpty = true
+            return
+        }
+        var items = first.items.filter { !seen.contains($0.id) }
+        // A random page of the matches; another (twice at most) when everything on it was watched.
+        for _ in 0..<3 {
+            let page = random(1..<(min(first.totalPages, 10) + 1))
+            if page > 1, let other = try? await catalog.discover(kind, genreIDs: genres, minRating: Self.minRating,
+                                                                 minVotes: Self.minVotes, page: page) {
+                let unseen = other.items.filter { !seen.contains($0.id) }
+                if !unseen.isEmpty { items = unseen; break }
+                if other.items.isEmpty { break }
+            } else if !items.isEmpty || first.totalPages <= 1 {
+                break
+            }
+        }
+        present(items)
+    }
+
+    private func rollBlast(kind: MediaKind, mood: Mood) {
+        let all = watched().filter(\.finished)
+        watchedByID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        knowsNothing = all.isEmpty
+        let genres = Set(mood.genreIDs(for: kind))
+        let matching = all.filter { $0.title.kind == kind && (genres.isEmpty || !genres.isDisjoint(with: $0.title.genreIDs ?? [])) }
+        // Favorites first: rated 7 or more (or not rated), and not seen in the last year.
+        let yearAgo = now().addingTimeInterval(-365 * 24 * 3600)
+        let favorites = matching.filter { ($0.rating ?? 7) >= 7 && ($0.lastSeen.map { $0 < yearAgo } ?? true) }
+        present((favorites.isEmpty ? matching : favorites).map(\.item), more: matching.map(\.item))
+    }
+
+    /// Picks one of `items` not picked lately; the alternatives come from the rest of them, then from `more`.
+    private func present(_ items: [CatalogItem], more: [CatalogItem] = []) {
+        let fresh = items.filter { !recent.contains($0.id) }
+        let candidates = fresh.isEmpty ? items : fresh
+        guard !candidates.isEmpty else {
+            pick = nil
+            alternatives = []
+            isEmpty = true
+            return
+        }
+        let chosen = candidates[random(0..<candidates.count)]
+        recent = Array((recent + [chosen.id]).suffix(20))
+        pick = chosen
+        var options = sample(candidates.filter { $0.id != chosen.id && $0.backdropPath != nil }, count: 6)
+        let taken = Set(candidates.map(\.id))
+        options += sample(more.filter { !taken.contains($0.id) && $0.backdropPath != nil }, count: 6 - options.count)
+        alternatives = options
+        isEmpty = false
     }
 
     private func sample(_ items: [CatalogItem], count: Int) -> [CatalogItem] {

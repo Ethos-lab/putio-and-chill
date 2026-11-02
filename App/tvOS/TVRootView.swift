@@ -168,6 +168,7 @@ struct TVRootView: View {
                 case let .person(id): TVPersonView(personID: id)
                 case let .collection(id): TVCollectionView(collectionID: id)
                 case .surprise: TVSurpriseView()
+                case .blast: TVSurpriseView(mode: .blast)
                 case .organize: TVOrganizeView()
                 case let .files(folder): TVFilesView(folder: folder)
                 case .trash: TVTrashView()
@@ -252,6 +253,7 @@ struct TVRootView: View {
         case "person": router.homePath = [.person(900)]
         case "collection": router.homePath = [.collection(8945)]
         case "surprise": router.homePath = [.surprise]
+        case "blast": router.homePath = [.blast]
         case "chart": router.tab = .top250
         case "upcoming": router.tab = .upcoming
         case "library": router.tab = .library

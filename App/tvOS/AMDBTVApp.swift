@@ -24,6 +24,7 @@ struct AMDBTVApp: App {
             bundledMDBListKey: info.object(forInfoDictionaryKey: "MDBListAPIKey") as? String,
             subtitleCache: SubtitleFileCache(directory: SubtitleFileCache.defaultDirectory()),
             libraryCache: LibraryCache(fileURL: LibraryCache.defaultURL()), latestFeedURL: LatestFeed.defaultURL(),
+            watchHistoryURL: WatchHistory.defaultURL(),
             watchLogStore: KeychainWatchLogStore(), deviceName: UIDevice.current.name))
     }
 

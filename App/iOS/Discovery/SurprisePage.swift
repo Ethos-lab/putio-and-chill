@@ -3,8 +3,10 @@ import AMDBKit
 import SwiftUI
 
 /// "Can't decide?" — a full-screen, cinematic random pick for a mood. Shuffle with the dice or a swipe;
-/// "Not feeling it?" offers other matches for the same mood.
+/// "Not feeling it?" offers other matches for the same mood. Surprise me picks something not watched yet; Blast from
+/// the past (`mode`) something watched before.
 struct SurprisePage: View {
+    let mode: SurpriseModel.Mode
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
@@ -17,6 +19,9 @@ struct SurprisePage: View {
     @State private var shuffles = 0
 
     private var regular: Bool { sizeClass != .compact }
+    private var blast: Bool { mode == .blast }
+
+    init(mode: SurpriseModel.Mode = .surprise) { self.mode = mode }
 
     var body: some View {
         GeometryReader { proxy in
@@ -48,8 +53,20 @@ struct SurprisePage: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: shuffles)
         .task {
             guard model == nil, let catalog = app.catalog else { return }
-            model = SurpriseModel(catalog: catalog)
-            await model?.roll(kind: kind, mood: mood)
+            let app = app
+            let picker = SurpriseModel(catalog: catalog, mode: mode, watched: { app.watchedTitles() })
+            model = picker
+            await picker.roll(kind: kind, mood: mood)
+            // Opened before the IMDb history was read: once it's in, again.
+            guard blast, picker.knowsNothing else { return }
+            await app.loadWatchHistory()
+            // Already being read (Home started it): wait for it.
+            var waited = 0
+            while app.watchHistory.isLoading, waited < 240 {
+                try? await Task.sleep(for: .milliseconds(500))
+                waited += 1
+            }
+            if !app.watchedTitles().isEmpty { await picker.roll(kind: kind, mood: mood) }
         }
         .task(id: model?.pick?.id) { await loadDetail() }
         .onChange(of: kind) { shuffle() }
@@ -95,7 +112,7 @@ struct SurprisePage: View {
             .accessibilityLabel("Close")
             Spacer()
             if regular {
-                Text("SURPRISE ME").font(.caption.weight(.semibold)).tracking(3).foregroundStyle(.white.opacity(0.8))
+                Text(blast ? "BLAST FROM THE PAST" : "SURPRISE ME").font(.caption.weight(.semibold)).tracking(3).foregroundStyle(.white.opacity(0.8))
                 Spacer()
             }
             kindToggle
@@ -152,9 +169,13 @@ struct SurprisePage: View {
     @ViewBuilder private var content: some View {
         if let model, let pick = model.pick {
             VStack(alignment: .leading, spacing: regular ? 14 : 10) {
-                Text("TONIGHT'S PICK · \(mood.emoji) \(mood.title.uppercased())")
+                Text("\(blast ? "FROM YOUR PAST" : "TONIGHT'S PICK") · \(mood.emoji) \(mood.title.uppercased())")
                     .font(.caption.weight(.semibold)).tracking(2).foregroundStyle(.white.opacity(0.7))
                 titleBlock(pick)
+                if let note = model.note(for: pick) {
+                    Label(note, systemImage: "clock.arrow.circlepath")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                }
                 MetaLine(item: pick, detail: detail, ratings: ratings)
                 if let genres = detail?.genres, !genres.isEmpty {
                     Text(genres.prefix(4).joined(separator: " · ")).font(.caption).foregroundStyle(.white.opacity(0.6))
@@ -172,14 +193,25 @@ struct SurprisePage: View {
                                     removal: .move(edge: .leading).combined(with: .opacity)))
         } else if model?.isEmpty == true {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Nothing matched that mood").font(.title2.weight(.semibold))
-                Text("Try another mood or switch between movies and series.").foregroundStyle(.white.opacity(0.7))
+                Text(emptyTitle).font(.title2.weight(.semibold))
+                Text(emptyDetail).foregroundStyle(.white.opacity(0.7)).frame(maxWidth: 560, alignment: .leading)
             }
             .padding(.horizontal, Metrics.gutter(sizeClass))
         } else {
             HStack { Spacer(); ProgressView().controlSize(.large); Spacer() }
                 .frame(maxHeight: .infinity)
         }
+    }
+
+    private var emptyTitle: String {
+        guard blast else { return "Nothing matched that mood" }
+        return model?.knowsNothing == true ? "Nothing watched yet" : "Nothing you've watched fits that mood"
+    }
+
+    private var emptyDetail: String {
+        guard blast, model?.knowsNothing == true else { return "Try another mood or switch between movies and series." }
+        return "Blast from the past picks from what you've watched: your IMDb ratings and check-ins (connect your IMDb "
+            + "profile in Settings, with ratings public) and what you've played here."
     }
 
     @ViewBuilder private func titleBlock(_ pick: CatalogItem) -> some View {
@@ -197,7 +229,7 @@ struct SurprisePage: View {
 
     private func actions(_ pick: CatalogItem) -> some View {
         HStack(spacing: 12) {
-            Button { open(pick) } label: { Label("Watch This", systemImage: "play.fill") }
+            Button { open(pick) } label: { Label(blast ? "Watch Again" : "Watch This", systemImage: "play.fill") }
                 .buttonStyle(.primaryPill)
             MyListButton(item: pick, iconOnly: !regular)
             Spacer(minLength: 0)

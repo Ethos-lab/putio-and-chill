@@ -12,15 +12,18 @@ public struct FeedTitle: Codable, Sendable, Hashable {
     public let backdropPath: String?
     public let year: Int?
     public let voteAverage: Double?
+    /// TMDB genres; nil in files saved before they were kept.
+    public let genreIDs: [Int]?
 
     init(_ item: CatalogItem) {
         tmdbID = item.tmdbID; kind = item.mediaType; title = item.title; overview = item.overview
         posterPath = item.posterPath; backdropPath = item.backdropPath; year = item.year; voteAverage = item.voteAverage
+        genreIDs = item.genreIDs
     }
 
     public var item: CatalogItem {
         CatalogItem(tmdbID: tmdbID, mediaType: kind, title: title, overview: overview, posterPath: posterPath,
-                    backdropPath: backdropPath, year: year, voteAverage: voteAverage)
+                    backdropPath: backdropPath, year: year, voteAverage: voteAverage, genreIDs: genreIDs ?? [])
     }
 }
 

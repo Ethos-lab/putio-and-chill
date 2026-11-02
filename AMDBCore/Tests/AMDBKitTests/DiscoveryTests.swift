@@ -60,6 +60,56 @@ import Testing
         #expect(surprise.isEmpty)
     }
 
+    private func watched(_ id: Int, _ title: String, genres: [Int] = [], rating: Int? = nil, seen: Date? = nil,
+                         finished: Bool = true) -> WatchedTitle {
+        WatchedTitle(title: FeedTitle(CatalogItem(tmdbID: id, mediaType: .movie, title: title, backdropPath: "/b\(id).jpg", genreIDs: genres)),
+                     rating: rating, lastSeen: seen, finished: finished)
+    }
+
+    @Test func surpriseNeverPicksWhatWasWatched() async {
+        var catalog = FakeCatalog()
+        catalog.discovered = (1...5).map { CatalogItem(tmdbID: $0, mediaType: .movie, title: "M\($0)", backdropPath: "/b\($0).jpg") }
+        // Only started here counts too: it's in the played list.
+        let seen = [watched(1, "M1"), watched(2, "M2"), watched(3, "M3", finished: false)]
+        let surprise = SurpriseModel(catalog: catalog, watched: { seen }, random: { $0.lowerBound })
+        await surprise.roll(kind: .movie, mood: .anything)
+        #expect(surprise.pick?.tmdbID == 4)
+        #expect(surprise.alternatives.map(\.tmdbID) == [5])
+    }
+
+    @Test func blastPicksWatchedFavoritesForTheMood() async {
+        let now = Date()
+        let longAgo = now.addingTimeInterval(-3 * 365 * 24 * 3600)
+        let seen = [watched(1, "Heat", genres: [80, 53], rating: 9, seen: longAgo),
+                    watched(2, "Arrival", genres: [878], rating: 9, seen: longAgo),
+                    watched(3, "Se7en", genres: [53], rating: 5, seen: longAgo),
+                    watched(4, "Collateral", genres: [53], rating: 8, seen: now),
+                    watched(5, "Drive", genres: [53], finished: false)]
+        let blast = SurpriseModel(catalog: FakeCatalog(), mode: .blast, watched: { seen }, now: { now }, random: { $0.lowerBound })
+        await blast.roll(kind: .movie, mood: .thrill)
+        // Rated 7+ and not seen in the last year first; then the rest of the mood; never one only started.
+        #expect(blast.pick?.tmdbID == 1)
+        #expect(blast.alternatives.map(\.tmdbID) == [3, 4])
+        #expect(blast.note(for: blast.pick!) == "You rated it 9 in \(Calendar.current.component(.year, from: longAgo))")
+        #expect(!blast.knowsNothing)
+    }
+
+    @Test func blastWithNothingWatchedSaysSo() async {
+        let blast = SurpriseModel(catalog: FakeCatalog(), mode: .blast, watched: { [] }, random: { $0.lowerBound })
+        await blast.roll(kind: .movie, mood: .anything)
+        #expect(blast.pick == nil)
+        #expect(blast.isEmpty)
+        #expect(blast.knowsNothing)
+    }
+
+    @Test func blastNotes() {
+        let date = DateComponents(calendar: .current, year: 2019, month: 6, day: 1).date
+        #expect(SurpriseModel.note(watched(1, "A", rating: 8, seen: date)) == "You rated it 8 in 2019")
+        #expect(SurpriseModel.note(watched(1, "A", rating: 8)) == "You rated it 8")
+        #expect(SurpriseModel.note(watched(1, "A", seen: date)) == "You watched it in 2019")
+        #expect(SurpriseModel.note(watched(1, "A")) == "You've seen it")
+    }
+
     @Test func surprisePicksAreRatedAtLeastSixAndAHalf() async {
         let calls = DiscoverCalls()
         var catalog = FakeCatalog()
