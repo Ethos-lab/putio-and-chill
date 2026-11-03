@@ -26,6 +26,32 @@ enum AskAMDB {
         return AskRequest()
     }
 
+    /// Why Apple Intelligence didn't answer, for the person who asked ("couldn't answer that right now" said nothing).
+    static func explain(_ error: any Error) -> String {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *), let error = error as? LanguageModelSession.GenerationError {
+            switch error {
+            case .guardrailViolation, .refusal:
+                return "Apple Intelligence wouldn't answer that one. Try saying it differently."
+            case .exceededContextWindowSize:
+                return "That's too long for Apple Intelligence. Try a shorter request."
+            case .assetsUnavailable:
+                return "Apple Intelligence isn't ready yet: its model may still be downloading. Try again later."
+            case .rateLimited, .concurrentRequests:
+                return "Apple Intelligence is busy. Try again in a moment."
+            case .unsupportedLanguageOrLocale:
+                return "Apple Intelligence doesn't understand that language yet."
+            default:
+                break
+            }
+        }
+        #endif
+        // Anything else (the safety check failing to run, say): which part failed, briefly.
+        let error = error as NSError
+        let part = error.domain.split(separator: ".").last.map(String.init) ?? error.domain
+        return "Apple Intelligence couldn't answer that (\(part) error \(error.code)). Try again later."
+    }
+
     private static let instructions = """
         You turn a person's request for something to watch into search filters for a movie database. \
         Only fill in what the request says or clearly implies; leave everything else empty. \

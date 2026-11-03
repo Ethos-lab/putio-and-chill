@@ -34,7 +34,8 @@ private struct SearchContent: View {
     @State private var askResults: [CatalogItem]?
     @State private var askSummary = ""
     @State private var asking = false
-    @State private var askFailed = false
+    /// Why Ask Chill got no answer.
+    @State private var askError: String?
 
     var body: some View {
         let compact = sizeClass == .compact
@@ -83,8 +84,8 @@ private struct SearchContent: View {
                         Text("Nothing matched all of that. Try saying it a little differently.").font(.footnote).foregroundStyle(.secondary)
                     }
                     grid(askResults)
-                } else if askFailed {
-                    Text("Apple Intelligence couldn't answer that right now.").font(.footnote).foregroundStyle(.secondary)
+                } else if let askError {
+                    Text(askError).font(.footnote).foregroundStyle(.secondary)
                 }
 
                 if askResults == nil, let releaseQuery = model.releaseQuery {
@@ -149,7 +150,7 @@ private struct SearchContent: View {
                 focused = true
             }
         }
-        .onChange(of: model.query) { _, _ in askResults = nil; askFailed = false }
+        .onChange(of: model.query) { _, _ in askResults = nil; askError = nil }
     }
 
     private var suggestions: some View {
@@ -196,7 +197,7 @@ private struct SearchContent: View {
     private func ask() async {
         guard let catalog = app.catalog else { return }
         asking = true
-        askFailed = false
+        askError = nil
         defer { asking = false }
         focused = false
         do {
@@ -205,7 +206,7 @@ private struct SearchContent: View {
             askResults = await AskSearch.run(request, catalog: catalog)
             await model.commit()
         } catch {
-            askFailed = true
+            askError = AskAMDB.explain(error)
         }
     }
 

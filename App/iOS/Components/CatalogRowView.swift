@@ -67,7 +67,7 @@ struct EntryCard: View {
     @State private var heldAt: Date?
 
     var body: some View {
-        let resume = app.library.resumeSeconds(for: entry)
+        let resume = app.library.startSeconds(for: entry)
         Button {
             if let heldAt, Date().timeIntervalSince(heldAt) < 3 {
                 self.heldAt = nil

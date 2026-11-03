@@ -170,6 +170,9 @@ private struct TitleHeader: View {
             .frame(maxWidth: 640, alignment: .leading)
             .padding(.horizontal, Metrics.gutter(sizeClass))
             .padding(.bottom, 24)
+            // The page runs under the status bar: a tall header (two lines of ratings, two rows of buttons) would
+            // otherwise grow up under it and the back button. Shorter ones sit at the backdrop's bottom as before.
+            .padding(.top, regular ? 100 : 124)
         }
         .fullScreenCover(item: $youtubeFallback) { YouTubeFallback(youtubeKey: $0.key) { youtubeFallback = nil }.ignoresSafeArea() }
     }

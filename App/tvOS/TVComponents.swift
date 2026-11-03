@@ -347,7 +347,7 @@ struct TVEntryShelf: View {
     var body: some View {
         TVShelf(title: title) {
             ForEach(entries) { entry in
-                let resume = app.library.resumeSeconds(for: entry)
+                let resume = app.library.startSeconds(for: entry)
                 TVWideCard(title: entry.match?.title ?? entry.displayTitle,
                            subtitle: Self.caption(entry, resume: resume, left: app.library.remainingSeconds(for: entry)),
                            imagePath: entry.match?.backdropPath ?? entry.match?.posterPath,
@@ -388,7 +388,7 @@ struct TVContinueWatchingShelf: View {
             ForEach(cards) { card in
                 switch card {
                 case let .resume(entry):
-                    let resume = app.library.resumeSeconds(for: entry)
+                    let resume = app.library.startSeconds(for: entry)
                     TVWideCard(title: entry.match?.title ?? entry.displayTitle,
                                subtitle: TVEntryShelf.caption(entry, resume: resume, left: app.library.remainingSeconds(for: entry)),
                                imagePath: entry.match?.backdropPath ?? entry.match?.posterPath,

@@ -62,6 +62,17 @@ import Testing
         #expect(seconds == 4360)
     }
 
+    /// Stopped in the credits on another device (put.io's position, no "watched" mark): it's watched, so it plays from
+    /// the start instead of resuming two minutes before the end.
+    @Test func positionInTheCreditsPlaysFromTheStart() async {
+        let (model, library, _, _) = rig()
+        let file = PutioFile(id: 9, name: "Dune.mkv", fileType: "VIDEO", startFrom: 9700, videoMetadata: .init(duration: 9960))
+        await library.record(file: file, match: LibraryMatch(tmdbID: 693134, mediaType: .movie, season: nil, episode: nil, confidence: 1))
+        #expect(library.isWatched(fileID: 9))
+        #expect(library.entries.first.map(library.startSeconds) == 0)
+        guard case .play = model.action() else { Issue.record("expected play, got \(model.action())"); return }
+    }
+
     @Test func movieQueryAndTarget() async {
         let (model, _, _, _) = rig()
         await model.load()

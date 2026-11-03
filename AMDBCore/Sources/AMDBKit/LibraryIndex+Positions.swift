@@ -24,6 +24,10 @@ extension LibraryIndex {
         isWatched(fileID: entry.id, seconds: resumeSeconds(for: entry), length: durations[entry.id] ?? entry.file.duration)
     }
 
+    /// Where playing `entry` starts: its position, or the beginning once it's watched (put.io's position from another
+    /// device may still sit in the credits).
+    public func startSeconds(for entry: LibraryEntry) -> Int { isWatched(entry) ? 0 : resumeSeconds(for: entry) }
+
     private func isWatched(fileID: Int64, seconds: Int, length: Int?) -> Bool {
         if positions[fileID]?.isWatched == true { return true }
         guard seconds >= Watched.rewatchSeconds, let length else { return false }

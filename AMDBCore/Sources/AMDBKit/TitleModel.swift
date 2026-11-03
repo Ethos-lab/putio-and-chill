@@ -107,7 +107,8 @@ public final class TitleModel {
         guard let best = library.lastWatchedCopy(hits)
             ?? hits.max(by: { library.resumeSeconds(for: $0) < library.resumeSeconds(for: $1) }) else { return .get }
         let seconds = library.resumeSeconds(forTitleOf: best)
-        return seconds >= 30 ? .resume(best, seconds: seconds) : .play(best)
+        // A position in the credits (put.io's, from another device) is watched: play it from the start.
+        return seconds >= 30 && !library.isWatched(best) ? .resume(best, seconds: seconds) : .play(best)
     }
 
     /// How many episodes TMDB lists for `season` (nil when it doesn't say), for a season pack's size limit.

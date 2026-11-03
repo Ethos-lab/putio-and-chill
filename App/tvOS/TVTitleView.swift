@@ -307,8 +307,9 @@ struct TVEpisodes: View {
                         case let .resume(_, seconds): seconds
                         default: entries.map { app.library.resumeSeconds(forTitleOf: $0) }.max() ?? 0
                         }
-                        // Watched to the end (and not started again): "Watched" and a full bar.
-                        let finished = resume < 30 && entries.contains(where: app.library.isWatched)
+                        // Watched to the end (and not started again): "Watched" and a full bar. A position in the
+                        // credits counts too (put.io's, from another device).
+                        let finished = entries.contains { app.library.isWatched($0) && (resume < 30 || app.library.resumeSeconds(for: $0) == resume) }
                         TVEpisodeCard(title: "\(episode.number). \(episode.name)",
                                       subtitle: subtitle(episode, action: action, resume: resume, finished: finished),
                                       imagePath: episode.stillPath ?? item.backdropPath,

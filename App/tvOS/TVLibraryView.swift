@@ -167,7 +167,7 @@ struct TVLibraryView: View {
         switch card {
         case let .movie(entry):
             if let match = entry.match {
-                let resume = app.library.resumeSeconds(for: entry)
+                let resume = app.library.startSeconds(for: entry)
                 let badge = app.library.isWatched(entry) ? "✓ Watched"
                     : resume >= 30 ? app.library.remainingSeconds(for: entry).map(Format.left) ?? "Resume \(Format.clock(resume))" : nil
                 TVPosterButton(item: TVEntryShelf.item(match), badge: badge) {

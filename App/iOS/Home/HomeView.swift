@@ -87,7 +87,12 @@ private struct SurpriseCard: View {
             }
             VStack(alignment: .leading, spacing: 12) {
                 words
-                buttons
+                // With the largest text sizes the two don't fit side by side: one under the other then, or the card
+                // (and all of Home with it) grows wider than the screen.
+                ViewThatFits(in: .horizontal) {
+                    buttons
+                    VStack(alignment: .leading, spacing: 8) { surpriseButton; blastButton }.buttonStyle(.lift)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -108,11 +113,15 @@ private struct SurpriseCard: View {
     }
 
     private var buttons: some View {
-        HStack(spacing: 8) {
-            Button { router.showSurprise = true } label: { pill("Surprise me", filled: true) }
-            Button { router.showBlast = true } label: { pill("Blast from the past", filled: false) }
-        }
-        .buttonStyle(.lift)
+        HStack(spacing: 8) { surpriseButton; blastButton }.buttonStyle(.lift)
+    }
+
+    private var surpriseButton: some View {
+        Button { router.showSurprise = true } label: { pill("Surprise me", filled: true) }
+    }
+
+    private var blastButton: some View {
+        Button { router.showBlast = true } label: { pill("Blast from the past", filled: false) }
     }
 
     private func pill(_ title: String, filled: Bool) -> some View {

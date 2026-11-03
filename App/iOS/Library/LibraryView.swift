@@ -155,7 +155,7 @@ private struct LibraryCardView: View {
     @ViewBuilder private var content: some View {
         switch card {
         case let .movie(entry), let .file(entry):
-            let resume = app.library.resumeSeconds(for: entry)
+            let resume = app.library.startSeconds(for: entry)
             Button { router.play(entry, resumeFrom: resume) } label: {
                 LibraryPoster(entry: entry, width: width, resumeSeconds: resume,
                           watched: app.library.watchedFraction(for: entry), left: app.library.remainingSeconds(for: entry),
