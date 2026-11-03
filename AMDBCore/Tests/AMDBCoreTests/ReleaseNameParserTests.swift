@@ -86,4 +86,25 @@ let parserCases: [ParserCase] = [
         #expect(ReleaseNameParser.parse("Shogun.S01.1080p").isSeasonPack)
         #expect(!ReleaseNameParser.parse("Shogun.S01E01.1080p").isSeasonPack)
     }
+
+    /// A pack of several seasons names its last one, so it isn't taken for the first season alone.
+    @Test(arguments: [
+        ("Cheers (1982) S01-11 S1-S11 (1080p AMZN WEB-DL x265 HEVC 10bit EAC3 2.0 Panda)", 11),
+        ("Cheers.S01-S11.COMPLETE.1080p.WEB-DL", 11),
+        ("Cheers S01 2 3 4 5 6 7 8 9 10 11 -threesixtyp", 11),
+        ("Friends Season 1-10 Complete 720p", 10),
+        ("The Wire S01 - S05 1080p BluRay", 5),
+    ])
+    func seasonRange(_ name: String, last: Int) {
+        let p = ReleaseNameParser.parse(name)
+        #expect(p.season == 1)
+        #expect(p.seasonEnd == last)
+        #expect(p.episode == nil)
+    }
+
+    @Test func oneSeasonHasNoRange() {
+        #expect(ReleaseNameParser.parse("Cheers.S01.REPACK.1080p.BluRay.x264-BORDURE").seasonEnd == nil)
+        #expect(ReleaseNameParser.parse("Cheers.S01E01.1080p.WEB").seasonEnd == nil)
+        #expect(ReleaseNameParser.parse("Show.S02.5.1.1080p").seasonEnd == nil)
+    }
 }

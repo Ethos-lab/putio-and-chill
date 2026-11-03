@@ -17,8 +17,14 @@ public enum ReleaseNameParser {
         } else if let m = name.firstMatch(of: /(?i)\b(\d{1,2})x(\d{2,3})\b/.simple) {
             r.season = Int(m.1); r.episode = Int(m.2)
             mark(m.range.lowerBound)
+        } else if let m = name.firstMatch(of: /(?i)\b(?:S(\d{1,2})\s*-\s*S?|Seasons?[ .]?(\d{1,2})\s*-\s*)(\d{1,2})\b/.simple),
+                  let first = Int(m.1 ?? m.2 ?? ""), let last = Int(m.3), last > first {
+            // Several seasons: "S01-S11", "S01-11", "Season 1-10".
+            r.season = first; r.seasonEnd = last
+            mark(m.range.lowerBound)
         } else if let m = name.firstMatch(of: /(?i)\b(?:S|Season[ .]?)(\d{1,2})\b/.simple) {
             r.season = Int(m.1)
+            r.seasonEnd = listedSeasons(after: m.1, in: name[m.range.upperBound...])
             mark(m.range.lowerBound)
         }
 
@@ -96,6 +102,18 @@ public enum ReleaseNameParser {
         title = title.trimmingCharacters(in: CharacterSet(charactersIn: " .-_([{").union(.whitespaces))
         r.title = title.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
         return r
+    }
+
+    /// The last of the seasons listed after the first one, counting up from it ("S01 2 3 4 … 11"); nil when there's no
+    /// such list (at least two more), so "S02.5.1" (audio) isn't taken for seasons.
+    private static func listedSeasons(after first: Substring, in rest: Substring) -> Int? {
+        guard let start = Int(first), let m = rest.prefixMatch(of: /(?:[ .]\d{1,2}\b)+/.simple) else { return nil }
+        var last = start
+        for number in m.0.split(whereSeparator: { $0 == " " || $0 == "." }).compactMap({ Int($0) }) {
+            guard number == last + 1 else { break }
+            last = number
+        }
+        return last >= start + 2 ? last : nil
     }
 }
 

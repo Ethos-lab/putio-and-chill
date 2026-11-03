@@ -13,7 +13,7 @@ public enum ReleaseRelevance {
             guard p.season == season, let first = p.episode, sameShow(p.title, title) else { return false }
             return first == episode || (p.episodeEnd.map { episode >= first && episode <= $0 } ?? false)
         case let .season(_, title, season):
-            return p.season == season && p.episode == nil && sameShow(p.title, title)
+            return p.season == season && p.seasonEnd == nil && p.episode == nil && sameShow(p.title, title)
         case let .movie(_, title, year):
             guard p.season == nil, sameMovie(p.title, title) else { return false }
             if let year, let found = p.year { return abs(found - year) <= 1 }

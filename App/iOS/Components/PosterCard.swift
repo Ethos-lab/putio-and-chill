@@ -42,13 +42,14 @@ struct LibraryPoster: View {
                         if entry.match?.posterPath == nil {
                             Text(entry.displayTitle).font(.caption.weight(.bold)).lineLimit(3)
                         }
-                        if resumeSeconds >= 30 {
+                        // Watched first: put.io's position may still sit in the credits ("7m left").
+                        if isWatched {
+                            WatchedBadge()
+                        } else if resumeSeconds >= 30 {
                             Label(left.map(Format.left) ?? "Resume \(Format.clock(resumeSeconds))", systemImage: "play.fill")
                                 .font(.caption2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
                                 .padding(.horizontal, 7).padding(.vertical, 4)
                                 .background(.black.opacity(0.6), in: Capsule())
-                        } else if isWatched {
-                            WatchedBadge()
                         }
                     }
                     .padding(8)
@@ -58,10 +59,10 @@ struct LibraryPoster: View {
             // The bar's row is always there (empty when there's nothing to show), so every card in a row is the same
             // height and the title under one with a bar isn't pushed down and cut off.
             Group {
-                if let watched, resumeSeconds >= 30 {
-                    WatchedBar(fraction: watched, height: 3)
-                } else if isWatched {
+                if isWatched {
                     WatchedBar(fraction: 1, height: 3)
+                } else if let watched, resumeSeconds >= 30 {
+                    WatchedBar(fraction: watched, height: 3)
                 } else {
                     Color.clear
                 }

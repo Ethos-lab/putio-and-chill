@@ -81,6 +81,8 @@ public struct ParsedRelease: Sendable, Hashable {
     public var title = ""
     public var year: Int?
     public var season: Int?
+    /// The last season of a pack of several ("S01-S11"); nil for one season.
+    public var seasonEnd: Int?
     public var episode: Int?
     public var episodeEnd: Int?
     public var resolution: Resolution = .unknown

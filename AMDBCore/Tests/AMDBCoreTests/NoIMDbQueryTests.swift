@@ -27,6 +27,8 @@ import Testing
         let season = MediaQuery.season(imdbID: nil, title: Self.edGein, season: 1)
         #expect(ReleaseRelevance.matches(ReleaseNameParser.parse("Monster The Ed Gein Story S01 1080p NF WEB-DL"), season))
         #expect(!ReleaseRelevance.matches(ReleaseNameParser.parse("Monster 2022 S03 1080p NF WEB-DL DDP5 1 Atmos H 264-GP-TV"), season))
+        // A pack of every season isn't the first season's pack.
+        #expect(!ReleaseRelevance.matches(ReleaseNameParser.parse("Monster The Ed Gein Story S01-S03 1080p NF WEB-DL"), season))
     }
 
     /// TorrentGalaxy's search for "Wildwood 2026" also finds "Wellwood 2025": a year off by one isn't enough.
