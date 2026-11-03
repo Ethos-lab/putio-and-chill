@@ -1,0 +1,11 @@
+Build 47
+
+Fixes
+• Episodes and movies you stopped in the credits on another device now show as watched (with a check), not "3m left", and play from the start instead of resuming in the credits.
+• The whole-season list for an episode no longer includes packs of every season (a 184 GB complete series showed up as "Season 1"), so Get can't offer one as the season.
+• Blast from the past no longer treats a movie you watched this week as one you saw long ago.
+• A title page with a tall header (long ratings line, two rows of buttons) no longer runs under the status bar and the back button.
+• With the largest text sizes, Home no longer runs off both sides of the screen.
+• Ask Chill now says why Apple Intelligence couldn't answer, instead of only "couldn't answer that right now".
+
+Please try: open a show you watched on another device and check its episodes show as watched; open Versions for an episode of an older show and check Whole Season lists only that season; try Ask Chill.
