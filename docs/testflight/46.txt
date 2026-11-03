@@ -1,0 +1,10 @@
+Build 46
+
+Get tells you why, and offers the season
+• Getting one episode of an older show: if that episode can't be found, or has so few seeders it may never finish, the app now asks whether to download the whole season instead (it shows the season's size and seeders). You choose: Download Season, Download Episode Anyway (when there's a weak one), or Choose Version. It never switches to the season on its own.
+• A season downloaded for one episode plays that episode when it's ready, and all its episodes go into your library. If the episode turns out not to be in it, the app says so.
+• When Get can't send anything, it says why at the top of the Versions list: for example how many versions it found and why each was left out (no seeders, over your size limit, a disc image, looks fake), or that the torrent sites didn't answer.
+• The Versions list for an episode now also shows whole-season packs.
+• If put.io refuses a download, you now see what put.io said instead of nothing.
+
+Please try: Get an episode of an old show (an early season works best). If the episode is missing or nearly dead you should see the season question; try Download Season and check it plays the episode you asked for. Also open Versions for an episode and look for the Whole Season section.
