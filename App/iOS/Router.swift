@@ -87,6 +87,8 @@ struct VersionsRequest: Identifiable {
     let query: MediaQuery
     let target: TransferTarget?
     let playNow: [LibraryEntry]
+    /// Why the app couldn't pick one itself (shown at the top).
+    var note: String? = nil
 }
 
 enum Banner: Identifiable, Equatable {
@@ -111,6 +113,8 @@ final class Router {
     var upcomingPath: [Route] = []
     var libraryPath: [Route] = []
     var versions: VersionsRequest?
+    /// Get found the episode missing or weak and asks about its season (`SeasonQuestion`).
+    var seasonQuestion: SeasonQuestion?
     /// Fix Match for library files (from a Library card or a Files row).
     var fixMatch: FixMatchRequest?
     /// Set to start playback; cleared when the player closes.

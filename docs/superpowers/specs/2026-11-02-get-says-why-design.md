@@ -64,7 +64,7 @@ For an `.episode` query, after the episode pick:
   multiplied by the season's episode count (passed in by the caller from TMDB; when unknown, packs have no cap).
 - Offer the pack when there is no usable episode, or when the pack has at least 3× the episode's seeders.
 - A missing-or-weak episode with no better pack: send the weak episode (it exists) or return `.noMatch` with the
-  reason, which also says "No season pack either."
+  reason, which also says "No usable season pack either."
 
 `smartGet` gains `seasonEpisodes: Int?` so callers pass TMDB's count. Nothing is sent when the result is
 `.seasonOffer`; the caller asks.
@@ -80,8 +80,9 @@ Buttons: **Download Season 1**, **Download Episode Anyway** (weak case only), **
 Cancel. Choosing the season calls a new `AppModel.send(_ release:, target:)` (the send half of `smartGet`, with the
 same make-room handling) with the **episode's** target, so Continue Watching and next-up find the transfer by episode.
 
-Next-up in the player and the Siri intent don't ask: their message says the season pack is available ("Episode 6
-isn't available on its own. Season 2 is; get it from the show's page.").
+Next-up in the player doesn't ask: a weak episode is sent as before, and a missing one says the season pack is
+available ("Episode 6 isn't available on its own. Season 2 is: get it from the show's page."). The question is asked
+from one place on iOS (MainView, through `Router.seasonQuestion`), not from every episode row.
 
 ### 4. A pack sent for one episode plays that episode (`TransferMonitor`)
 

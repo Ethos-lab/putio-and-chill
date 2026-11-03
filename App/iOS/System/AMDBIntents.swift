@@ -27,10 +27,13 @@ struct GetOnPutioIntent: AppIntent {
         switch await app.smartGet(.movie(imdbID: imdbID, title: item.title, year: item.year), target: target) {
         case let .sent(release):
             return .result(dialog: "Sending \(name) to put.io in \(release.parsed.resolution.label). I'll let you know when it's ready.")
-        case .noMatch:
+        case let .noMatch(reason):
+            return .result(dialog: "\(reason.message)")
+        case .seasonOffer:
+            // Never for a movie: only episodes are offered their season.
             return .result(dialog: "There's no good version of \(name) right now.")
-        case .failed:
-            return .result(dialog: "put.io didn't accept \(name). Try again in Putio & Chill.")
+        case let .failed(error):
+            return .result(dialog: "put.io didn't accept \(name): \(error.message)")
         }
     }
 }

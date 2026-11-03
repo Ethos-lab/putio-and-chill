@@ -463,13 +463,20 @@ final class PlayerCoordinator {
         chrome.nextUpGetting = .searching
         gettingNext = Task { [weak self] in
             guard let self else { return }
-            switch await app.smartGet(query, target: next.target) {
+            var result = await app.smartGet(query, target: next.target)
+            // No asking mid-movie: a weak episode is taken as before; a missing one points to its season.
+            if case let .seasonOffer(offer) = result, let episode = offer.episode {
+                result = await app.send(episode, target: next.target)
+            }
+            switch result {
             case .sent:
                 await waitForNext(next)
-            case .noMatch:
-                chrome.nextUpGetting = .failed("No good version found automatically.")
-            case .failed:
-                chrome.nextUpGetting = .failed("Couldn't send it to put.io.")
+            case let .noMatch(reason):
+                chrome.nextUpGetting = .failed(reason.message)
+            case let .seasonOffer(offer):
+                chrome.nextUpGetting = .failed(offer.elsewhereNote)
+            case let .failed(error):
+                chrome.nextUpGetting = .failed("put.io didn't take it: \(error.message)")
             }
             gettingNext = nil
         }
@@ -495,9 +502,11 @@ final class PlayerCoordinator {
 
     private func chooseNextVersion() {
         guard let next = chrome.nextUp, let query = next.query else { return }
+        var note: String?
+        if case let .failed(message)? = chrome.nextUpGetting { note = message }
         let router = router
         controller.dismiss(animated: true) {
-            router.versions = VersionsRequest(query: query, target: next.target, playNow: [])
+            router.versions = VersionsRequest(query: query, target: next.target, playNow: [], note: note)
         }
     }
 

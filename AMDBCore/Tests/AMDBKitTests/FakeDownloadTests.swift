@@ -136,9 +136,11 @@ import Testing
         let picked = await SmartPicker.pickChecked([best, next], rule: .recommended) { release in
             release.id == best.id ? .containsProgram("codec.exe") : nil
         }
-        #expect(picked?.id == next.id)
+        #expect(picked.release?.id == next.id)
+        #expect(picked.rejected == 1)
         let none = await SmartPicker.pickChecked([best], rule: .recommended) { _ in .notVideo(largest: "x.zip") }
-        #expect(none == nil)
+        #expect(none.release == nil)
+        #expect(none.rejected == 1)
     }
 
     @Test func neverPicksDiscImages() {

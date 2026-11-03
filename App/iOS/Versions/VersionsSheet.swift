@@ -18,6 +18,14 @@ struct VersionsSheet: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
+                    if let note = request.note {
+                        Label(note, systemImage: "info.circle")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                            .accessibilityIdentifier("versions.note")
+                    }
                     if !request.playNow.isEmpty {
                         Text("Already in your put.io").font(.headline)
                         ForEach(request.playNow) { entry in
@@ -57,6 +65,16 @@ struct VersionsSheet: View {
                             .buttonStyle(.plain)
                             .disabled(sendingID != nil)
                         }
+                        if !model.seasonRows.isEmpty, case let .season(_, _, season)? = model.seasonQuery {
+                            Text("Whole Season \(season)").font(.headline).padding(.top, model.rows.isEmpty ? 0 : 12)
+                            ForEach(model.seasonRows) { release in
+                                Button { send(release) } label: {
+                                    ReleaseRow(release: release, inPutio: model.isInPutio(release), sending: sendingID == release.id)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(sendingID != nil)
+                            }
+                        }
                         if !model.isLoading, model.snapshot.hiddenCount > 0 {
                             Text(model.snapshot.hiddenCount == 1 ? "1 version that looks fake is hidden."
                                  : "\(model.snapshot.hiddenCount) versions that look fake are hidden.")
@@ -70,7 +88,7 @@ struct VersionsSheet: View {
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity).padding(.vertical, 16)
-                        } else if model.rows.isEmpty {
+                        } else if model.rows.isEmpty, model.seasonRows.isEmpty {
                             VStack(spacing: 8) {
                                 Text("No versions found").font(.headline)
                                 Text(model.emptyHint)

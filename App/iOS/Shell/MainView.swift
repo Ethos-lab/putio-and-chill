@@ -56,6 +56,9 @@ struct MainView: View {
         }
         .onChange(of: router.tab, initial: true) { _, tab in visited.insert(tab) }
         .sheet(item: $router.versions) { VersionsSheet(request: $0) }
+        .seasonQuestion($router.seasonQuestion) { asked, note in
+            router.versions = VersionsRequest(query: asked.query, target: asked.target, playNow: [], note: note)
+        }
         .sheet(item: $router.fixMatch) { FixMatchSheet(request: $0) }
         .sheet(isPresented: $router.showSettings) { SettingsView() }
         .fullScreenCover(isPresented: $router.showSurprise) { SurprisePage() }

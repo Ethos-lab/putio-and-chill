@@ -108,6 +108,25 @@ public enum AppError: Error, Equatable, Sendable {
     case decoding(service: String, detail: String)
     case transport(String)
     case timeout(service: String)
+
+    /// A sentence for people: "put.io answered with error 400."
+    public var message: String {
+        switch self {
+        case let .unauthorized(service): "\(Self.name(service)) needs you to sign in again."
+        case let .http(service, status): "\(Self.name(service)) answered with error \(status)."
+        case let .decoding(service, _): "\(Self.name(service)) sent something the app couldn't read."
+        case let .transport(detail): detail
+        case let .timeout(service): "\(Self.name(service)) took too long to answer."
+        }
+    }
+
+    private static func name(_ service: String) -> String {
+        switch service.lowercased() {
+        case "putio": "put.io"
+        case "tmdb": "TMDB"
+        default: service
+        }
+    }
 }
 
 public struct HTTPRequester: Sendable {

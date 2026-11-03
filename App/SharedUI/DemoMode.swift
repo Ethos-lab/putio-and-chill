@@ -12,6 +12,9 @@ enum DemoMode {
     /// `-demoFull`: put.io has only 1.5 GB free and a Movies folder with two movies, so Get & Watch offers to make room.
     static var isFull: Bool { ProcessInfo.processInfo.arguments.contains("-demoFull") }
 
+    /// `-demoNoEpisodes`: sources have whole seasons but no single episodes, so Get asks about the season.
+    static var hasNoEpisodes: Bool { ProcessInfo.processInfo.arguments.contains("-demoNoEpisodes") }
+
     /// `-demoOnboarding`: the first-launch setup screen, though the demo accounts are connected (iPhone and iPad).
     static var showsOnboarding: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoOnboarding") }
 
@@ -519,6 +522,7 @@ struct DemoProvider: SourceProvider {
 
     func releases(for query: MediaQuery) async throws -> [Release] {
         try await Task.sleep(for: .milliseconds(300 + abs(stableHash(id)) % 900))
+        if case .episode = query, DemoMode.hasNoEpisodes { return [] }
         let title = query.searchText.replacingOccurrences(of: " ", with: ".")
         let tag = SourceTag(.direct, id.uppercased())
         let variants: [(String, Int64, Int)] = [

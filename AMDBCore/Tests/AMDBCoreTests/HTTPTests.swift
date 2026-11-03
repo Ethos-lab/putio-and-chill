@@ -59,3 +59,13 @@ import Testing
         #expect(MediaQuery.text("free text").imdbID == nil)
     }
 }
+
+@Suite struct AppErrorMessageTests {
+    @Test func readsLikeASentence() {
+        #expect(AppError.http(service: "putio", status: 400).message == "put.io answered with error 400.")
+        #expect(AppError.timeout(service: "knaben").message == "knaben took too long to answer.")
+        #expect(AppError.unauthorized(service: "putio").message == "put.io needs you to sign in again.")
+        #expect(AppError.transport("The Internet connection appears to be offline.").message
+            == "The Internet connection appears to be offline.")
+    }
+}

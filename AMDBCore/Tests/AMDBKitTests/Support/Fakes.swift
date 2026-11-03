@@ -372,6 +372,25 @@ struct FakeSearcher: ReleaseSearching {
     }
 }
 
+/// Answers each query with its own releases (none for a query it doesn't know) and remembers what was asked.
+final class FakeQuerySearcher: ReleaseSearching, @unchecked Sendable {
+    private let lock = NSLock()
+    private let answers: [MediaQuery: ReleaseSnapshot]
+    private var _asked: [MediaQuery] = []
+    var asked: [MediaQuery] { lock.withLock { _asked } }
+
+    init(_ answers: [MediaQuery: ReleaseSnapshot]) { self.answers = answers }
+
+    func stream(for query: MediaQuery) -> AsyncStream<ReleaseSnapshot> {
+        lock.withLock { _asked.append(query) }
+        let snapshot = answers[query] ?? ReleaseSnapshot()
+        return AsyncStream { continuation in
+            continuation.yield(snapshot)
+            continuation.finish()
+        }
+    }
+}
+
 struct FakeProvider: SourceProvider {
     let id: String
     func releases(for query: MediaQuery) async throws -> [Release] { [] }

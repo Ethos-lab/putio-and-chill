@@ -110,6 +110,12 @@ public final class TitleModel {
         return seconds >= 30 ? .resume(best, seconds: seconds) : .play(best)
     }
 
+    /// How many episodes TMDB lists for `season` (nil when it doesn't say), for a season pack's size limit.
+    public func episodeCount(season: Int?) -> Int? {
+        guard let season, let count = detail?.seasons.first(where: { $0.number == season })?.episodeCount, count > 0 else { return nil }
+        return count
+    }
+
     /// Whether every aired episode of the selected season is in put.io (Get season is pointless then). Any one
     /// missing, or deleted later, makes it false again.
     public func isSeasonInPutio(_ season: Int, today: Date = Date()) -> Bool {

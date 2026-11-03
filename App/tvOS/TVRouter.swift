@@ -23,6 +23,8 @@ struct TVVersionsRequest: Hashable {
     /// nil for a free-text release search (from Search): the release's own name decides where it goes.
     let target: TransferTarget?
     let playNow: [LibraryEntry]
+    /// Why the app couldn't pick one itself (shown at the top).
+    var note: String? = nil
 }
 
 enum TVRoute: Hashable {

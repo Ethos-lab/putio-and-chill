@@ -5,8 +5,11 @@ import Observation
 @Observable @MainActor
 public final class VersionsModel {
     public let query: MediaQuery
+    /// An episode's season, searched alongside it: a pack is the way to get an episode nobody shares on its own.
+    public let seasonQuery: MediaQuery?
     public let playNow: [LibraryEntry]
     public private(set) var snapshot = ReleaseSnapshot()
+    public private(set) var seasonSnapshot = ReleaseSnapshot()
     public private(set) var isLoading = false
     public var resolution: Resolution?
     public var sort: ReleaseSort = .seeders
@@ -14,10 +17,17 @@ public final class VersionsModel {
     @ObservationIgnored private let searcher: any ReleaseSearching
     @ObservationIgnored private let completedHashes: Set<String>
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var seasonTask: Task<Void, Never>?
+    @ObservationIgnored private var searching = 0
 
     public init(query: MediaQuery, searcher: any ReleaseSearching, playNow: [LibraryEntry],
                 completedHashes: Set<String>, defaultResolution: Resolution?) {
         self.query = query
+        if case let .episode(imdbID, title, season, _) = query {
+            seasonQuery = .season(imdbID: imdbID, title: title, season: season)
+        } else {
+            seasonQuery = nil
+        }
         self.searcher = searcher
         self.playNow = playNow
         self.completedHashes = completedHashes
@@ -25,6 +35,8 @@ public final class VersionsModel {
     }
 
     public var rows: [Release] { snapshot.releases.filtered(resolution: resolution).sorted(by: sort) }
+    /// The whole season's packs, for an episode.
+    public var seasonRows: [Release] { seasonSnapshot.releases.filtered(resolution: resolution).sorted(by: sort) }
     public var failures: [ProviderFailure] { snapshot.failures }
 
     /// What to say when nothing was found.
@@ -43,7 +55,7 @@ public final class VersionsModel {
     }
 
     public var availableResolutions: [Resolution] {
-        Set(snapshot.releases.map(\.parsed.resolution)).filter { $0 != .unknown }.sorted(by: >)
+        Set((snapshot.releases + seasonSnapshot.releases).map(\.parsed.resolution)).filter { $0 != .unknown }.sorted(by: >)
     }
 
     public func isInPutio(_ release: Release) -> Bool {
@@ -51,22 +63,41 @@ public final class VersionsModel {
     }
 
     public func start() {
-        task?.cancel()
+        cancel()
         snapshot = ReleaseSnapshot()
-        isLoading = true
-        let stream = searcher.stream(for: query)
-        task = Task {
-            for await next in stream {
-                snapshot = next
-                isLoading = !next.isComplete
-            }
-            isLoading = false
-        }
+        seasonSnapshot = ReleaseSnapshot()
+        task = follow(query) { [weak self] in self?.snapshot = $0 }
+        if let seasonQuery { seasonTask = follow(seasonQuery) { [weak self] in self?.seasonSnapshot = $0 } }
     }
 
     public func cancel() {
         task?.cancel()
+        seasonTask?.cancel()
         task = nil
+        seasonTask = nil
+        searching = 0
         isLoading = false
+    }
+
+    /// Streams `query` into `update`; loading lasts until every search running is complete.
+    private func follow(_ query: MediaQuery, _ update: @escaping (ReleaseSnapshot) -> Void) -> Task<Void, Never> {
+        searching += 1
+        isLoading = true
+        let stream = searcher.stream(for: query)
+        return Task {
+            var done = false
+            for await next in stream {
+                // A search started again (or closed) leaves this one's results out.
+                guard !Task.isCancelled else { break }
+                update(next)
+                if next.isComplete, !done { done = true; finishOne() }
+            }
+            if !done, !Task.isCancelled { finishOne() }
+        }
+    }
+
+    private func finishOne() {
+        searching = max(searching - 1, 0)
+        isLoading = searching > 0
     }
 }

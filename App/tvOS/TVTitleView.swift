@@ -107,6 +107,7 @@ struct TVTitleActions: View {
     @State private var working = false
     @State private var message: String?
     @State private var trailer: TrailerURL?
+    @State private var seasonQuestion: SeasonQuestion?
     /// The main button (Play / Resume / Get & Watch) takes focus first, as in Apple's TV app.
     @FocusState private var primaryFocused: Bool
 
@@ -136,6 +137,9 @@ struct TVTitleActions: View {
         }
         .defaultFocus($primaryFocused, true)
         .fullScreenCover(item: $trailer) { TVTrailerPlayer(url: $0.url).ignoresSafeArea() }
+        .seasonQuestion($seasonQuestion) { asked, note in
+            openVersions(season: asked.target.season, episode: asked.target.episode, note: note)
+        }
     }
 
     /// Shows: resume where you left off, or play the episode up next after a watched one (get it when it isn't in
@@ -220,24 +224,25 @@ struct TVTitleActions: View {
         working = true
         defer { working = false }
         let target = model.target(season: season, episode: episode)
-        switch await app.smartGet(query, target: target) {
+        switch await app.smartGet(query, target: target, seasonEpisodes: model.episodeCount(season: season)) {
         case .sent: message = "Sent to put.io. It'll play here as soon as it's ready."
-        case .noMatch: openVersions(season: season, episode: episode)
+        case let .noMatch(reason): openVersions(season: season, episode: episode, note: reason.message)
+        case let .seasonOffer(offer): seasonQuestion = SeasonQuestion(offer: offer, query: query, target: target)
         case .failed where app.transfers.room.presentRefusal(for: target):
             message = "Not enough space on put.io."
-        case .failed:
-            message = "Couldn't send it to put.io. Pick a version instead."
-            openVersions(season: season, episode: episode)
+        case let .failed(error):
+            openVersions(season: season, episode: episode, note: "put.io didn't take it: \(error.message)")
         }
     }
 
-    private func openVersions(season: Int? = nil, episode: Int? = nil) {
+    private func openVersions(season: Int? = nil, episode: Int? = nil, note: String? = nil) {
         guard let query = model.query(season: season, episode: episode) else {
             message = model.queryUnavailableMessage
             return
         }
         router.open(.versions(TVVersionsRequest(query: query, target: model.target(season: season, episode: episode),
-                                                playNow: app.library.matching(tmdbID: item.tmdbID, season: season, episode: episode))))
+                                                playNow: app.library.matching(tmdbID: item.tmdbID, season: season, episode: episode),
+                                                note: note)))
     }
 
     private func playTrailer(_ imdbID: String) async {
@@ -268,6 +273,7 @@ struct TVEpisodes: View {
     /// Episodes being looked up (Get & Watch) before put.io starts downloading them.
     @State private var searching: Set<Int> = []
     @State private var deleting: [LibraryEntry] = []
+    @State private var seasonQuestion: SeasonQuestion?
 
     var body: some View {
         let seasons = model.detail?.seasons ?? []
@@ -315,6 +321,9 @@ struct TVEpisodes: View {
                     }
                 }
             }
+        }
+        .seasonQuestion($seasonQuestion) { asked, note in
+            if let season = asked.target.season { openVersions(season, asked.target.episode, note: note) }
         }
         .alert(deleting.count == 1 ? "Delete this episode from put.io?" : "Delete \(deleting.count) files from put.io?",
                isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } })) {
@@ -403,20 +412,23 @@ struct TVEpisodes: View {
         defer { searching.remove(episode) }
         message = nil
         let target = model.target(season: season, episode: episode)
-        switch await app.smartGet(query, target: target) {
+        switch await app.smartGet(query, target: target, seasonEpisodes: model.episodeCount(season: season)) {
         case .sent: break
+        case let .noMatch(reason): openVersions(season, episode, note: reason.message)
+        case let .seasonOffer(offer): seasonQuestion = SeasonQuestion(offer: offer, query: query, target: target)
         case .failed where app.transfers.room.presentRefusal(for: target): break
-        case .noMatch, .failed: openVersions(season, episode)
+        case let .failed(error): openVersions(season, episode, note: "put.io didn't take it: \(error.message)")
         }
     }
 
-    private func openVersions(_ season: Int, _ episode: Int?) {
+    private func openVersions(_ season: Int, _ episode: Int?, note: String? = nil) {
         guard let query = model.query(season: season, episode: episode) else {
             message = model.queryUnavailableMessage
             return
         }
         router.open(.versions(TVVersionsRequest(query: query, target: model.target(season: season, episode: episode),
-                                                playNow: app.library.matching(tmdbID: item.tmdbID, season: season, episode: episode))))
+                                                playNow: app.library.matching(tmdbID: item.tmdbID, season: season, episode: episode),
+                                                note: note)))
     }
 }
 

@@ -9,7 +9,6 @@ struct PrimaryActions: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @State private var finding = false
-    @State private var smartError: String?
 
     var body: some View {
         // On a narrow iPhone, Resume + Download + Versions don't fit in a row: Versions shrinks to its icon rather
@@ -73,7 +72,8 @@ struct PrimaryActions: View {
         }
     }
 
-    /// One-tap Get: best release by the Smart Get rule; falls back to the Versions sheet when nothing fits.
+    /// One-tap Get: best release by the Smart Get rule; falls back to the Versions sheet, saying why, when nothing
+    /// fits, and asks before taking a whole season for one episode.
     private func get() async {
         guard app.settings.oneTapGet, let query = model.query(season: season, episode: episode) else {
             openVersions()
@@ -82,14 +82,13 @@ struct PrimaryActions: View {
         finding = true
         defer { finding = false }
         let target = model.target(season: season, episode: episode)
-        switch await app.smartGet(query, target: target) {
+        switch await app.smartGet(query, target: target, seasonEpisodes: model.episodeCount(season: season)) {
         case .sent: break
-        case .noMatch: openVersions()
-        case let .failed(error):
-            // Not enough space on put.io: the make-room question instead.
-            if app.transfers.room.presentRefusal(for: target) { return }
-            smartError = String(describing: error)
-            openVersions()
+        case let .noMatch(reason): openVersions(note: reason.message)
+        case let .seasonOffer(offer): router.seasonQuestion = SeasonQuestion(offer: offer, query: query, target: target)
+        // Not enough space on put.io: the make-room question instead.
+        case .failed where app.transfers.room.presentRefusal(for: target): break
+        case let .failed(error): openVersions(note: "put.io didn't take it: \(error.message)")
         }
     }
 
@@ -101,13 +100,14 @@ struct PrimaryActions: View {
         .accessibilityLabel("Versions")
     }
 
-    private func openVersions() {
+    private func openVersions(note: String? = nil) {
         guard let query = model.query(season: season, episode: episode) else {
             router.toast = model.queryUnavailableMessage
             return
         }
         router.versions = VersionsRequest(query: query, target: model.target(season: season, episode: episode),
-                                          playNow: app.library.matching(tmdbID: model.item.tmdbID, season: season, episode: episode))
+                                          playNow: app.library.matching(tmdbID: model.item.tmdbID, season: season, episode: episode),
+                                          note: note)
     }
 
     private func failure(_ transfer: TrackedTransfer) -> String {
@@ -292,10 +292,12 @@ struct EpisodeActionButton: View {
         finding = true
         defer { finding = false }
         let target = model.target(season: season, episode: episode)
-        switch await app.smartGet(query, target: target) {
+        switch await app.smartGet(query, target: target, seasonEpisodes: model.episodeCount(season: season)) {
         case .sent: break
+        case let .noMatch(reason): openVersions(note: reason.message)
+        case let .seasonOffer(offer): router.seasonQuestion = SeasonQuestion(offer: offer, query: query, target: target)
         case .failed where app.transfers.room.presentRefusal(for: target): break
-        case .noMatch, .failed: openVersions()
+        case let .failed(error): openVersions(note: "put.io didn't take it: \(error.message)")
         }
     }
 
@@ -305,13 +307,14 @@ struct EpisodeActionButton: View {
             .accessibilityLabel(label)
     }
 
-    private func openVersions() {
+    private func openVersions(note: String? = nil) {
         guard let query = model.query(season: season, episode: episode) else {
             router.toast = model.queryUnavailableMessage
             return
         }
         router.versions = VersionsRequest(query: query, target: model.target(season: season, episode: episode),
-                                          playNow: app.library.matching(tmdbID: model.item.tmdbID, season: season, episode: episode))
+                                          playNow: app.library.matching(tmdbID: model.item.tmdbID, season: season, episode: episode),
+                                          note: note)
     }
 }
 

@@ -392,8 +392,29 @@ public final class AppModel {
         try await factory.makeCatalog(token).validate()
     }
 
-    /// Searches every source, picks by the Smart Get rule, and sends the winner to put.io.
-    public func smartGet(_ query: MediaQuery, target: TransferTarget) async -> SmartGetResult {
+    /// Searches every source, picks by the Smart Get rule, and sends the winner to put.io. For an episode that's
+    /// missing or weak (`SeasonFallback`), its season is searched too: when the pack is better, nothing is sent and
+    /// the caller asks (`.seasonOffer`). `seasonEpisodes` (TMDB's count) sets the pack's size limit.
+    public func smartGet(_ query: MediaQuery, target: TransferTarget, seasonEpisodes: Int? = nil) async -> SmartGetResult {
+        let found = await smartPick(query, rule: settings.smartGet)
+        if case let .episode(imdbID, title, season, episode) = query, SeasonFallback.isWeak(found.release) {
+            let pack = await smartPick(.season(imdbID: imdbID, title: title, season: season),
+                                       rule: SeasonFallback.packRule(settings.smartGet, episodes: seasonEpisodes))
+            if let release = pack.release, SeasonFallback.prefersPack(release, over: found.release) {
+                return .seasonOffer(SeasonOffer(pack: release, episode: found.release, season: season, episodeNumber: episode))
+            }
+            if found.release == nil {
+                var reason = found.reason
+                reason.seasonChecked = true
+                return .noMatch(reason)
+            }
+        }
+        guard let release = found.release else { return .noMatch(found.reason) }
+        return await send(release, target: target)
+    }
+
+    /// The best release for `query` by `rule`, or why there's none.
+    private func smartPick(_ query: MediaQuery, rule: SmartGetRule) async -> (release: Release?, reason: NoMatchReason) {
         var latest = ReleaseSnapshot()
         for await snapshot in searcher.stream(for: query) {
             latest = snapshot
@@ -401,11 +422,19 @@ public final class AppModel {
         }
         let fileLists = factory.fileLists
         let bad = await store.snapshot.badReleases
-        let release = await SmartPicker.pickChecked(latest.releases, rule: settings.smartGet) { candidate in
+        let picked = await SmartPicker.pickChecked(latest.releases, rule: rule) { candidate in
             if ReleaseAggregator.isBlocked(candidate, bad) { return .knownBad }
             return await fileLists.rejection(for: candidate)
         }
-        guard let release else { return .noMatch }
+        var leftovers = SmartPicker.leftovers(latest.releases, rule: rule)
+        leftovers.fakes += picked.rejected + latest.hiddenCount
+        let reason = NoMatchReason(subject: NoMatchReason.subject(of: query), found: latest.releases.count + latest.hiddenCount,
+                                   leftovers: leftovers, unanswered: latest.failures.map(\.providerID), limitGB: rule.maxSizeGB)
+        return (picked.release, reason)
+    }
+
+    /// Sends a release Smart Get found (or offered) to put.io.
+    public func send(_ release: Release, target: TransferTarget) async -> SmartGetResult {
         do {
             try await transfers.send(release, target: target)
             return .sent(release)

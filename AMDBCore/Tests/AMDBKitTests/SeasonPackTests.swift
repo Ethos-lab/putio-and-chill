@@ -58,6 +58,55 @@ import Testing
         #expect(await store.snapshot.matches[602]?.episode == 2)
     }
 
+    /// A pack sent for one episode (the season offer): every episode is recorded, and the one asked for plays.
+    @Test func packForOneEpisodePlaysThatEpisode() async throws {
+        let (monitor, putio, library, store) = packSetup()
+        let target = TransferTarget(tmdbID: 77, kind: .tv, title: "Task", posterPath: nil, backdropPath: nil, season: 1, episode: 3)
+        let tracked = try await monitor.send(Release(name: "Task.S01.1080p", link: "magnet:?xt=urn:btih:aa", sizeBytes: 1,
+                                                     seeders: 5, sources: []), target: target)
+        monitor.stop()
+        addPack(putio)
+        putio.setTransfer(PutioTransfer(id: tracked.id, status: "COMPLETED", percentDone: 100, fileId: 600))
+        await monitor.pollOnce()
+
+        #expect(monitor.tracked.first?.playableFile?.id == 603)
+        #expect(library.matching(tmdbID: 77, season: 1).count == 3)
+        #expect(await store.snapshot.matches[603]?.episode == 3)
+    }
+
+    @Test func packWithoutTheEpisodeSaysSo() async throws {
+        let (monitor, putio, library, _) = packSetup()
+        let target = TransferTarget(tmdbID: 77, kind: .tv, title: "Task", posterPath: nil, backdropPath: nil, season: 1, episode: 4)
+        let tracked = try await monitor.send(Release(name: "Task.S01.1080p", link: "magnet:?xt=urn:btih:aa", sizeBytes: 1,
+                                                     seeders: 5, sources: []), target: target)
+        monitor.stop()
+        addPack(putio)
+        putio.setTransfer(PutioTransfer(id: tracked.id, status: "COMPLETED", percentDone: 100, fileId: 600))
+        await monitor.pollOnce()
+
+        #expect(monitor.tracked.first?.playableFile == nil)
+        #expect(monitor.tracked.first?.phase
+            == .failed(message: "Season 1 finished, but episode 4 wasn't in it. The other episodes are in your library."))
+        #expect(library.matching(tmdbID: 77, season: 1).count == 3)
+    }
+
+    private func packSetup() -> (TransferMonitor, FakePutio, LibraryIndex, LocalStore) {
+        let putio = FakePutio()
+        let store = LocalStore(fileURL: nil)
+        let library = LibraryIndex(store: store)
+        library.configure(putio: putio, catalog: FakeCatalog())
+        let monitor = TransferMonitor(store: store, pollInterval: .seconds(3600))
+        monitor.configure(putio: putio, library: library)
+        return (monitor, putio, library, store)
+    }
+
+    private func addPack(_ putio: FakePutio) {
+        putio.add(PutioFile(id: 600, name: "Task (2025) S01 (1080p BluRay x265 Ghost)", fileType: "FOLDER"), to: 0)
+        putio.add(PutioFile(id: 601, name: "Task (2025) - S01E01 - Crossings.mkv", fileType: "VIDEO", size: 100), to: 600)
+        putio.add(PutioFile(id: 602, name: "Task (2025) - S01E02 - Vigil.mkv", fileType: "VIDEO", size: 900), to: 600)
+        putio.add(PutioFile(id: 603, name: "Task (2025) - S01E03 - Nobodys.mkv", fileType: "VIDEO", size: 500), to: 600)
+    }
+
     /// What earlier builds saved ("season 1", no episode) is completed on the next refresh; nothing else changes.
     @Test func refreshRepairsOldSeasonOnlyMatches() async {
         let putio = FakePutio()

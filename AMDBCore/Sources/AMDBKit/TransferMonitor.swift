@@ -305,13 +305,30 @@ public final class TransferMonitor {
             case .video, .unknown:
                 break
             }
-            // A whole season: every episode in it goes into the library, and Play starts at the first one.
+            // A whole season: every episode in it goes into the library, and Play starts at the first one, or at the
+            // episode asked for when the pack was sent for one.
             var episodes: [(file: PutioFile, match: LibraryMatch)] = []
-            if pending.tmdbID > 0, pending.kind == .tv, pending.season != nil, pending.episode == nil,
+            if pending.tmdbID > 0, pending.kind == .tv, pending.season != nil,
                let videos = try? await PlaybackResolver.videos(in: fileID, putio: putio) {
                 episodes = EpisodeNumbering.packEpisodes(videos, target: pending)
             }
-            let resolved = episodes.isEmpty ? try? await PlaybackResolver.playableFile(fileID, putio: putio) : episodes[0].file
+            var start = episodes.first?.file
+            if let wanted = pending.episode {
+                if episodes.count > 1 {
+                    start = episodes.first { $0.match.episode == wanted && $0.match.season == pending.season }?.file
+                    if start == nil {
+                        completedSince[id] = nil
+                        await library?.record(episodes)
+                        await report(failed: id, "Season \(pending.season ?? 0) finished, but episode \(wanted) wasn't in it. "
+                            + "The other episodes are in your library.")
+                        return
+                    }
+                } else {
+                    // One episode's own download: matched as before.
+                    episodes = []
+                }
+            }
+            let resolved = episodes.isEmpty ? try? await PlaybackResolver.playableFile(fileID, putio: putio) : start
             guard let file = resolved, let index = tracked.firstIndex(where: { $0.id == id }) else {
                 await giveUpIfStuck(id, "Finished on put.io, but there's no video in it. Look for it in Library → Files.")
                 return

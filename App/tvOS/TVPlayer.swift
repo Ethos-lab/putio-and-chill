@@ -92,6 +92,8 @@ final class TVPlaybackCoordinator {
     private var gettingProgress: Double?
     private var gettingTask: Task<Void, Never>?
     private var gettingFailed = false
+    /// Why getting the next episode failed, shown at the top of Choose Version.
+    private var gettingNote: String?
     /// Captions inside the video stream itself (e.g. closed captions), offered in our menu; and the one picked there.
     private var streamGroup: AVMediaSelectionGroup?
     private var streamPick: AVMediaSelectionOption?
@@ -576,12 +578,23 @@ final class TVPlaybackCoordinator {
 
     private func getNext() {
         guard let next = nextUp, gettingTask == nil else { return }
-        guard let query = next.query else { gettingFailed = true; refreshNextActions(atEnd: false); return }
+        guard let query = next.query else {
+            gettingFailed = true
+            gettingNote = "Couldn't look this episode up. Try from the show's page."
+            refreshNextActions(atEnd: false)
+            return
+        }
         gettingStatus = "Matching…"
         refreshNextActions(atEnd: false)
         gettingTask = Task { [weak self] in
             guard let self else { return }
-            switch await app.smartGet(query, target: next.target) {
+            var result = await app.smartGet(query, target: next.target)
+            // No asking mid-movie: a weak episode is taken as before; a missing one points to its season.
+            if case let .seasonOffer(offer) = result, let episode = offer.episode {
+                result = await app.send(episode, target: next.target)
+            }
+            gettingNote = nil
+            switch result {
             case .sent:
                 while !Task.isCancelled, !finished {
                     if let transfer = app.transfers.latest(tmdbID: next.target.tmdbID, season: next.season, episode: next.episode) {
@@ -590,7 +603,10 @@ final class TVPlaybackCoordinator {
                             onNextTransfer?(transfer)
                             return
                         }
-                        if case .failed = transfer.phase { break }
+                        if case let .failed(message) = transfer.phase {
+                            gettingNote = message
+                            break
+                        }
                         gettingStatus = "Getting Next Episode · \(transfer.percent)%"
                         gettingProgress = Double(transfer.percent) / 100
                         refreshNextActions(atEnd: false)
@@ -598,8 +614,15 @@ final class TVPlaybackCoordinator {
                     try? await Task.sleep(for: .seconds(1))
                 }
                 if !finished { gettingFailed = true }
-            case .noMatch, .failed:
+            case let .noMatch(reason):
                 gettingFailed = true
+                gettingNote = reason.message
+            case let .seasonOffer(offer):
+                gettingFailed = true
+                gettingNote = offer.elsewhereNote
+            case let .failed(error):
+                gettingFailed = true
+                gettingNote = "put.io didn't take it: \(error.message)"
             }
             gettingStatus = nil
             gettingProgress = nil
@@ -611,7 +634,7 @@ final class TVPlaybackCoordinator {
     private func chooseVersion() {
         guard let next = nextUp, let query = next.query else { return }
         finish()
-        onChooseVersion?(TVVersionsRequest(query: query, target: next.target, playNow: []))
+        onChooseVersion?(TVVersionsRequest(query: query, target: next.target, playNow: [], note: gettingNote))
     }
 
     // MARK: Sleep timer

@@ -19,6 +19,10 @@ struct TVVersionsView: View {
             LazyVStack(alignment: .leading, spacing: 14) {
                 TVPageHeader(title: (request.target?.title ?? Self.queryText(request.query)) + label, subtitle: status)
                     .padding(.bottom, 20)
+                if let note = request.note {
+                    Label(note, systemImage: "info.circle").font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText)
+                        .padding(.bottom, 10)
+                }
                 if let message { Text(message).font(.system(size: 24, weight: .semibold)).padding(.bottom, 10) }
                 if !request.playNow.isEmpty {
                     sectionTitle("Already in put.io")
@@ -31,7 +35,7 @@ struct TVVersionsView: View {
                     sectionTitle("Versions").padding(.top, 20)
                 }
                 if let model {
-                    if model.rows.isEmpty, !model.isLoading {
+                    if model.rows.isEmpty, model.seasonRows.isEmpty, !model.isLoading {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("No versions found.").font(.system(size: 26, weight: .semibold))
                             Text([model.failureSummary, model.emptyHint].compactMap { $0 }.joined(separator: " "))
@@ -44,6 +48,14 @@ struct TVVersionsView: View {
                         Button { Task { await send(release) } } label: { row(release, inPutio: model.isInPutio(release)) }
                             .tvRow()
                             .disabled(sending != nil)
+                    }
+                    if !model.seasonRows.isEmpty, case let .season(_, _, season)? = model.seasonQuery {
+                        sectionTitle("Whole Season \(season)").padding(.top, 20)
+                        ForEach(model.seasonRows) { release in
+                            Button { Task { await send(release) } } label: { row(release, inPutio: model.isInPutio(release)) }
+                                .tvRow()
+                                .disabled(sending != nil)
+                        }
                     }
                 }
             }
@@ -126,7 +138,7 @@ struct TVVersionsView: View {
             message = refusal.offer.headline + "."
             roomOffer = refusal.offer
         } catch {
-            message = "Couldn't send that to put.io. Try another version."
+            message = "put.io didn't take it (\(error)). Try another version."
         }
     }
 }

@@ -64,4 +64,23 @@ import Testing
         #expect(model.isInPutio(Self.releases[2]))
         #expect(!model.isInPutio(Self.releases[0]))
     }
+
+    /// An episode also lists its season's packs, under their own heading; a movie has none.
+    @Test func episodeAlsoListsTheSeason() async throws {
+        let episode = MediaQuery.episode(imdbID: "tt9", title: "Old Show", season: 2, episode: 5)
+        let season = MediaQuery.season(imdbID: "tt9", title: "Old Show", season: 2)
+        var packs = ReleaseSnapshot()
+        packs.releases = [makeRelease("p", seeders: 80, name: "Old.Show.S02.1080p.WEB")]
+        let searcher = FakeQuerySearcher([episode: ReleaseSnapshot(), season: packs])
+        let model = VersionsModel(query: episode, searcher: searcher, playNow: [], completedHashes: [], defaultResolution: nil)
+        model.start()
+        try await waitUntil { !model.isLoading }
+        #expect(model.rows.isEmpty)
+        #expect(model.seasonRows.map(\.name) == ["Old.Show.S02.1080p.WEB"])
+        #expect(Set(searcher.asked) == [episode, season])
+
+        let movie = VersionsModel(query: .movie(imdbID: "tt1", title: "X", year: 2024), searcher: Self.searcher(), playNow: [],
+                                  completedHashes: [], defaultResolution: nil)
+        #expect(movie.seasonQuery == nil)
+    }
 }
