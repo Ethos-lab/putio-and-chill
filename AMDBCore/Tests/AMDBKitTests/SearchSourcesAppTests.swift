@@ -37,6 +37,31 @@ import Testing
         return (model, putio)
     }
 
+    /// Get shows only with put.io, its search-sources.json, and at least one of its sources switched on.
+    @Test func getNeedsPutioTheFileAndASourceOn() async {
+        let (model, _) = model(withFile: true)
+        #expect(!model.canGet)                       // not read yet
+        await model.reloadSearchSources(force: true)
+        #expect(model.canGet)
+        var settings = model.settings
+        settings.setSource("a", name: "A", enabled: false)
+        settings.setSource("b", name: "B", enabled: false)
+        model.updateSettings(settings)
+        #expect(!model.canGet)
+        settings.setSource("b", name: "B", enabled: true)
+        model.updateSettings(settings)
+        #expect(model.canGet)
+        // Signing out of put.io takes Get away.
+        model.setToken(nil, for: .putio)
+        #expect(!model.canGet)
+    }
+
+    @Test func noGetWithoutTheFile() async {
+        let (model, _) = model(withFile: false)
+        await model.reloadSearchSources(force: true)
+        #expect(!model.canGet)
+    }
+
     @Test func noFileMeansNoSourcesAndGetSaysSo() async {
         let (model, _) = model(withFile: false)
         await model.reloadSearchSources(force: true)

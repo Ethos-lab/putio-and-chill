@@ -69,9 +69,9 @@ struct TVRootView: View {
             }
         }
         // Search sources: read from put.io at launch and after signing in, and at most hourly on coming back.
-        .task(id: app.isReady) { if app.isReady { await app.reloadSearchSources() } }
+        .task(id: app.putio != nil) { if app.putio != nil { await app.reloadSearchSources() } }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active, app.isReady { Task { await app.reloadSearchSources() } }
+            if phase == .active, app.putio != nil { Task { await app.reloadSearchSources() } }
         }
         // Top Shelf items: play resumes, select opens the title.
         .onOpenURL { url in Task { await open(DeepLink(url: url)) } }

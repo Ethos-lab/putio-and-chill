@@ -164,8 +164,8 @@ struct EpisodeList: View {
         case let .downloading(transfer):
             DownloadStatus(transfer: transfer)
         default:
-            // Every episode is already in put.io: nothing to get (it comes back if one goes missing).
-            if !model.isSeasonInPutio(season) {
+            // Every episode is already in put.io: nothing to get (it comes back if one goes missing). Only with Get.
+            if app.canGet, !model.isSeasonInPutio(season) {
                 getSeasonButton(season)
             }
         }

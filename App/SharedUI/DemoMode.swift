@@ -17,6 +17,9 @@ enum DemoMode {
     static var getsSeason: Bool { ProcessInfo.processInfo.arguments.contains("-demoSeasonGet") }
     static var seasonGot: Int { value(after: "-demoSeasonGet").flatMap(Int.init) ?? 2 }
 
+    /// `-demoNoSourcesFile`: the demo put.io has no search-sources.json, so Get & Watch and Versions don't show.
+    static var hasNoSourcesFile: Bool { ProcessInfo.processInfo.arguments.contains("-demoNoSourcesFile") }
+
     /// `-demoNoEpisodes`: sources have whole seasons but no single episodes, so Get asks about the season.
     static var hasNoEpisodes: Bool { ProcessInfo.processInfo.arguments.contains("-demoNoEpisodes") }
 
@@ -312,10 +315,15 @@ final class DemoPutio: PutioService, @unchecked Sendable {
                   createdAt: "2026-08-20T10:00:00"),
     ]
 
+    /// search-sources.json at the top of the demo put.io (`-demoNoSourcesFile`: none, so there's no Get).
+    static var sourcesFile: [PutioFile] {
+        DemoMode.hasNoSourcesFile ? [] : [PutioFile(id: 60, name: SourcesFile.fileName, fileType: "TEXT", size: 900, parentId: 0,
+                                                    createdAt: "2026-11-03T10:00:00")]
+    }
+
     /// The rest of the demo put.io: a couple of folders with non-video files, for the file manager.
     private lazy var tree: [Int64: [PutioFile]] = [
-        0: rootFiles + DemoPutio.fullRoot + [PutioFile(id: 60, name: SourcesFile.fileName, fileType: "TEXT", size: 900, parentId: 0,
-                                                       createdAt: "2026-11-03T10:00:00"),
+        0: rootFiles + DemoPutio.fullRoot + DemoPutio.sourcesFile + [
                                              PutioFile(id: 50, name: "Downloads", fileType: "FOLDER", size: 52_000_000, parentId: 0,
                                   createdAt: "2026-09-12T10:00:00"),
                         PutioFile(id: 51, name: "Archive", fileType: "FOLDER", size: 0, parentId: 0, createdAt: "2026-06-02T10:00:00")],

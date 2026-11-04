@@ -22,6 +22,8 @@ struct GetOnPutioIntent: AppIntent {
         guard let imdbID = try await catalog.detail(.movie, id: item.tmdbID).imdbID else {
             return .result(dialog: "I found \(name), but couldn't look up its versions.")
         }
+        // Getting needs put.io and its search-sources.json.
+        guard app.canGet else { return .result(dialog: "\(name) isn't in your libraries.") }
         let target = TransferTarget(tmdbID: item.tmdbID, kind: .movie, title: item.title, posterPath: item.posterPath,
                                     backdropPath: item.backdropPath, season: nil, episode: nil)
         switch await app.smartGet(.movie(imdbID: imdbID, title: item.title, year: item.year), target: target) {

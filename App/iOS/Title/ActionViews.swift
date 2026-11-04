@@ -27,6 +27,9 @@ struct PrimaryActions: View {
             switch model.action(season: season, episode: episode) {
             case .get where !app.isSignedIn:
                 SignInToPlayNote()
+            case .get where !app.canGet:
+                // Nothing to get with: no put.io, or no search-sources.json in it.
+                NotInLibraryLabel()
             case .get:
                 Button { Task { await get() } } label: {
                     if finding {
@@ -100,12 +103,15 @@ struct PrimaryActions: View {
         }
     }
 
-    private func versionsButton(title: Bool) -> some View {
-        Button { openVersions() } label: {
-            if title { Label("Versions", systemImage: "square.stack.3d.up") } else { Image(systemName: "square.stack.3d.up") }
+    /// Versions: only when Get can be offered (put.io with its search-sources.json).
+    @ViewBuilder private func versionsButton(title: Bool) -> some View {
+        if app.canGet {
+            Button { openVersions() } label: {
+                if title { Label("Versions", systemImage: "square.stack.3d.up") } else { Image(systemName: "square.stack.3d.up") }
+            }
+            .buttonStyle(.glassPill)
+            .accessibilityLabel("Versions")
         }
-        .buttonStyle(.glassPill)
-        .accessibilityLabel("Versions")
     }
 
     private func openVersions(note: String? = nil) {
@@ -219,8 +225,8 @@ struct EpisodeActionButton: View {
         let action = model.action(season: season, episode: episode)
         HStack(spacing: compact ? 4 : 10) {
             switch action {
-            case .get where !app.isSignedIn:
-                // Signed out: one sign-in note above the episodes instead of a Get button on every row.
+            case .get where !app.isSignedIn || !app.canGet:
+                // Signed out: one sign-in note above the episodes; without Get: nothing to offer on the row.
                 EmptyView()
             case .get:
                 if finding {
@@ -255,7 +261,9 @@ struct EpisodeActionButton: View {
                 playItems(entry, resumeFrom: seconds)
                 Button { router.play(entry, resumeFrom: 0, next: next, exactStart: true) } label: { Label("Start Over", systemImage: "backward.end") }
             case .get:
-                Button { Task { await get() } } label: { Label("Get Episode", systemImage: "icloud.and.arrow.down") }
+                if app.canGet {
+                    Button { Task { await get() } } label: { Label("Get Episode", systemImage: "icloud.and.arrow.down") }
+                }
             case let .downloading(transfer):
                 Button(role: .destructive) { Task { await router.cancelTransfer(transfer.id, app: app) } } label: {
                     Label("Cancel Download", systemImage: "xmark")
@@ -263,9 +271,11 @@ struct EpisodeActionButton: View {
             case .failed:
                 EmptyView()
             }
-            Divider()
-            Button { openVersions() } label: {
-                Label(owned.isEmpty ? "Choose a Version…" : "Choose Another Version…", systemImage: "square.stack.3d.up")
+            if app.canGet {
+                Divider()
+                Button { openVersions() } label: {
+                    Label(owned.isEmpty ? "Choose a Version…" : "Choose Another Version…", systemImage: "square.stack.3d.up")
+                }
             }
             let choices = model.playChoices(season: season, episode: episode)
             if choices.count > 1 {
@@ -422,5 +432,17 @@ extension Router {
         } catch {
             withAnimation { toast = "Couldn't cancel this transfer. Check your connection and try again." }
         }
+    }
+}
+
+/// A title that's in none of the libraries, where Get & Watch would be when Get isn't offered.
+struct NotInLibraryLabel: View {
+    var body: some View {
+        Label("Not in your library", systemImage: "tray")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.6))
+            .padding(.horizontal, 18).padding(.vertical, 11)
+            .glassRounded(22)
+            .accessibilityIdentifier("not-in-library")
     }
 }

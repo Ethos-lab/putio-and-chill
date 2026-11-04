@@ -682,7 +682,7 @@ final class TVPlaybackCoordinator {
         var actions: [TVMenuItem] = []
         // Not in the library and no put.io to get it with (only other sources): nothing to offer.
         let show = ((inCredits && !creditsDismissed) || atEnd || gettingStatus != nil || gettingFailed)
-            && (next.isInPutio || app.putio != nil)
+            && (next.isInPutio || app.canGet)
         if show {
             if next.isInPutio {
                 var title = "Next Episode"

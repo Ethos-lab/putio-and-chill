@@ -163,8 +163,8 @@ struct TVTitleActions: View {
                 TVPlayFromButton(choices: model.playChoices(season: entry.match?.season, episode: entry.match?.episode), current: entry)
             } else if case let .downloading(transfer) = model.action(season: next.season, episode: next.episode) {
                 TVTransferStatus(transfer: transfer)
-            } else if app.putio == nil {
-                // Getting it needs put.io: say what's next, as without a way to get it.
+            } else if !app.canGet {
+                // Getting it needs put.io and its search-sources.json: just say what's next.
                 Text(next.label).font(.system(size: 24, weight: .semibold)).foregroundStyle(TVMetrics.secondaryText)
             } else {
                 Button { Task { await get(season: next.season, episode: next.episode) } } label: {
@@ -177,8 +177,8 @@ struct TVTitleActions: View {
         } else if let first = app.library.matching(tmdbID: item.tmdbID).min(by: Self.episodeOrder) {
             Button { router.play(first, from: 0) } label: { Label("Play \(Self.episodeLabel(first))", systemImage: "play.fill") }
                 .tvPill().focused($primaryFocused)
-        } else if !showsDetails, app.putio == nil {
-            // No put.io to get episodes with: say so (or offer sign-in) where Play would be.
+        } else if !showsDetails, !app.canGet {
+            // Nothing to get episodes with: say so (or offer sign-in) where Play would be.
             notInLibrary
         }
     }
@@ -194,8 +194,9 @@ struct TVTitleActions: View {
 
     @ViewBuilder private var primary: some View {
         switch model.action() {
-        case .get where app.putio == nil:
-            // Without put.io nothing can be got: the featured slider opens the title's page; the page says so.
+        case .get where !app.canGet:
+            // Without Get (no put.io, or no search-sources.json in it): the featured slider opens the title's page;
+            // the page says so.
             if showsDetails {
                 Button { router.open(item) } label: { Label("More Info", systemImage: "info.circle") }
                     .tvPill().focused($primaryFocused)
@@ -211,7 +212,7 @@ struct TVTitleActions: View {
         case let .play(entry):
             Button { router.play(entry, from: 0) } label: { Label("Play", systemImage: "play.fill") }.tvPill().focused($primaryFocused)
             TVPlayFromButton(choices: model.playChoices(), current: entry)
-            if app.putio != nil {
+            if app.canGet {
                 Button { openVersions() } label: { Label("Versions", systemImage: "square.stack.3d.up") }.tvPill()
             }
         case let .resume(entry, seconds):
@@ -221,7 +222,7 @@ struct TVTitleActions: View {
                 .tvCircle().accessibilityLabel("Start over")
             TVPlayFromButton(choices: model.playChoices(), current: entry)
             // Partly watched: another copy (4K instead of 1080p…) goes on from here.
-            if app.putio != nil {
+            if app.canGet {
                 Button { openVersions() } label: { Label("Versions", systemImage: "square.stack.3d.up") }.tvPill()
             }
         case let .downloading(transfer):
@@ -251,7 +252,10 @@ struct TVTitleActions: View {
     /// The movie, or one episode (a show's Up Next).
     private func get(season: Int? = nil, episode: Int? = nil) async {
         // Getting sends to put.io: without it, sign in first.
-        guard app.putio != nil else { router.showSignIn = true; return }
+        guard app.canGet else {
+            if app.putio == nil { router.showSignIn = true }
+            return
+        }
         guard let query = model.query(season: season, episode: episode) else {
             message = model.queryUnavailableMessage
             return
@@ -432,7 +436,7 @@ struct TVEpisodes: View {
         case .play: parts.append(finished ? "Watched" : "In your library")
         case let .downloading(transfer): parts.append("Getting · \(transfer.statusText)")
         case .failed: parts.append("Didn't download · choose another version")
-        case .get: if app.putio == nil, app.isSignedIn { parts.append("Not in your library") }
+        case .get: if !app.canGet, app.isSignedIn { parts.append("Not in your library") }
         }
         if let score = model.episodeRatings[episode.number] { parts.append(String(format: "IMDb %.1f", score.rating)) }
         if let runtime = Format.runtime(episode.runtimeMinutes) { parts.append(runtime) }
@@ -464,7 +468,7 @@ struct TVEpisodes: View {
         case let .resume(entry, seconds): router.play(entry, from: seconds)
         case .downloading: message = "Still downloading to put.io. It plays as soon as it's ready."
         case .failed: openVersions(season, episode)
-        case .get where app.putio == nil:
+        case .get where !app.canGet:
             if app.isSignedIn { message = "Episode \(episode) isn't in your library." } else { router.showSignIn = true }
         case .get:
             if app.settings.oneTapGet { Task { await get(season, episode) } } else { openVersions(season, episode) }
@@ -482,7 +486,7 @@ struct TVEpisodes: View {
         case let .downloading(transfer):
             Button("Cancel Download", role: .destructive) { Task { try? await app.transfers.cancel(transfer.id) } }
         case .get, .failed:
-            if app.putio != nil { Button("Get & Watch") { Task { await get(season, episode) } } }
+            if app.canGet { Button("Get & Watch") { Task { await get(season, episode) } } }
         }
         // More than one source has it: play it from a specific one.
         let choices = model.playChoices(season: season, episode: episode)
@@ -491,7 +495,7 @@ struct TVEpisodes: View {
                 Button("Play from \(choice.sourceName)") { router.play(choice.entry, from: app.library.resumeSeconds(for: choice.entry)) }
             }
         }
-        if app.putio != nil {
+        if app.canGet {
             Button(entries.isEmpty ? "Choose Version" : "Other Versions") { openVersions(season, episode) }
             Button("Get Whole Season") { openVersions(season, nil) }
         }

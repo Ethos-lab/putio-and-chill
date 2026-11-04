@@ -113,8 +113,10 @@ private struct HeroPage: View {
             }
             .buttonStyle(.primaryPill)
         } else {
-            Button { router.open(item) } label: { Label("Get & Watch", systemImage: "play.fill") }
-                .buttonStyle(.primaryPill)
+            Button { router.open(item) } label: {
+                if app.canGet { Label("Get & Watch", systemImage: "play.fill") } else { Label("More Info", systemImage: "info.circle") }
+            }
+            .buttonStyle(.primaryPill)
         }
     }
 }

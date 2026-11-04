@@ -608,8 +608,10 @@ final class PlayerCoordinator {
         guard let played = request.played, played.kind == .tv, let season = request.season, let episode = request.episode else { return }
         let next = await NextUpFinder.find(tmdbID: played.tmdbID, season: season, episode: episode, catalog: app.catalog,
                                            library: app.library)
-        chrome.nextUp = next
-        chrome.nextLabel = next?.label
+        // Not in a library and nothing to get it with: no next-episode card.
+        let offered = next.flatMap { $0.isInPutio || app.canGet ? $0 : nil }
+        chrome.nextUp = offered
+        chrome.nextLabel = offered?.label
     }
 
     /// The card shows when the credits start (or at the end after Watch Credits), and hides if you seek back.

@@ -187,6 +187,8 @@ public final class AppModel {
     public let searchSources: SourcesFileLoader
     /// The searcher in use has at least one source.
     @ObservationIgnored private var searcherHasSources = false
+    /// A test's searcher stands in for the sources file (Get is offered with it).
+    private var searcherOverridden = false
     @ObservationIgnored private var ratingsService: (any RatingsService)?
     @ObservationIgnored private let bundledTMDBToken: String?
     @ObservationIgnored private let ratingsCache: RatingsCache
@@ -282,6 +284,14 @@ public final class AppModel {
                             mediaInfo: { id in SourceID.isPutio(id) ? try? await putio?.mediaInfo(fileID: id) : nil },
                             needsConversion: { id in await conversions.needsConversion(fileID: id) })
     }
+    /// Get & Watch, Versions, Get Whole Season, Get Next Episode and Smart Get are offered: put.io is connected, its
+    /// search-sources.json was read, and at least one of its sources is switched on. Observed by every screen.
+    public var canGet: Bool {
+        guard putio != nil else { return false }
+        if searcherOverridden { return true }
+        return !enabledSearchSources.isEmpty
+    }
+
     public var releaseSearcher: any ReleaseSearching { searcher }
     /// At least one search source is set up and switched on.
     public var hasSearchSources: Bool { searcherHasSources }
@@ -547,6 +557,7 @@ public final class AppModel {
     func overrideReleaseSearcher(_ searcher: any ReleaseSearching) {
         self.searcher = searcher
         searcherHasSources = true
+        searcherOverridden = true
     }
 
     public func validateMDBList(_ key: String) async throws {

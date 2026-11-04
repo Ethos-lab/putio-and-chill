@@ -59,7 +59,7 @@ struct AMDBApp: App {
                 .onAppear { MacWindow.configure() }
                 #endif
                 // Search sources: read from put.io at launch and after signing in (and on coming back, below).
-                .task(id: model.isReady) { if model.isReady { await model.reloadSearchSources() } }
+                .task(id: model.putio != nil) { if model.putio != nil { await model.reloadSearchSources() } }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active where model.isReady:

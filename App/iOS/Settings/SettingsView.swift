@@ -106,9 +106,14 @@ struct SettingsView: View {
                     link("Notifications", "bell.badge.fill", .red,
                          value: draft.episodeAlerts ? "\(app.episodeAlerts.followed.count) shows" : "Off") { notificationsPage }
                 }
-                Section {
-                    link("Smart Get", "bolt.fill", .yellow, value: draft.oneTapGet ? smartGetSummary : "Off") { smartGetPage }
-                    link("Sources", "antenna.radiowaves.left.and.right", .purple, value: sourcesSummary) { sourcesPage }
+                // Search sources live in put.io; Smart Get only when there's something to get with.
+                if app.putio != nil {
+                    Section {
+                        if app.canGet {
+                            link("Smart Get", "bolt.fill", .yellow, value: draft.oneTapGet ? smartGetSummary : "Off") { smartGetPage }
+                        }
+                        link("Sources", "antenna.radiowaves.left.and.right", .purple, value: sourcesSummary) { sourcesPage }
+                    }
                 }
                 Section {
                     link("Library", "square.stack.fill", .teal, value: draft.libraryAutoUpdate ? "Updates automatically" : "Manual") { libraryPage }
