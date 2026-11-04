@@ -88,7 +88,8 @@ struct PrimaryActions: View {
         case let .seasonOffer(offer): router.seasonQuestion = SeasonQuestion(offer: offer, query: query, target: target)
         // Not enough space on put.io: the make-room question instead.
         case .failed where app.transfers.room.presentRefusal(for: target): break
-        case let .failed(error): openVersions(note: "put.io didn't take it: \(error.message)")
+        case let .failed(error): openVersions(note: error.getMessage)
+        case let .already(already): router.toast = already.userMessage
         }
     }
 
@@ -297,7 +298,8 @@ struct EpisodeActionButton: View {
         case let .noMatch(reason): openVersions(note: reason.message)
         case let .seasonOffer(offer): router.seasonQuestion = SeasonQuestion(offer: offer, query: query, target: target)
         case .failed where app.transfers.room.presentRefusal(for: target): break
-        case let .failed(error): openVersions(note: "put.io didn't take it: \(error.message)")
+        case let .failed(error): openVersions(note: error.getMessage)
+        case let .already(already): router.toast = already.userMessage
         }
     }
 

@@ -40,7 +40,7 @@ struct HomeView: View {
                 if let error = model?.error {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Couldn't load the catalog").font(.headline)
-                        Text(String(describing: error)).font(.caption).foregroundStyle(.secondary)
+                        Text(error.message).font(.caption).foregroundStyle(.secondary)
                         Button("Retry") { Task { await model?.load() } }.buttonStyle(.glassPill)
                     }
                     .padding(20).glassRounded().padding(.horizontal, 24)

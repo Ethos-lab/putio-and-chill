@@ -34,6 +34,8 @@ struct GetOnPutioIntent: AppIntent {
             return .result(dialog: "There's no good version of \(name) right now.")
         case let .failed(error):
             return .result(dialog: "put.io didn't accept \(name): \(error.message)")
+        case let .already(already):
+            return .result(dialog: "\(name): \(already.userMessage)")
         }
     }
 }

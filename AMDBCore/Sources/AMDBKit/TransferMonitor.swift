@@ -39,6 +39,35 @@ public struct TrackedTransfer: Identifiable, Sendable, Equatable {
     }
 }
 
+public extension Error {
+    /// A sentence for people, never Swift's description of the error ("http(service: …)").
+    var userMessage: String {
+        switch self {
+        case let error as AlreadyAdded: error.userMessage
+        case let error as AppError: error.getMessage
+        case let error as NotEnoughSpace: error.errorDescription ?? "Not enough space on put.io."
+        default: localizedDescription
+        }
+    }
+}
+
+/// Thrown by `TransferMonitor.send` instead of sending a release put.io already has.
+public enum AlreadyAdded: Error, LocalizedError, Sendable, Equatable {
+    /// Downloading now (followed here from now on, if it wasn't).
+    case downloading(transferID: Int64, percent: Int)
+    /// Finished: it's in put.io.
+    case inPutio
+
+    public var userMessage: String {
+        switch self {
+        case let .downloading(_, percent): "Already downloading: \(percent)%."
+        case .inPutio: "Already in your put.io."
+        }
+    }
+
+    public var errorDescription: String? { userMessage }
+}
+
 public enum TransferEvent: Sendable, Equatable {
     case ready(TrackedTransfer)
     case failed(TrackedTransfer)
@@ -112,17 +141,18 @@ public final class TransferMonitor {
     public func send(_ release: Release, target: TransferTarget, checkingSpace: Bool = true) async throws -> TrackedTransfer {
         guard let putio else { throw AppError.unauthorized(service: "putio") }
         if checkingSpace { try await room.check(release, target: target) }
+        try await checkNotAdded(release, target: target, putio: putio, list: nil)
         let transfer: PutioTransfer
         do {
             let folder = try await layout.destinationID(kind: target.kind, title: target.title, season: target.season,
                                                         putio: putio, store: store)
-            transfer = try await putio.addTransfer(url: release.link, saveParentID: folder)
-        } catch AppError.http {
+            transfer = try await add(release, to: folder, target: target, putio: putio)
+        } catch let AppError.http(_, status) where status == 404 || status == 410 {
             // A cached folder may have been deleted in put.io; resolve again once.
             await FolderResolver.forgetAll(store: store)
             let folder = try await layout.destinationID(kind: target.kind, title: target.title, season: target.season,
                                                         putio: putio, store: store)
-            transfer = try await putio.addTransfer(url: release.link, saveParentID: folder)
+            transfer = try await add(release, to: folder, target: target, putio: putio)
         }
         let pending = PendingTransfer(transferID: transfer.id, tmdbID: target.tmdbID, kind: target.kind, title: target.title,
                                       posterPath: target.posterPath, backdropPath: target.backdropPath,
@@ -132,6 +162,43 @@ public final class TransferMonitor {
         await settle(transfer.id)
         startIfNeeded()
         return tracked.first { $0.id == transfer.id } ?? TrackedTransfer(pending: pending, transfer: transfer, phase: TransferPhase(transfer))
+    }
+
+    /// Adds the transfer. A 400 is put.io refusing it: already there (`AlreadyAdded`), or not taken at all.
+    private func add(_ release: Release, to folder: Int64, target: TransferTarget, putio: any PutioService) async throws -> PutioTransfer {
+        do {
+            return try await putio.addTransfer(url: release.link, saveParentID: folder)
+        } catch AppError.http(_, status: 400) {
+            try await checkNotAdded(release, target: target, putio: putio, list: try? await putio.transfers())
+            throw AppError.refused(service: "putio")
+        }
+    }
+
+    /// Throws `AlreadyAdded` when put.io has this release's torrent: running (followed here from now on) or finished.
+    /// `list` is put.io's transfers when already read; nil reads them (a failed read checks only what's followed here).
+    private func checkNotAdded(_ release: Release, target: TransferTarget, putio: any PutioService, list: [PutioTransfer]?) async throws {
+        guard let hash = release.infoHash else { return }
+        func same(_ transfer: PutioTransfer?) -> Bool { transfer?.hash.flatMap(Magnet.normalize) == hash }
+        if let mine = tracked.last(where: { !$0.notified && same($0.transfer) }) {
+            throw AlreadyAdded.downloading(transferID: mine.id, percent: mine.percent)
+        }
+        let transfers: [PutioTransfer]
+        if let list { transfers = list } else { transfers = (try? await putio.transfers()) ?? [] }
+        guard let found = transfers.last(where: same) else { return }
+        switch TransferPhase(found) {
+        case .completed: throw AlreadyAdded.inPutio
+        case .failed: return
+        default:
+            if !tracked.contains(where: { $0.id == found.id }) {
+                let pending = PendingTransfer(transferID: found.id, tmdbID: target.tmdbID, kind: target.kind, title: target.title,
+                                              posterPath: target.posterPath, backdropPath: target.backdropPath,
+                                              season: target.season, episode: target.episode, createdAt: now(), link: release.link)
+                await store.update { $0.pending.append(pending) }
+                tracked.append(TrackedTransfer(pending: pending, transfer: found, phase: TransferPhase(found)))
+                startIfNeeded()
+            }
+            throw AlreadyAdded.downloading(transferID: found.id, percent: found.percentDone ?? 0)
+        }
     }
 
     public func pollOnce() async {

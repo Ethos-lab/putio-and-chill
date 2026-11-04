@@ -103,8 +103,8 @@ final class SpacePutio: PutioService, @unchecked Sendable {
     let dune = TransferTarget(tmdbID: 693134, kind: .movie, title: "Dune: Part Two", posterPath: nil, backdropPath: nil,
                               season: nil, episode: nil)
 
-    func release(_ size: Int64?) -> Release {
-        var release = makeRelease("d", seeders: 10, name: "Dune.Part.Two.2024.1080p")
+    func release(_ size: Int64?, _ hash: Character = "d") -> Release {
+        var release = makeRelease(hash, seeders: 10, name: "Dune.Part.Two.2024.1080p")
         release.sizeBytes = size
         return release
     }
@@ -126,11 +126,12 @@ final class SpacePutio: PutioService, @unchecked Sendable {
     @Test func fitsOrUnknownSizeIsSentWithoutAsking() async throws {
         let rig = await Rig()
         let avail = try await rig.putio.accountInfo().disk!.avail
-        _ = try await rig.monitor.send(release(Int64(Double(avail) / 1.02) - 1), target: dune)
-        _ = try await rig.monitor.send(release(nil), target: dune)
+        // Three different versions (the same one twice would be "already added").
+        _ = try await rig.monitor.send(release(Int64(Double(avail) / 1.02) - 1, "1"), target: dune)
+        _ = try await rig.monitor.send(release(nil, "2"), target: dune)
         // put.io not answering: put.io decides.
         rig.putio.accountFails = true
-        _ = try await rig.monitor.send(release(avail * 10), target: dune)
+        _ = try await rig.monitor.send(release(avail * 10, "3"), target: dune)
         rig.monitor.stop()
         #expect(rig.putio.base.added.count == 3)
         #expect(rig.putio.deleteCalls.isEmpty)

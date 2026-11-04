@@ -231,7 +231,8 @@ struct TVTitleActions: View {
         case .failed where app.transfers.room.presentRefusal(for: target):
             message = "Not enough space on put.io."
         case let .failed(error):
-            openVersions(season: season, episode: episode, note: "put.io didn't take it: \(error.message)")
+            openVersions(season: season, episode: episode, note: error.getMessage)
+        case let .already(already): message = already.userMessage
         }
     }
 
@@ -418,7 +419,8 @@ struct TVEpisodes: View {
         case let .noMatch(reason): openVersions(season, episode, note: reason.message)
         case let .seasonOffer(offer): seasonQuestion = SeasonQuestion(offer: offer, query: query, target: target)
         case .failed where app.transfers.room.presentRefusal(for: target): break
-        case let .failed(error): openVersions(season, episode, note: "put.io didn't take it: \(error.message)")
+        case let .failed(error): openVersions(season, episode, note: error.getMessage)
+        case let .already(already): message = already.userMessage
         }
     }
 

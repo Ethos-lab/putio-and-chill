@@ -595,7 +595,7 @@ final class TVPlaybackCoordinator {
             }
             gettingNote = nil
             switch result {
-            case .sent:
+            case .sent, .already(.downloading):
                 while !Task.isCancelled, !finished {
                     if let transfer = app.transfers.latest(tmdbID: next.target.tmdbID, season: next.season, episode: next.episode) {
                         if transfer.playableFile != nil {
@@ -622,7 +622,10 @@ final class TVPlaybackCoordinator {
                 gettingNote = offer.elsewhereNote
             case let .failed(error):
                 gettingFailed = true
-                gettingNote = "put.io didn't take it: \(error.message)"
+                gettingNote = error.getMessage
+            case .already(.inPutio):
+                gettingFailed = true
+                gettingNote = AlreadyAdded.inPutio.userMessage
             }
             gettingStatus = nil
             gettingProgress = nil

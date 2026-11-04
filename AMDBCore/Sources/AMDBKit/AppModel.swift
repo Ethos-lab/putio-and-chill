@@ -463,6 +463,8 @@ public final class AppModel {
         do {
             try await transfers.send(release, target: target)
             return .sent(release)
+        } catch let already as AlreadyAdded {
+            return .already(already)
         } catch let error as AppError {
             return .failed(error)
         } catch {

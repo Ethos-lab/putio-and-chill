@@ -110,6 +110,8 @@ public enum AppError: Error, Equatable, Sendable {
     case timeout(service: String)
     /// The answer was bigger than a search answer can be (5 MB).
     case tooLarge(service: String)
+    /// The service wouldn't take what was sent (put.io refusing a torrent).
+    case refused(service: String)
 
     /// A sentence for people: "put.io answered with error 400."
     public var message: String {
@@ -120,7 +122,14 @@ public enum AppError: Error, Equatable, Sendable {
         case let .transport(detail): detail
         case let .timeout(service): "\(Self.name(service)) took too long to answer."
         case let .tooLarge(service): "\(Self.name(service)) sent an answer over 5 MB, so it wasn't read."
+        case let .refused(service): "\(Self.name(service)) refused this version. Try another one."
         }
+    }
+
+    /// For a Get that failed: "put.io didn't take it: put.io answered with error 503.", or the refusal alone.
+    public var getMessage: String {
+        if case .refused = self { return message }
+        return "put.io didn't take it: \(message)"
     }
 
     private static func name(_ service: String) -> String {

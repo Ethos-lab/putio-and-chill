@@ -36,10 +36,18 @@ final class FakePutio: PutioService, @unchecked Sendable {
         return PutioAccount(username: "me", userId: accountUserID, disk: disk, trashSize: trash)
     }
 
+    /// Refuses every new transfer with a 400, as put.io does for a link it won't take.
+    var refuseAll = false
+
     func addTransfer(url: String, saveParentID: Int64?) async throws -> PutioTransfer {
-        lock.withLock {
+        try lock.withLock {
+            let hash = Magnet.infoHash(from: url)
+            // put.io refuses a torrent it already has.
+            if refuseAll || (hash != nil && transfersByID.values.contains { $0.hash.flatMap(Magnet.normalize) == hash }) {
+                throw AppError.http(service: "putio", status: 400)
+            }
             nextID += 1
-            let transfer = PutioTransfer(id: nextID, name: "t", status: "IN_QUEUE", percentDone: 0)
+            let transfer = PutioTransfer(id: nextID, name: "t", status: "IN_QUEUE", percentDone: 0, hash: hash, saveParentId: saveParentID)
             transfersByID[transfer.id] = transfer
             added.append((url, saveParentID))
             return transfer

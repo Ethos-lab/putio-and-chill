@@ -153,7 +153,7 @@ struct VersionsSheet: View {
                 roomOffer = refusal.offer
                 sendingID = nil
             } catch {
-                errorText = String(describing: error)
+                errorText = error.userMessage
                 sendingID = nil
             }
         }

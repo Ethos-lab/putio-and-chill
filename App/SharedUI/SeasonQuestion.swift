@@ -46,7 +46,8 @@ private struct SeasonQuestionDialog: ViewModifier {
         Task {
             switch await app.send(release, target: asked.target) {
             case .failed where app.transfers.room.presentRefusal(for: asked.target): break
-            case let .failed(error): chooseVersion(asked, "put.io didn't take it: \(error.message)")
+            case let .failed(error): chooseVersion(asked, error.getMessage)
+            case let .already(already): chooseVersion(asked, already.userMessage)
             default: break
             }
         }

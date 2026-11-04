@@ -139,7 +139,7 @@ struct TVVersionsView: View {
             message = refusal.offer.headline + "."
             roomOffer = refusal.offer
         } catch {
-            message = "put.io didn't take it (\(error)). Try another version."
+            message = error.userMessage
         }
     }
 }

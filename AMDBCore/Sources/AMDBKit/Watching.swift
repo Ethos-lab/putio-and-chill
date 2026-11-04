@@ -249,4 +249,6 @@ public enum SmartGetResult: Sendable, Equatable {
     /// Nothing sent: the episode is missing or weak and its season's pack is better. The caller asks.
     case seasonOffer(SeasonOffer)
     case failed(AppError)
+    /// Nothing sent: put.io already has it (downloading, or finished).
+    case already(AlreadyAdded)
 }

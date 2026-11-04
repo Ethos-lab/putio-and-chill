@@ -247,4 +247,55 @@ import Testing
         item.isStalled = true
         #expect(item.statusText == "Stalled: no peers")
     }
+
+    @Test func aReleaseAlreadyDownloadingIsntSentAgain() async throws {
+        let rig = Rig()
+        let release = makeRelease("a", seeders: 10, name: "Dune.Part.Two.2024.1080p")
+        let first = try await rig.monitor.send(release, target: target)
+        rig.monitor.stop()
+        rig.putio.setTransfer(PutioTransfer(id: first.id, status: "DOWNLOADING", percentDone: 42, hash: String(repeating: "a", count: 40)))
+        await rig.monitor.pollOnce()
+        do {
+            _ = try await rig.monitor.send(release, target: target)
+            Issue.record("sent again")
+        } catch let error as AlreadyAdded {
+            #expect(error == .downloading(transferID: first.id, percent: 42))
+            #expect(error.userMessage == "Already downloading: 42%.")
+        }
+        #expect(rig.putio.added.count == 1)
+    }
+
+    @Test func aReleaseDownloadingFromAnotherDeviceIsFollowedHere() async throws {
+        let rig = Rig()
+        rig.putio.setTransfer(PutioTransfer(id: 77, status: "DOWNLOADING", percentDone: 10, hash: String(repeating: "B", count: 40)))
+        await #expect(throws: AlreadyAdded.downloading(transferID: 77, percent: 10)) {
+            try await rig.monitor.send(makeRelease("b", seeders: 1, name: "Dune"), target: target)
+        }
+        rig.monitor.stop()
+        #expect(rig.monitor.latest(tmdbID: 693134)?.id == 77)
+        #expect(rig.putio.added.isEmpty)
+    }
+
+    @Test func aReleaseFinishedOnPutioSaysItsThere() async throws {
+        let rig = Rig()
+        rig.putio.setTransfer(PutioTransfer(id: 77, status: "COMPLETED", percentDone: 100, hash: String(repeating: "a", count: 40), fileId: 9))
+        await #expect(throws: AlreadyAdded.inPutio) {
+            try await rig.monitor.send(makeRelease("a", seeders: 1, name: "Dune"), target: target)
+        }
+        #expect(AlreadyAdded.inPutio.userMessage == "Already in your put.io.")
+        #expect(rig.putio.added.isEmpty)
+    }
+
+    @Test func aRefusalIsSaidPlainlyAndNotRetriedInAnotherFolder() async throws {
+        let rig = Rig()
+        rig.putio.refuseAll = true
+        await #expect(throws: AppError.refused(service: "putio")) {
+            try await rig.monitor.send(makeRelease("z", seeders: 1, name: "Dune"), target: target)
+        }
+        #expect(AppError.refused(service: "putio").message == "put.io refused this version. Try another one.")
+        #expect(AppError.refused(service: "putio").getMessage == "put.io refused this version. Try another one.")
+        #expect(AppError.http(service: "putio", status: 503).getMessage == "put.io didn't take it: put.io answered with error 503.")
+        #expect(rig.putio.createdFolders == ["Movies"])
+        #expect(await rig.store.snapshot.folderIDs["Movies"] != nil)   // the folder wasn't forgotten and looked up again
+    }
 }

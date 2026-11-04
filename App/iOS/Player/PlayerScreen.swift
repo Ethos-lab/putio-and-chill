@@ -469,14 +469,16 @@ final class PlayerCoordinator {
                 result = await app.send(episode, target: next.target)
             }
             switch result {
-            case .sent:
+            case .sent, .already(.downloading):
                 await waitForNext(next)
+            case .already(.inPutio):
+                chrome.nextUpGetting = .failed(AlreadyAdded.inPutio.userMessage)
             case let .noMatch(reason):
                 chrome.nextUpGetting = .failed(reason.message)
             case let .seasonOffer(offer):
                 chrome.nextUpGetting = .failed(offer.elsewhereNote)
             case let .failed(error):
-                chrome.nextUpGetting = .failed("put.io didn't take it: \(error.message)")
+                chrome.nextUpGetting = .failed(error.getMessage)
             }
             gettingNext = nil
         }
