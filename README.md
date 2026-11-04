@@ -84,6 +84,28 @@ on the phone in your pocket and the TV in your living room.
   </tr>
 </table>
 
+## Media Servers
+
+put.io is optional. Settings → **Media Servers** adds more libraries, and their titles join the same library and
+title pages:
+
+- **Jellyfin**: type the server's address, then use Quick Connect or a username and password. Where you stopped and
+  what's watched go both ways.
+- **Plex**: Add Plex Account shows a 4-character code for plex.tv/link. Every server the account can reach is added.
+  Each is reached at home first, then directly over the internet, then through Plex's relay. Watch state goes both
+  ways.
+- **WebDAV**: a NAS or computer. Use `http://` only on your home network, `https://` otherwise.
+- **Folders** (iPhone, iPad, Mac): any folder in the Files app, including SMB shares, USB drives and iCloud Drive.
+  Nothing is copied or changed.
+
+A title in more than one library plays from the one you watched last, and "Play from" picks another.
+
+Some features stay put.io-only:
+
+- Get & Watch, Versions and Smart Get appear only when put.io is connected **and** `search-sources.json` is in its
+  top folder.
+- Make Room and Keep one version only ever delete put.io's files.
+
 ## Built for Apple TV
 
 <img src="docs/images/tv-gallery.jpg" alt="Putio & Chill on Apple TV: Home, title page, Coming Up and Surprise Me" width="100%">
