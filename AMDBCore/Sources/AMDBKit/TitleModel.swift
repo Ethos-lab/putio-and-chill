@@ -2,6 +2,12 @@ import AMDBCore
 import Foundation
 import Observation
 
+public enum SeasonMark: Sendable, Equatable {
+    case inPutio
+    /// "42% · 5.1 MB/s" for a season download; nil when some of its episodes are downloading on their own.
+    case downloading(String?)
+}
+
 public enum TitleAction: Equatable, Sendable {
     case get
     case play(LibraryEntry)
@@ -125,6 +131,19 @@ public final class TitleModel {
         let aired = episodes.filter { episode in episode.airDate.map { $0.isEmpty || $0 <= day } ?? true }
         guard !aired.isEmpty else { return false }
         return aired.allSatisfy { !library.matching(tmdbID: item.tmdbID, season: season, episode: $0.number).isEmpty }
+    }
+
+    /// A season's mark: downloading (a season download's progress, or nil text when only some of its episodes are),
+    /// or all in put.io. The selected season counts its aired episodes; another season, TMDB's episode count.
+    public func seasonMark(_ season: Int) -> SeasonMark? {
+        if let pack = transfers.season(tmdbID: item.tmdbID, season: season) { return .downloading(pack.statusText) }
+        if transfers.tracked.contains(where: { $0.pending.tmdbID == item.tmdbID && $0.pending.season == season && !$0.notified }) {
+            return .downloading(nil)
+        }
+        if selectedSeason == season { return isSeasonInPutio(season) ? .inPutio : nil }
+        guard let count = episodeCount(season: season) else { return nil }
+        let have = Set(library.matching(tmdbID: item.tmdbID, season: season).compactMap { $0.match?.episode })
+        return have.count >= count ? .inPutio : nil
     }
 
     /// What to search sources for. Needs the title's details (loaded by `load`), not an IMDb id: shows TMDB has no

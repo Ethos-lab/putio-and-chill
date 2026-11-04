@@ -121,7 +121,13 @@ struct TVVersionsView: View {
                     .font(.system(size: 20)).opacity(0.7)
             }
             Spacer()
-            if sending == release.id { ProgressView() }
+            if sending == release.id {
+                ProgressView()
+            } else if let running = app.transfers.following(release) {
+                DownloadMark(status: .downloading(running.statusText), size: 22)
+            } else if inPutio {
+                DownloadMark(status: .ready, size: 26)
+            }
         }
     }
 

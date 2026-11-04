@@ -249,7 +249,11 @@ struct TVRootView: View {
     /// Saved library first (instant), then put.io when due — same as the iPhone app.
     private func startUp() async {
         app.transfers.onEvent = { [router] event in
-            if case let .ready(transfer) = event { withAnimation(.snappy) { router.ready = transfer } }
+            switch event {
+            case let .ready(transfer): withAnimation(.snappy) { router.ready = transfer }
+            case .replaced: withAnimation { router.notice = "Replaced the old version. It's in put.io's Trash." }
+            case .failed: break
+            }
         }
         switch DemoMode.screen {
         case "title": router.homePath = [.title(DemoCatalog.movies[0])]

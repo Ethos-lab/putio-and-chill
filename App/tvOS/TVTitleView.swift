@@ -284,13 +284,12 @@ struct TVEpisodes: View {
                     HStack(spacing: 18) {
                         ForEach(seasons, id: \.number) { season in
                             Button { Task { await model.selectSeason(season.number) } } label: {
-                                if model.selectedSeason == season.number {
-                                    Label(season.name, systemImage: "checkmark")
-                                } else {
+                                HStack(spacing: 10) {
                                     Text(season.name)
+                                    if let mark = model.seasonMark(season.number) { DownloadMark(status: .init(mark), size: 20) }
                                 }
                             }
-                            .tvPill()
+                            .tvChip(selected: model.selectedSeason == season.number)
                         }
                     }
                     .padding(.horizontal, TVMetrics.edge).padding(.vertical, 20)
@@ -298,6 +297,15 @@ struct TVEpisodes: View {
                 .focusSection()
             }
             if let message { Text(message).font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText).padding(.horizontal, TVMetrics.edge) }
+            if let season = model.selectedSeason, let pack = app.transfers.season(tmdbID: item.tmdbID, season: season) {
+                HStack(spacing: 12) {
+                    DownloadMark(status: .downloading(nil), size: 22)
+                    Text("Getting Season \(season) · \(pack.statusText)").monospacedDigit()
+                }
+                .font(.system(size: 22, weight: .semibold))
+                .padding(.horizontal, TVMetrics.edge)
+                .accessibilityElement(children: .combine)
+            }
             if let season = model.selectedSeason {
                 TVShelf(title: "Episodes", trailing: AnyView(Text("Hold Select for more").font(.system(size: 20)).foregroundStyle(TVMetrics.secondaryText))) {
                     ForEach(model.episodes) { episode in
@@ -344,7 +352,7 @@ struct TVEpisodes: View {
         switch action {
         case .resume: parts.append("Resume \(Format.clock(resume))")
         case .play: parts.append(finished ? "Watched" : "In put.io")
-        case let .downloading(transfer): parts.append("Getting · \(transfer.percent)%")
+        case let .downloading(transfer): parts.append("Getting · \(transfer.statusText)")
         case .failed: parts.append("Didn't download · choose another version")
         case .get: break
         }
@@ -364,7 +372,7 @@ struct TVEpisodes: View {
         if searching { return .searching }
         switch action {
         case .play, .resume: return .ready
-        case let .downloading(transfer): return .downloading(Double(transfer.percent) / 100)
+        case let .downloading(transfer): return .downloading(Double(transfer.percent) / 100, transfer.statusText)
         case .failed: return .failed
         case .get: return .notInPutio
         }
@@ -438,7 +446,7 @@ struct TVEpisodes: View {
 /// An episode: its still with what state it's in (a ring while it downloads to put.io, a check once it's there,
 /// how much was watched); select does the obvious thing, hold Select shows the rest.
 enum TVEpisodeState: Equatable {
-    case notInPutio, searching, downloading(Double), ready, failed
+    case notInPutio, searching, downloading(Double, String), ready, failed
 }
 
 struct TVEpisodeCard<Menu: View>: View {
@@ -486,23 +494,24 @@ struct TVEpisodeCard<Menu: View>: View {
                 Color.black.opacity(0.55)
                 ProgressView().scaleEffect(1.4)
             }
-        case let .downloading(progress):
+        case let .downloading(progress, text):
             ZStack {
                 Color.black.opacity(0.55)
                 ProgressRing(progress: progress, lineWidth: 8)
                     .frame(width: 96, height: 96)
                     .overlay { Text("\(Int(progress * 100))%").font(.system(size: 26, weight: .bold).monospacedDigit()) }
+                DownloadMark(status: .downloading(text), size: 22)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(14)
             }
         case .ready:
-            Image(systemName: "play.circle.fill")
-                .font(.system(size: 34))
-                .foregroundStyle(.white, .black.opacity(0.45))
+            DownloadMark(status: .ready, size: 32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .padding(14)
         case .failed:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 30))
-                .foregroundStyle(.yellow)
+            DownloadMark(status: .failed, size: 32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .padding(14)
         case .notInPutio:

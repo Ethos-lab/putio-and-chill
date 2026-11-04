@@ -50,11 +50,20 @@ struct EpisodeList: View {
     private func seasonMenu(_ seasons: [SeasonSummary]) -> some View {
         Menu {
             ForEach(seasons, id: \.number) { season in
-                Button(season.name) { Task { await model.selectSeason(season.number) } }
+                Button { Task { await model.selectSeason(season.number) } } label: {
+                    switch model.seasonMark(season.number) {
+                    case .inPutio?: Label("\(season.name) · In put.io", systemImage: "checkmark.circle.fill")
+                    case let .downloading(text)?: Label([season.name, text ?? "Downloading"].joined(separator: " · "), systemImage: "clock.fill")
+                    case nil: Text(season.name)
+                    }
+                }
             }
         } label: {
             HStack(spacing: 6) {
                 Text(seasons.first { $0.number == model.selectedSeason }?.name ?? "Season").font(.title3.weight(.semibold))
+                if let season = model.selectedSeason, let mark = model.seasonMark(season) {
+                    DownloadMark(status: .init(mark), size: 15)
+                }
                 Image(systemName: "chevron.down").font(.caption.bold())
             }
             .foregroundStyle(.white)
@@ -224,6 +233,7 @@ private struct EpisodeRow: View {
                 Text("\(episode.number). \(episode.name)").font(regular ? .headline : .subheadline.weight(.semibold))
                     .lineLimit(regular ? 1 : 2)
                 HStack(spacing: 10) {
+                    if let mark = putioMark { DownloadMark(status: mark, size: 12).fixedSize() }
                     if let score = model.episodeRatings[episode.number] {
                         IMDbScore(rating: score.rating).font(.caption.weight(.semibold)).fixedSize()
                     }
@@ -252,6 +262,16 @@ private struct EpisodeRow: View {
         }
         .padding(10)
         .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// Where the episode is with put.io: in it, downloading (its own download or its season's), or failed.
+    private var putioMark: DownloadMark.Status? {
+        switch model.action(season: season, episode: episode.number) {
+        case .play, .resume: .ready
+        case let .downloading(transfer): .downloading(transfer.statusText)
+        case .failed: .failed
+        case .get: nil
+        }
     }
 
     /// On iPhone the Download button lives in the ⋯ menu; its state shows here.

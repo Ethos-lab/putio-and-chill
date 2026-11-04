@@ -140,4 +140,30 @@ import Testing
         #expect(model.error != nil)
         #expect(model.query() == nil)
     }
+
+    @Test func seasonMarksShowDownloadsAndWhatsInPutio() async throws {
+        let store = LocalStore(fileURL: nil)
+        let putio = FakePutio()
+        let library = LibraryIndex(store: store)
+        library.configure(putio: putio, catalog: Self.catalog)
+        let transfers = TransferMonitor(store: store, pollInterval: .seconds(3600))
+        transfers.configure(putio: putio, library: library)
+        let model = TitleModel(item: Self.severance, catalog: Self.catalog, library: library, transfers: transfers)
+        await model.load()
+        #expect(model.seasonMark(1) == nil && model.seasonMark(2) == nil)
+        // Season 1's only episode TMDB lists is in put.io (the selected season counts its aired episodes).
+        await library.record(file: PutioFile(id: 9, name: "Severance.S01E01.mkv", fileType: "VIDEO", size: 1),
+                             match: LibraryMatch(tmdbID: 95396, mediaType: .tv, season: 1, episode: 1, confidence: 1, title: "Severance",
+                                                 posterPath: nil, backdropPath: nil))
+        #expect(model.seasonMark(1) == .inPutio)
+        // Season 2 downloading as a pack: its progress; one episode alone: just "downloading".
+        let season2 = model.target(season: 2, episode: nil)
+        _ = try await transfers.send(makeRelease("p", seeders: 1, name: "Severance.S02"), target: season2)
+        transfers.stop()
+        #expect(model.seasonMark(2) == .downloading("0%"))
+        transfers.dismiss(transfers.tracked[0].id)
+        _ = try await transfers.send(makeRelease("e", seeders: 1, name: "Severance.S02E04"), target: model.target(season: 2, episode: 4))
+        transfers.stop()
+        #expect(model.seasonMark(2) == .downloading(nil))
+    }
 }

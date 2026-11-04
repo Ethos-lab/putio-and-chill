@@ -328,6 +328,12 @@ public final class TransferMonitor {
         return self.season(tmdbID: tmdbID, season: season)
     }
 
+    /// The running download of `release` followed here (same torrent), for its mark in Versions.
+    public func following(_ release: Release) -> TrackedTransfer? {
+        guard let hash = release.infoHash else { return nil }
+        return tracked.last { !$0.notified && $0.transfer?.hash.flatMap(Magnet.normalize) == hash }
+    }
+
     /// The download of a whole `season` that is still running (a finished or failed one doesn't count: an episode the
     /// pack lacked is simply not in put.io).
     public func season(tmdbID: Int, season: Int) -> TrackedTransfer? {

@@ -207,7 +207,12 @@ struct TVSettingsView: View {
             Section {
                 Toggle("Make room on put.io when a download doesn't fit", isOn: $draft.makeRoom)
             } footer: {
-                Text("Offers to delete the oldest titles in Movies and TV Series, watched ones first, and always asks first.")
+                Text("Offers to delete what you haven't watched for the longest, a whole download at a time, and always asks first.")
+            }
+            Section {
+                Toggle("Keep one version", isOn: $draft.keepOneVersion)
+            } footer: {
+                Text("Getting another version of a movie or episode stops the one still downloading, and replaces the one you have once the new one is ready. The old one goes to put.io's Trash.")
             }
         }
     }

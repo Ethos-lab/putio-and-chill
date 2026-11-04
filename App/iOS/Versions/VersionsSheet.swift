@@ -205,6 +205,7 @@ struct ReleaseRow: View {
     let release: Release
     let inPutio: Bool
     let sending: Bool
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         HStack(spacing: 12) {
@@ -239,7 +240,13 @@ struct ReleaseRow: View {
                     Text(release.seeders.map(String.init) ?? "?").font(.caption.monospacedDigit())
                 }
             }
-            if sending { ProgressView().padding(.leading, 4) }
+            if sending {
+                ProgressView().padding(.leading, 4)
+            } else if let running = app.transfers.following(release) {
+                DownloadMark(status: .downloading(running.statusText), size: 12).padding(.leading, 4)
+            } else if inPutio {
+                DownloadMark(status: .ready, size: 18).padding(.leading, 4)
+            }
         }
         .padding(12)
         .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
