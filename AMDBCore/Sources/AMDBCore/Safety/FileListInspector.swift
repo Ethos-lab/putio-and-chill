@@ -2,7 +2,7 @@ import Foundation
 
 /// Reads what's inside the releases worth checking, to catch a fake whose name looks right: a file list that holds a
 /// program, or whose biggest file isn't a video. Lists come with the release (TorrentGalaxy) or are fetched from its
-/// `fileListURL` (apibay), a few at a time with a short timeout, and remembered for the session. A list that can't be
+/// `fileList` (read the way the source's recipe says), a few at a time with a short timeout, and remembered for the session. A list that can't be
 /// read counts as fine: only a list that shows a fake rejects.
 public struct FileListInspector: Sendable {
     private let http: HTTPRequester
@@ -19,11 +19,12 @@ public struct FileListInspector: Sendable {
     /// The release's files, or nil when unknown.
     public func files(for release: Release) async -> [TorrentFile]? {
         if let files = release.files { return files }
-        guard let url = release.fileListURL else { return nil }
+        guard let source = release.fileList else { return nil }
+        let url = source.url
         if let cached = await cache.lists[url] { return cached }
         var request = URLRequest.get(url)
         request.timeoutInterval = timeout
-        let files = (try? await http.data(request)).flatMap(Self.apibayFiles)
+        let files = (try? await http.data(request)).flatMap { Self.files($0, source) }
         // A failed read isn't remembered, so the next search tries again.
         if let files { await cache.store(files, for: url) }
         return files
@@ -57,7 +58,7 @@ public struct FileListInspector: Sendable {
     /// picks and the first screen of Versions under any quality filter.
     public static func candidates(_ releases: [Release], limit: Int = 10) -> [Release] {
         let inline = releases.filter { $0.files != nil }
-        let fetchable = releases.filter { $0.files == nil && $0.fileListURL != nil }
+        let fetchable = releases.filter { $0.files == nil && $0.fileList != nil }
             .sorted { ($0.seeders ?? -1) > ($1.seeders ?? -1) }
         var picked = Array(fetchable.prefix(limit))
         for resolution in Resolution.allCases {
@@ -69,15 +70,13 @@ public struct FileListInspector: Sendable {
         return inline + picked
     }
 
-    /// apibay's `f.php` answer: `[{"name": ["a.mkv"], "size": [123]}]`; "no list" comes back as one row whose name
-    /// is "Filelist not found", which reads as unknown.
-    static func apibayFiles(_ data: Data) -> [TorrentFile]? {
-        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
-        let files = rows.compactMap { row -> TorrentFile? in
-            guard let name = (row["name"] as? [Any])?.first as? String, !name.isEmpty else { return nil }
-            let size = (row["size"] as? [Any])?.first
-            let bytes = (size as? NSNumber)?.int64Value ?? (size as? String).flatMap { Int64($0) }
-            return TorrentFile(name: name, sizeBytes: bytes)
+    /// The rows of a file-list answer, read with the source's paths. A list with no named file reads as unknown
+    /// (apibay answers "no list" with a row that isn't a list of names).
+    static func files(_ data: Data, _ source: FileListSource) -> [TorrentFile]? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        let files = JSONPicker.items(root, path: source.files).compactMap { row -> TorrentFile? in
+            guard let name = JSONPicker.string(row, source.name), !name.isEmpty else { return nil }
+            return TorrentFile(name: name, sizeBytes: JSONPicker.int64(row, source.size))
         }
         return files.isEmpty ? nil : files
     }

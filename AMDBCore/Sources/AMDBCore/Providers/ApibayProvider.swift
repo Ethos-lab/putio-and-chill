@@ -21,7 +21,8 @@ public struct ApibayProvider: SourceProvider {
             guard ReleaseRelevance.matches(parsed, query) else { return nil }
             return Release(name: item.name, link: Magnet.make(infoHash: hash, name: item.name), infoHash: hash,
                            sizeBytes: Int64(item.size), seeders: Int(item.seeders),
-                           sources: [SourceTag(.direct, "TPB")], parsed: parsed, fileListURL: fileListURL(id: item.id))
+                           sources: [SourceTag(.direct, "TPB")], parsed: parsed,
+                           fileList: fileListURL(id: item.id).map { FileListSource(url: $0, name: "name[0]", size: "size[0]") })
         }
     }
 

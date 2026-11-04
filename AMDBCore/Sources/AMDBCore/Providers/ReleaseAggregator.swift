@@ -146,7 +146,7 @@ public struct ReleaseAggregator: Sendable {
             if current.sizeBytes == nil { current.sizeBytes = row.sizeBytes }
             if !current.link.hasPrefix("magnet:"), row.link.hasPrefix("magnet:") { current.link = row.link }
             if current.files == nil { current.files = row.files }
-            if current.fileListURL == nil { current.fileListURL = row.fileListURL }
+            if current.fileList == nil { current.fileList = row.fileList }
             byID[row.id] = current
         }
         return order.compactMap { byID[$0] }

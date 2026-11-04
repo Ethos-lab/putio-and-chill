@@ -127,7 +127,8 @@ private func check(_ name: String, _ size: Int64?, _ query: MediaQuery? = nil) -
 
     func apibayRelease(_ hash: Character, id: String, seeders: Int = 10, name: String = "Dune.Part.Two.2024.1080p.WEB") -> Release {
         Release(name: name, link: "magnet:?xt=urn:btih:\(String(repeating: hash, count: 40))", seeders: seeders,
-                sources: [SourceTag(.direct, "TPB")], fileListURL: URL(string: "https://apibay.org/f.php?id=\(id)"))
+                sources: [SourceTag(.direct, "TPB")],
+                fileList: FileListSource(url: URL(string: "https://apibay.org/f.php?id=\(id)")!, name: "name[0]", size: "size[0]"))
     }
 
     @Test func inspectorReadsApibayListsAndRemembersThem() async {
@@ -224,7 +225,7 @@ private func check(_ name: String, _ size: Int64?, _ query: MediaQuery? = nil) -
         """#
         let releases = try await ApibayProvider(transport: StubTransport(json: json)).releases(for: .text("Dune Part Two 2024"))
         #expect(releases.count == 1)
-        #expect(releases[0].fileListURL?.absoluteString == "https://apibay.org/f.php?id=75005578")
+        #expect(releases[0].fileList?.url.absoluteString == "https://apibay.org/f.php?id=75005578")
     }
 
     @Test func torrentGalaxyDetailFileTable() {

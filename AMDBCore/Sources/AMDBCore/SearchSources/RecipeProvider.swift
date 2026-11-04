@@ -282,12 +282,14 @@ public struct RecipeProvider: SourceProvider {
         } else {
             return nil
         }
-        let fileListURL = recipe.fileList.flatMap { list in
-            RecipeTemplate(list.url).render({ fields.value($0) }, encode: { $0.addingPercentEncoding(withAllowedCharacters: unreservedCharacters) ?? $0 })
-        }.flatMap(URL.init(string:))
+        let fileList = recipe.fileList.flatMap { list -> FileListSource? in
+            let address = RecipeTemplate(list.url).render({ fields.value($0) },
+                                                           encode: { $0.addingPercentEncoding(withAllowedCharacters: unreservedCharacters) ?? $0 })
+            return address.flatMap(URL.init(string:)).map { FileListSource(url: $0, files: list.files, name: list.name, size: list.size) }
+        }
         return Release(name: name, link: link, infoHash: hash, sizeBytes: fields.int("size"),
                        seeders: fields.int("seeders").map(Int.init), sources: [SourceTag(.direct, recipe.tag)],
-                       parsed: parsed(fields), files: files, fileListURL: fileListURL)
+                       parsed: parsed(fields), files: files, fileList: fileList)
     }
 }
 
