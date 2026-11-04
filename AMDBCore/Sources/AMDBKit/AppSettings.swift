@@ -98,6 +98,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// A download that doesn't fit in put.io offers to delete the oldest titles in Movies and TV Series (always
     /// asking first). Off: just says there isn't enough space.
     public var makeRoom = true
+    /// Getting another version of a movie or episode replaces the one in put.io (once the new one is ready).
+    public var keepOneVersion = true
 
     public init(sources: [SourceConfig], defaultResolution: Int?, autoPlayCountdown: Bool) {
         self.sources = sources; self.defaultResolution = defaultResolution; self.autoPlayCountdown = autoPlayCountdown
@@ -108,6 +110,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case autoCleanDays, autoCleanConfirmed, downloadDataSaver, subtitleStyle, libraryAutoUpdate, libraryUpdateMinutes
         case moviesFolder, tvFolder, seasonFolders, preferDownloads, episodeAlerts, episodeAlertHour, unsupportedVideoPlayer
         case makeRoom
+        case keepOneVersion
     }
 
     /// Settings saved by older versions keep their values and pick up defaults for new options.
@@ -136,6 +139,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         episodeAlertHour = min(max(try c.decodeIfPresent(Int.self, forKey: .episodeAlertHour) ?? 9, 0), 23)
         unsupportedVideoPlayer = (try? c.decodeIfPresent(UnsupportedVideoPlayer.self, forKey: .unsupportedVideoPlayer)) ?? .builtIn
         makeRoom = try c.decodeIfPresent(Bool.self, forKey: .makeRoom) ?? true
+        keepOneVersion = try c.decodeIfPresent(Bool.self, forKey: .keepOneVersion) ?? true
     }
 
     /// No sources of its own: they come from the user's search-sources.json. `sources` only remembers which of
