@@ -302,6 +302,7 @@ struct MainView: View {
 private struct TabStack: View {
     let tab: AppTab
     @Binding var path: [Route]
+    @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
@@ -319,6 +320,9 @@ private struct TabStack: View {
                     case let .person(id): PersonPage(personID: id)
                     case let .collection(id): CollectionPage(collectionID: id)
                     case .myList: MyListPage()
+                    // put.io screens: a sign-in page instead while signed out (e.g. after signing out on one of them).
+                    case .downloads where !app.isSignedIn, .files where !app.isSignedIn, .trash where !app.isSignedIn:
+                        SignInPage(title: "put.io", message: "Sign in with put.io to browse and manage your files, its Trash and your downloads.")
                     case .downloads: DownloadsPage()
                     case let .files(folder): FilesPage(folder: folder)
                     case .trash: TrashPage()

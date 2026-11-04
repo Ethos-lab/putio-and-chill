@@ -171,6 +171,9 @@ public final class LibraryIndex {
         self.parallelism = max(parallelism, 1)
     }
 
+    /// put.io is connected; without it the library is empty and nothing reads put.io.
+    public var isConnected: Bool { putio != nil }
+
     public func configure(putio: (any PutioService)?, catalog: (any CatalogService)?) {
         let signedOut = self.putio != nil && putio == nil
         self.putio = putio
@@ -197,7 +200,7 @@ public final class LibraryIndex {
     /// Shows the library saved last time, instantly, before any network request.
     public func loadCached() async {
         overrides = await store.snapshot.matchOverrides
-        guard entries.isEmpty, let snapshot = await cache.load() else { return }
+        guard entries.isEmpty, putio != nil, let snapshot = await cache.load() else { return }
         entries = Self.sorted(snapshot.entries.map { entry in
             var entry = entry
             if let fixed = EpisodeNumbering.repaired(entry.match, fileName: entry.file.name) { entry.match = fixed }

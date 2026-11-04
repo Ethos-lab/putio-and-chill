@@ -120,6 +120,7 @@ struct PlayTitleIntent: AppIntent {
         guard let entry = card?.resumeEntry ?? first else {
             router.tab = .home
             router.open(target.item)
+            if !app.isSignedIn { return .result(dialog: "Sign in with put.io in Putio & Chill to play \(target.title).") }
             return .result(dialog: "\(target.title) isn't in your put.io yet. I opened it so you can get it.")
         }
         router.play(entry, resumeFrom: app.library.resumeSeconds(for: entry))

@@ -17,7 +17,7 @@ struct EpisodeList: View {
             if sizeClass == .compact {
                 VStack(alignment: .leading, spacing: 12) {
                     seasonMenu(seasons)
-                    if let season = model.selectedSeason {
+                    if app.isSignedIn, let season = model.selectedSeason {
                         HStack(spacing: 10) {
                             downloadSeasonButton(season)
                             seasonButton(season)
@@ -29,13 +29,14 @@ struct EpisodeList: View {
                 HStack {
                     seasonMenu(seasons)
                     Spacer()
-                    if let season = model.selectedSeason {
+                    if app.isSignedIn, let season = model.selectedSeason {
                         downloadSeasonButton(season)
                         seasonButton(season)
                     }
                 }
                 .lineLimit(1)
             }
+            if !app.isSignedIn { SignInToPlayNote() }
             onDeviceRow
             ForEach(model.episodes) { episode in
                 if let season = model.selectedSeason {

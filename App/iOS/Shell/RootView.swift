@@ -1,6 +1,8 @@
 import AMDBKit
 import SwiftUI
 
+/// The app opens straight into browsing: put.io is only needed to play (Home and Library invite you to sign in).
+/// Only a build without a TMDB token stops first, to ask for one.
 struct RootView: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
@@ -8,13 +10,14 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if app.isReady && !DemoMode.showsOnboarding && (onboarded || DemoMode.isEnabled) {
+            // put.io is optional: the app opens once the catalog works (browsing, media servers).
+            if app.catalog != nil && !DemoMode.showsOnboarding && (onboarded || DemoMode.isEnabled) {
                 MainView()
             } else {
                 OnboardingView()
             }
         }
-        .animation(.easeInOut(duration: 0.3), value: app.isReady && onboarded)
+        .animation(.easeInOut(duration: 0.3), value: app.catalog != nil && onboarded)
         .makeRoomSheet(app, router: router)
     }
 }

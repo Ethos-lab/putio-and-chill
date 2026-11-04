@@ -28,14 +28,20 @@ struct LibraryView: View {
                     Text("Library").font(.system(size: sizeClass == .compact ? 34 : 48, weight: .ultraLight)).tracking(3)
                     LibraryFreshness()
                 }
-                HStack(alignment: .center, spacing: 16) {
-                    StorageMeter()
-                    Spacer(minLength: 0)
-                    Button { router.openFiles() } label: { Label("Files", systemImage: "folder") }
-                        .buttonStyle(.glassPill)
-                        .accessibilityLabel("Files: browse and manage all of put.io")
+                if !app.isSignedIn {
+                    SignInCard(title: "Your put.io library",
+                               message: "Sign in with put.io to see the movies and shows in your account, play them, manage your files and download videos to watch offline. My List works without an account.")
+                } else {
+                    HStack(alignment: .center, spacing: 16) {
+                        StorageMeter()
+                        Spacer(minLength: 0)
+                        Button { router.openFiles() } label: { Label("Files", systemImage: "folder") }
+                            .buttonStyle(.glassPill)
+                            .accessibilityLabel("Files: browse and manage all of put.io")
+                    }
                 }
-                if !app.downloads.records.isEmpty {
+                // Offline copies play through put.io (resume, subtitles), so they show while signed in.
+                if app.isSignedIn, !app.downloads.records.isEmpty {
                     HStack {
                         Text("On this device").font(.title3.weight(.semibold))
                         Spacer()
@@ -66,28 +72,30 @@ struct LibraryView: View {
                         }
                     }
                 }
-                if !app.transfers.tracked.isEmpty {
+                if app.isSignedIn, !app.transfers.tracked.isEmpty {
                     Text("Transfers").font(.title3.weight(.semibold))
                     Shelf {
                         HStack(spacing: 12) { ForEach(app.transfers.tracked) { TransferCard(transfer: $0) } }
                     }
                 }
-                Picker("Filter", selection: $filter) {
-                    ForEach(LibraryFilter.allCases, id: \.self) { Text($0.title) }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 420)
-                if cards.isEmpty {
-                    if app.library.isRefreshing {
-                        ProgressView("Reading your put.io…").frame(maxWidth: .infinity).padding(.top, 40)
-                    } else {
-                        Text(app.library.lastError == nil ? "Nothing here yet." : "Couldn't read your put.io files. Pull to retry.")
-                            .foregroundStyle(.secondary).padding(.top, 40)
+                if app.isSignedIn {
+                    Picker("Filter", selection: $filter) {
+                        ForEach(LibraryFilter.allCases, id: \.self) { Text($0.title) }
                     }
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width + 30), spacing: 12, alignment: .top)],
-                          alignment: .leading, spacing: 18) {
-                    ForEach(cards) { LibraryCardView(card: $0, width: width) }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 420)
+                    if cards.isEmpty {
+                        if app.library.isRefreshing {
+                            ProgressView("Reading your put.io…").frame(maxWidth: .infinity).padding(.top, 40)
+                        } else {
+                            Text(app.library.lastError == nil ? "Nothing here yet." : "Couldn't read your put.io files. Pull to retry.")
+                                .foregroundStyle(.secondary).padding(.top, 40)
+                        }
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width + 30), spacing: 12, alignment: .top)],
+                              alignment: .leading, spacing: 18) {
+                        ForEach(cards) { LibraryCardView(card: $0, width: width) }
+                    }
                 }
             }
             .padding(.horizontal, Metrics.gutter(sizeClass))

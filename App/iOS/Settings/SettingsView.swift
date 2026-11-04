@@ -10,8 +10,8 @@ struct SettingsView: View {
     ]
 
     @Environment(AppModel.self) private var app
+    @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("amdb.onboarded") private var onboarded = false
     @State private var username: String?
     @State private var draft = AppSettings.defaults
     @State private var tmdbDraft = ""
@@ -26,6 +26,7 @@ struct SettingsView: View {
     @State private var signingIn = false
     @State private var libraryStatus: String?
     @State private var organizing = false
+    @State private var alertsDenied = false
 
     private var openSubtitlesSection: some View {
         Section {
@@ -130,20 +131,22 @@ struct SettingsView: View {
                     }
                 }
             }
-            .task {
-                draft = app.settings
+            .task { draft = app.settings }
+            // Again after signing in from here.
+            .task(id: app.isSignedIn) {
                 username = try? await app.putio?.accountInfo().username
                 await app.storage.refresh()
             }
             .alert("Sign out of put.io?", isPresented: $confirmSignOut) {
                 Button("Cancel", role: .cancel) {}
                 Button("Sign Out", role: .destructive) {
-                    app.setToken(nil, for: .putio)
-                    onboarded = false
+                    app.signOutOfPutio()
+                    username = nil
+                    router.popToRoot(.library)
                     dismiss()
                 }
             } message: {
-                Text("Your downloads on this device stay. Sign in again to keep using Putio & Chill.")
+                Text("You can keep browsing without an account. Your downloads stay on this device for when you sign in again.")
             }
             .sheet(isPresented: $organizing) { OrganizeSheet(layout: FolderLayout(settings: draft)) }
         }
@@ -151,9 +154,33 @@ struct SettingsView: View {
 
     // MARK: Hub
 
-    /// put.io account: who, how much space, sign out.
-    private var accountCard: some View {
-        let name = username ?? (app.putio == nil ? "Not connected" : "put.io")
+    /// put.io account: who, how much space, sign out; signed out, where to sign in.
+    @ViewBuilder private var accountCard: some View {
+        if app.isSignedIn { signedInCard } else { signedOutCard }
+    }
+
+    /// Browsing works without an account; this is where to sign in later.
+    private var signedOutCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                Image(systemName: "person.crop.circle")
+                    .font(.title2.weight(.semibold))
+                    .frame(width: 56, height: 56)
+                    .background(.white.opacity(0.12), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Not signed in").font(.title3.weight(.semibold))
+                    Text("Sign in with put.io to play the movies and shows in your account.").font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            PutioSignInButton().buttonStyle(.primaryPill)
+        }
+        .padding(18)
+        .glassRounded(22)
+    }
+
+    private var signedInCard: some View {
+        let name = username ?? "put.io"
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 Text(String(name.prefix(1)).uppercased())
@@ -318,6 +345,21 @@ struct SettingsView: View {
                     }))
                 }
             }
+        }
+        // Notification permission is asked here, when alerts are turned on, not at first launch.
+        .onChange(of: draft.episodeAlerts) { _, on in
+            guard on else { return }
+            Task {
+                if !(await EpisodeAlertScheduler.requestPermission()) {
+                    draft.episodeAlerts = false
+                    alertsDenied = true
+                }
+            }
+        }
+        .alert("Notifications are off", isPresented: $alertsDenied) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Turn on notifications for Putio & Chill in the Settings app to get new-episode alerts.")
         }
         .onDisappear {
             // Applies the time / on-off right away (Done applies everything else).
@@ -602,7 +644,7 @@ struct SettingsView: View {
             } header: {
                 Text("Ratings")
             } footer: {
-                Text("IMDb, Rotten Tomatoes, Metacritic and Letterboxd scores on title pages.")
+                Text("Extra ratings come from MDBList with your own free MDBList key: IMDb, Rotten Tomatoes, Metacritic and Letterboxd scores on title pages.")
             }
             imdbSection
         }

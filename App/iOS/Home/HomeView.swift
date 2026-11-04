@@ -16,6 +16,12 @@ struct HomeView: View {
                 } else {
                     Color.clear.frame(height: 160)
                 }
+                if !app.isSignedIn {
+                    // Browsing works without an account; this is where Continue Watching will be after signing in.
+                    SignInCard(title: "Play your put.io library here",
+                               message: "Browse, save to My List and watch trailers now. Sign in with put.io to play the movies and shows in your account, pick up where you left off and download for offline viewing.")
+                        .padding(.horizontal, Metrics.gutter(sizeClass))
+                }
                 SurpriseCard()
                 if LibraryLoadingRow.isShowing(app.library) {
                     LibraryLoadingRow(title: "Your put.io", cardSize: CGSize(width: Metrics.poster(sizeClass), height: Metrics.poster(sizeClass) * 1.5),
@@ -29,7 +35,7 @@ struct HomeView: View {
                     }
                 }
                 if !app.library.recentlyAdded.isEmpty {
-                    EntryRowView(title: "Recently Added to put.io", entries: app.library.recentlyAdded)
+                    EntryRowView(title: "New in Your put.io", entries: app.library.recentlyAdded)
                 }
                 if !app.imdbWatchlist.items.isEmpty {
                     CatalogRowView(row: CatalogRow(id: "imdb", title: "IMDb Watchlist", items: Array(app.imdbWatchlist.items.prefix(30)))) {

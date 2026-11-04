@@ -41,7 +41,7 @@ struct LibraryLoadingRow: View {
 
     /// First load: nothing to show yet and put.io hasn't been read (or is being read / matched right now).
     static func isShowing(_ library: LibraryIndex) -> Bool {
-        guard library.entries.isEmpty else { return false }
+        guard library.isConnected, library.entries.isEmpty else { return false }
         if library.isRefreshing || library.pendingMatches > 0 { return true }
         return library.lastUpdated == nil && library.lastError == nil
     }

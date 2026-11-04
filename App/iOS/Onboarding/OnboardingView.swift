@@ -3,9 +3,11 @@ import AMDBKit
 import AuthenticationServices
 import SwiftUI
 
+/// put.io's OAuth app; its redirect (amdb://oauth/putio) is registered with put.io and can't change.
 enum PutioConfig {
     static let clientID = "9877"
     static let redirectURI = "amdb://oauth/putio"
+    static let callbackScheme = "amdb"
 }
 
 struct OnboardingView: View {
@@ -28,7 +30,9 @@ struct OnboardingView: View {
                 }
                 .padding(.bottom, 12)
 
-                StepCard(number: 1, title: "Connect put.io", done: app.putio != nil) {
+                StepCard(number: 1, title: "Connect put.io (optional)", done: app.putio != nil) {
+                    Text("Get & Watch and your put.io library need it. You can also add Plex, Jellyfin or a folder later in Settings, or just browse.")
+                        .font(.footnote).foregroundStyle(.white.opacity(0.7))
                     Button { Task { await connectPutio() } } label: { Label("Sign in with put.io", systemImage: "person.badge.key.fill") }
                         .buttonStyle(.primaryPill)
                     DisclosureGroup("Paste a token instead") {
@@ -79,8 +83,8 @@ struct OnboardingView: View {
                     Text("Start watching").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.primaryPill)
-                .disabled(!app.isReady)
-                .opacity(app.isReady ? 1 : 0.4)
+                .disabled(app.catalog == nil)
+                .opacity(app.catalog == nil ? 0.4 : 1)
             }
             .frame(maxWidth: 560)
             .padding(24)

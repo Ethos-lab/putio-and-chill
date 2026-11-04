@@ -70,6 +70,30 @@ final class ProviderCalls: @unchecked Sendable {
         #expect(!names.contains { $0.contains("chill") })
     }
 
+    /// Browsing needs only TMDB; signing in later reads the library at once, signing out forgets it.
+    @Test func signInLaterFillsTheLibraryAndSignOutClearsIt() async {
+        let putio = FakePutio()
+        putio.add(PutioFile(id: 7, name: "Charade (1963).mp4", fileType: "VIDEO", size: 1, parentId: 0), to: 0)
+        let model = makeModel([.tmdb: "t"], putio: putio)
+        #expect(!model.isSignedIn)
+        #expect(model.catalog != nil)
+        #expect(!model.library.isConnected)
+        await model.library.loadCached()
+        #expect(model.library.entries.isEmpty)
+
+        await model.signInToPutio(token: " p ")
+        #expect(model.isSignedIn)
+        #expect(model.token(.putio) == "p")
+        #expect(model.library.entries.map(\.id) == [7])
+        #expect(model.storage.disk != nil)
+
+        model.signOutOfPutio()
+        #expect(!model.isSignedIn)
+        #expect(model.library.entries.isEmpty)
+        #expect(model.storage.disk == nil)
+        #expect(await model.refreshLibraryIfDue(force: true) == false)
+    }
+
     @Test func validateTMDBUsesFactory() async {
         var failing = FakeCatalog()
         failing.failAll = true

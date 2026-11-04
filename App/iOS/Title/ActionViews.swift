@@ -22,6 +22,8 @@ struct PrimaryActions: View {
     private func actions(versionsTitle: Bool) -> some View {
         HStack(spacing: 10) {
             switch model.action(season: season, episode: episode) {
+            case .get where !app.isSignedIn:
+                SignInToPlayNote()
             case .get:
                 Button { Task { await get() } } label: {
                     if finding {
@@ -183,6 +185,9 @@ struct EpisodeActionButton: View {
         let action = model.action(season: season, episode: episode)
         HStack(spacing: compact ? 4 : 10) {
             switch action {
+            case .get where !app.isSignedIn:
+                // Signed out: one sign-in note above the episodes instead of a Get button on every row.
+                EmptyView()
             case .get:
                 if finding {
                     ProgressView().frame(width: 34, height: 34)

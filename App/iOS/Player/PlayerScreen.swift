@@ -38,6 +38,8 @@ enum PlayerPresenter {
         PlayerCoordinator.current?.end()
         guard let putio = app.putio, let presenter = topViewController() else {
             router.player = nil
+            // Videos stream from put.io (and offline copies sync with it): nothing plays while signed out.
+            if app.putio == nil { router.toast = "Sign in with put.io in Settings to play videos" }
             return
         }
         let coordinator = PlayerCoordinator(request: request, putio: putio, app: app, router: router, localURL: localURL)
@@ -400,7 +402,7 @@ final class PlayerCoordinator {
         BackgroundSave.run("Save playback position") { await session.finish(seconds: position, duration: duration) }
     }
 
-    // MARK: Next episode (Netflix-style)
+    // MARK: Next episode
 
     /// What comes after this episode, from TMDB, wherever playback started.
     private func findNextUp() async {

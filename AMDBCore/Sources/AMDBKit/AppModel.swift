@@ -92,7 +92,7 @@ public final class AppModel {
     public private(set) var catalog: (any CatalogService)?
     public private(set) var settings: AppSettings
     public private(set) var hasRatings = false
-    /// OpenSubtitles search is available (built-in or user API key).
+    /// OpenSubtitles search is available: the user added their own OpenSubtitles API key (the app ships none).
     public private(set) var hasSubtitleSearch = false
     /// True when the app ships an OpenSubtitles API key.
     public let usesBundledOpenSubtitles: Bool
@@ -237,6 +237,24 @@ public final class AppModel {
     public var releaseSearcher: any ReleaseSearching { searcher }
     /// At least one search source is set up and switched on.
     public var hasSearchSources: Bool { searcherHasSources }
+    /// Signed in to put.io. Everything else (browsing, title pages, My List, trailers) works without it.
+    public var isSignedIn: Bool { putio != nil }
+
+    /// Saves the token put.io's sign-in page returned and reads the library and free space right away, so Home and
+    /// Library fill in without a relaunch.
+    public func signInToPutio(token: String) async {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        setToken(token, for: .putio)
+        async let library: Void = library.refresh()
+        async let storage: Void = storage.refresh()
+        _ = await (library, storage)
+    }
+
+    /// Forgets the put.io token and the library read with it; the app keeps working for browsing.
+    public func signOutOfPutio() {
+        setToken(nil, for: .putio)
+    }
 
     public func token(_ key: TokenKey) -> String? { tokens.read(key) }
 
