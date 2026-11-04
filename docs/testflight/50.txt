@@ -1,0 +1,12 @@
+Build 50
+
+What's new: Media Servers
+• Settings → Media Servers adds more libraries next to put.io: Jellyfin (Quick Connect or password), Plex (enter the code at plex.tv/link), WebDAV (a NAS or computer), and on iPhone/iPad any folder from the Files app (SMB share, USB drive, iCloud Drive). Their movies and shows join your library and title pages.
+• A title that's in more than one place plays from the one you watched last; "Play from" picks another. Where you stopped and what's watched go back to Jellyfin and Plex.
+• put.io is now optional: you can use the app with only Plex, Jellyfin, WebDAV or a folder.
+• Get & Watch, Versions and Smart Get only show when put.io is connected and has search-sources.json in its top folder. Without the file, titles you don't have say "Not in your library".
+• Make Room and Keep one version only ever delete put.io files, never anything on your servers or folders.
+
+Please try
+• Add your Plex account or a Jellyfin server in Settings → Media Servers and play something from it (this hasn't been tested on a real Plex server yet: tell Amir what happens).
+• Check that Get & Watch still works on a title that isn't in your library.
