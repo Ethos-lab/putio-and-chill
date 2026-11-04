@@ -103,3 +103,72 @@ import Testing
         }
     }
 }
+
+/// TorrentGalaxy's web pages, through the old provider and the recipe.
+@Suite struct TorrentGalaxyRecipeParityTests {
+    typealias Site = TorrentGalaxyProviderTests
+
+    static let dune = MediaQuery.movie(imdbID: "tt15239678", title: "Dune: Part Two", year: 2024)
+
+    func compare(_ query: MediaQuery, search: String, failing: Set<String> = [], detailLimit: Int = 8) async throws {
+        let old = try Site.site(search: search, failing: failing), new = try Site.site(search: search, failing: failing)
+        let expected = try await TorrentGalaxyProvider(transport: old, detailLimit: detailLimit).releases(for: query)
+        let found = try await Recipes.provider("torrentgalaxy", transport: new) { $0.detail?.limit = detailLimit }.releases(for: query)
+        #expect(found == expected)
+        #expect(found.count == expected.count)
+        #expect(old.requests.first?.url == new.requests.first?.url)
+        #expect(old.requests.first?.allHTTPHeaderFields == new.requests.first?.allHTTPHeaderFields)
+        #expect(Set(Site.detailRequests(old)) == Set(Site.detailRequests(new)))
+    }
+
+    @Test func movieSearch() async throws {
+        try await compare(Self.dune, search: Site.fixture("torrentgalaxy-search-movie"))
+    }
+
+    @Test func onlyTheBestSeededDetailPages() async throws {
+        try await compare(Self.dune, search: Site.fixture("torrentgalaxy-search-movie"), detailLimit: 1)
+    }
+
+    @Test func failedDetailPage() async throws {
+        try await compare(Self.dune, search: Site.fixture("torrentgalaxy-search-movie"), failing: ["89bee9"])
+    }
+
+    @Test func emptyPage() async throws {
+        try await compare(.text("zzqxjvwnotarealtitle 1987"), search: Site.fixture("torrentgalaxy-search-empty"))
+    }
+
+    @Test func episodeAndSeason() async throws {
+        let tv = try Site.fixture("torrentgalaxy-search-tv")
+        try await compare(.episode(imdbID: "tt3581920", title: "The Last of Us", season: 2, episode: 2), search: tv)
+        try await compare(.season(imdbID: "tt3581920", title: "The Last of Us", season: 2), search: tv)
+        try await compare(.text("The Last of Us"), search: tv)
+    }
+
+    /// The detail page's file table comes along with the release, for the fake check.
+    @Test func detailFilesComeAlong() async throws {
+        let table = #"""
+        <table><tbody><tr><td class="table_col1">Dune.Part.Two.2024.1080p.mp4</td><td class="table_col2">3.1 GB</td></tr>
+        <tr><td class="table_col1">www.YTS.MX.jpg</td><td class="table_col2">52.0 KB</td></tr></tbody></table>
+        <td class="table_col1">${tracker.tracker}</td><td class="table_col2"><span>${tracker.seeders}</span></td>
+        """#
+        let search = try Site.fixture("torrentgalaxy-search-movie"), detail = try Site.fixture("torrentgalaxy-detail") + table
+        func site() -> StubTransport {
+            StubTransport { request in
+                let parts = request.url!.path.split(separator: "/").map(String.init)
+                guard parts.first == "post-detail" else { return (200, Data(search.utf8)) }
+                return (200, Data(detail.replacingOccurrences(of: Site.detailHash, with: Site.hash(forPost: parts[1]).uppercased()).utf8))
+            }
+        }
+        let expected = try await TorrentGalaxyProvider(transport: site()).releases(for: Self.dune)
+        let found = try await Recipes.provider("torrentgalaxy", transport: site()).releases(for: Self.dune)
+        #expect(found == expected)
+        #expect(found.first?.files?.map(\.name) == ["Dune.Part.Two.2024.1080p.mp4", "www.YTS.MX.jpg"])
+        #expect(found.first?.files?.map(\.sizeBytes) == [Int64(3.1 * 1_073_741_824), 53_248])
+    }
+
+    @Test func searchPageError() async {
+        await #expect(throws: AppError.http(service: "torrentgalaxy", status: 503)) {
+            try await Recipes.provider("torrentgalaxy", transport: StubTransport(status: 503, json: "")).releases(for: Self.dune)
+        }
+    }
+}
