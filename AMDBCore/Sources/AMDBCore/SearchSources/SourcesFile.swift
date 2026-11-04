@@ -26,16 +26,23 @@ public struct SourcesFile: Sendable, Equatable {
         guard let object = root as? [String: Any] else { throw .notAnObject }
         let version = (object["version"] as? NSNumber)?.intValue
         guard version == 1 else { throw .wrongVersion(version) }
-        if let extra = object.keys.first(where: { !["version", "sources"].contains($0) }) {
+        if let extra = object.keys.first(where: { !["version", "sources", "trackers"].contains($0) }) {
             throw .unknownKey(extra)
         }
         guard let list = object["sources"] as? [Any] else { throw .noSources }
+        var trackers: [String] = []
+        if let value = object["trackers"] {
+            guard let list = value as? [String] else { throw .badTrackers }
+            trackers = list.filter { tracker in ["udp://", "http://", "https://", "wss://"].contains { tracker.lowercased().hasPrefix($0) } }
+            guard trackers.count == list.count else { throw .badTrackers }
+        }
 
         var file = SourcesFile(sources: [])
         for (index, element) in list.enumerated() {
             let fallbackID = (element as? [String: Any])?["id"] as? String
             do {
-                let recipe = try SourceRecipe(reading: Reader(element, at: "source \(index + 1)"))
+                var recipe = try SourceRecipe(reading: Reader(element, at: "source \(index + 1)"))
+                recipe.trackers = trackers
                 if file.sources.contains(where: { $0.id == recipe.id }) {
                     file.problems.append(SourceProblem(sourceID: recipe.id, message: "Another source already uses the id “\(recipe.id)”."))
                 } else if file.sources.count >= maxSources {
@@ -62,6 +69,7 @@ public enum SourcesFileError: Error, Equatable, Sendable {
     case wrongVersion(Int?)
     case unknownKey(String)
     case noSources
+    case badTrackers
 
     public var message: String {
         switch self {
@@ -70,6 +78,7 @@ public enum SourcesFileError: Error, Equatable, Sendable {
         case let .wrongVersion(version): "\(SourcesFile.fileName) has version \(version.map(String.init) ?? "missing"); this app reads version 1."
         case let .unknownKey(key): "\(SourcesFile.fileName) has an unknown key “\(key)”."
         case .noSources: "\(SourcesFile.fileName) has no \"sources\" list."
+        case .badTrackers: "\"trackers\" in \(SourcesFile.fileName) should be a list of udp://, http://, https:// or wss:// addresses."
         }
     }
 }
@@ -109,6 +118,8 @@ public struct SourceRecipe: Sendable, Equatable, Identifiable {
     public var fileList: FileListRecipe?
     public var detail: DetailRecipe?
     public var torznab: TorznabRecipe?
+    /// Trackers added to magnet links built from an info-hash (the file's "trackers" list).
+    public var trackers: [String] = []
 
     /// The field names a recipe can fill.
     public static let fieldNames: Set<String> = ["name", "magnetName", "infoHash", "magnet", "link", "size", "seeders",

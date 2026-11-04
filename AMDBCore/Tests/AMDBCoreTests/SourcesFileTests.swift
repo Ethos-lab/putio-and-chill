@@ -76,3 +76,19 @@ import Testing
         #expect(source.fields["name"]?.paths == ["title", "filename"])
     }
 }
+
+@Suite struct SourcesFileTrackerTests {
+    @Test func trackersComeFromTheFile() throws {
+        let json = #"{"version": 1, "trackers": ["udp://t.example:1337/announce"], "sources": [\#(SourcesFileTests.simple)]}"#
+        let file = try SourcesFile.decode(Data(json.utf8))
+        #expect(file.sources.first?.trackers == ["udp://t.example:1337/announce"])
+        #expect(try SourcesFile.decode(SourcesFileTests.file(SourcesFileTests.simple)).sources.first?.trackers == [])
+        #expect(throws: SourcesFileError.badTrackers) {
+            try SourcesFile.decode(Data(#"{"version": 1, "trackers": ["javascript:x"], "sources": []}"#.utf8))
+        }
+    }
+
+    @Test func magnetsHaveNoBuiltInTrackers() {
+        #expect(!Magnet.make(infoHash: String(repeating: "a", count: 40), name: "x").contains("&tr="))
+    }
+}

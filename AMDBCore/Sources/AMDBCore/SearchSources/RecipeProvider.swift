@@ -276,7 +276,7 @@ public struct RecipeProvider: SourceProvider {
         if let magnet {
             link = magnet
         } else if let hash {
-            link = Magnet.make(infoHash: hash, name: fields.string("magnetName") ?? name)
+            link = Magnet.make(infoHash: hash, name: fields.string("magnetName") ?? name, trackers: recipe.trackers)
         } else if let direct = fields.string("link"), !direct.isEmpty {
             link = direct
         } else {

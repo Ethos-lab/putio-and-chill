@@ -1,14 +1,6 @@
 import Foundation
 
 public enum Magnet {
-    public static let defaultTrackers = [
-        "udp://tracker.opentrackr.org:1337/announce",
-        "udp://open.stealth.si:80/announce",
-        "udp://tracker.torrent.eu.org:451/announce",
-        "udp://exodus.desync.com:6969/announce",
-        "udp://tracker.openbittorrent.com:6969/announce",
-    ]
-
     public static func infoHash(from link: String) -> String? {
         guard link.lowercased().hasPrefix("magnet:"),
               let match = link.firstMatch(of: /(?i)xt=urn:btih:([a-z0-9]+)/) else { return nil }
@@ -23,7 +15,8 @@ public enum Magnet {
         return nil
     }
 
-    public static func make(infoHash: String, name: String, trackers: [String] = defaultTrackers) -> String {
+    /// A magnet link for `infoHash`. Trackers come from the user's sources file (none are built in).
+    public static func make(infoHash: String, name: String, trackers: [String] = []) -> String {
         var link = "magnet:?xt=urn:btih:\(infoHash)&dn=\(formEncode(name))"
         for tracker in trackers { link += "&tr=\(formEncode(tracker))" }
         return link

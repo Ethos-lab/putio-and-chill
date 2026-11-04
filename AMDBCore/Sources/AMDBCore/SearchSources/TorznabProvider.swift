@@ -28,7 +28,7 @@ public struct TorznabProvider: SourceProvider {
             let parsed = ReleaseNameParser.parse(name)
             guard ReleaseRelevance.matches(parsed, query) else { return nil }
             let size = item.size ?? item.attributes["size"].flatMap { Int64($0) }
-            return Release(name: name, link: magnet ?? Magnet.make(infoHash: hash, name: name), infoHash: hash, sizeBytes: size,
+            return Release(name: name, link: magnet ?? Magnet.make(infoHash: hash, name: name, trackers: recipe.trackers), infoHash: hash, sizeBytes: size,
                            seeders: item.attributes["seeders"].flatMap { Int($0) }, sources: [SourceTag(.direct, recipe.tag)],
                            parsed: parsed)
         }

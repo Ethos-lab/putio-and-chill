@@ -50,7 +50,7 @@ public enum ReleaseRelevance {
         return found.joined() == words(String(main)).joined()
     }
 
-    /// "www.UIndex.org - Severance" → "Severance": some uploads lead with the site they came from.
+    /// "www.example.org - Severance" → "Severance": some uploads lead with the site they came from.
     static func withoutSitePrefix(_ title: String) -> String {
         title.replacingOccurrences(of: #"^\s*(?:www\.)?[A-Za-z0-9-]+\.(?:org|com|net|to|io|me|cc|tv|xyz|se)\s*[-–]+\s*"#,
                                    with: "", options: [.regularExpression, .caseInsensitive])

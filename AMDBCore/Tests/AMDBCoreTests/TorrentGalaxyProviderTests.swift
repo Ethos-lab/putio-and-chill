@@ -73,7 +73,9 @@ import Testing
         #expect(Self.detailRequests(stub).count == 3)
         let first = releases[0]
         #expect(first.infoHash == Self.hash(forPost: "8a732c"))
-        #expect(first.link == Magnet.make(infoHash: Self.hash(forPost: "8a732c"), name: "Dune Part Two (2024) [1080p] [BluRay]"))
+        #expect(first.link == Magnet.make(infoHash: Self.hash(forPost: "8a732c"), name: "Dune Part Two (2024) [1080p] [BluRay]",
+                                         trackers: try Recipes.file().sources[0].trackers))
+        #expect(first.link.contains("&tr=udp"), "the file's trackers are added")
         #expect(first.sizeBytes == Int64(3.1 * 1024 * 1024 * 1024))
         #expect(first.parsed.resolution == .fhd1080)
         #expect(first.sources == [SourceTag(.direct, "TorrentGalaxy")])
