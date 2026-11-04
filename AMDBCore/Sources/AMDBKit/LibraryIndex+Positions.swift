@@ -10,6 +10,23 @@ extension LibraryIndex {
     /// When the file was last watched anywhere, if known.
     public func watchedAt(fileID: Int64) -> Date? { positions[fileID]?.watchedAt }
 
+    /// Being played on this device right now, as far as can be told: the player saved its position here in the last
+    /// two minutes (it saves every few seconds while playing).
+    public func isPlayingNow(fileID: Int64, now: Date = Date()) -> Bool {
+        guard let progress = positions[fileID], progress.source == .device else { return false }
+        return now.timeIntervalSince(progress.at) < 120
+    }
+
+    /// Gives `to` (a new version) where `from` (the copy it replaces) was: its position and whether it was watched,
+    /// when `from` was watched more recently. Saved for put.io like a position played here.
+    public func carryWatchState(from: Int64, to: Int64, now: Date = Date()) {
+        guard let old = positions[from], old.seconds > 0 || old.isWatched else { return }
+        if let current = positions[to], (current.watchedAt ?? .distantPast) >= (old.watchedAt ?? .distantPast) { return }
+        positions[to] = WatchProgress(seconds: old.seconds, at: now, source: .device, watchedAt: old.watchedAt ?? now,
+                                      pending: true, finishedAt: old.finishedAt)
+        Task { await persist() }
+    }
+
     /// When each file was last watched, as far as anything here knows: positions, watched marks and the plays shared
     /// with the user's other devices. Files never watched aren't in it.
     public func lastSeen(fileIDs: [Int64], log: [WatchLogEntry]) -> [Int64: Date] {

@@ -292,6 +292,8 @@ struct MainView: View {
                 if !active { Notifier.ready(transfer) }
             case let .failed(transfer):
                 withAnimation(.snappy) { router.banner = .failed(transfer) }
+            case .replaced:
+                withAnimation { router.toast = "Replaced the old version. It's in put.io's Trash." }
             }
         }
     }

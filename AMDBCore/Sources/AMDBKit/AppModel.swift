@@ -680,6 +680,7 @@ public final class AppModel {
         transfers.configure(putio: putio, library: library)
         transfers.layout = FolderLayout(settings: settings)
         transfers.room.isEnabled = settings.makeRoom
+        transfers.keepOneVersion = settings.keepOneVersion
         transfers.room.watchLog = { [weak self] in self?.watchLog.entries ?? [] }
         library.scope = LibraryScope(layout: transfers.layout)
     }

@@ -71,6 +71,8 @@ public enum AlreadyAdded: Error, LocalizedError, Sendable, Equatable {
 public enum TransferEvent: Sendable, Equatable {
     case ready(TrackedTransfer)
     case failed(TrackedTransfer)
+    /// A new version replaced `count` old copies (they're in put.io's Trash).
+    case replaced(count: Int)
 }
 
 @Observable @MainActor
@@ -93,6 +95,9 @@ public final class TransferMonitor {
     private var failures: [Int64: Int] = [:]
     /// Consecutive failed polls after which a transfer is reported as failed instead of being asked about forever.
     static let maxFailures = 30
+    /// One version per title (Settings → Smart Get): a Get cancels the downloads of the same thing still running, and
+    /// once the new one is ready the old copies go to put.io's Trash (`VersionReplacer`).
+    @ObservationIgnored public var keepOneVersion = true
     /// Makes room on put.io when a download doesn't fit (`RoomKeeper`).
     @ObservationIgnored public let room: RoomKeeper
 
@@ -142,6 +147,7 @@ public final class TransferMonitor {
         guard let putio else { throw AppError.unauthorized(service: "putio") }
         if checkingSpace { try await room.check(release, target: target) }
         try await checkNotAdded(release, target: target, putio: putio, list: nil)
+        if keepOneVersion { await cancelSuperseded(by: target, putio: putio) }
         let transfer: PutioTransfer
         do {
             let folder = try await layout.destinationID(kind: target.kind, title: target.title, season: target.season,
@@ -162,6 +168,41 @@ public final class TransferMonitor {
         await settle(transfer.id)
         startIfNeeded()
         return tracked.first { $0.id == transfer.id } ?? TrackedTransfer(pending: pending, transfer: transfer, phase: TransferPhase(transfer))
+    }
+
+    /// Cancels the downloads still running that a Get for `target` replaces, with anything they saved so far.
+    private func cancelSuperseded(by target: TransferTarget, putio: any PutioService) async {
+        for item in VersionReplacer.superseded(by: target, running: tracked) {
+            try? await putio.cancelTransfers(ids: [item.id])
+            if let partial = item.transfer?.fileId { try? await putio.deleteFiles(ids: [partial]) }
+            await forget(item.id)
+        }
+    }
+
+    /// Deletes the other copies of what `newIDs` are (to put.io's Trash), carrying their watch state over first. A copy
+    /// playing now is kept. Returns how many went.
+    private func replaceOldCopies(newIDs: [Int64]) async -> Int {
+        guard let library, let putio else { return 0 }
+        let ids = Set(newIDs)
+        let newEntries = library.entries.filter { ids.contains($0.id) }
+        guard !newEntries.isEmpty else { return 0 }
+        let now = now()
+        let removals = VersionReplacer.removals(newEntries: newEntries, library: library.entries,
+                                                folders: Array(library.folderTree.folders.values))
+            .filter { removal in !removal.oldFileIDs.contains { library.isPlayingNow(fileID: $0, now: now) } }
+        var count = 0
+        for removal in removals {
+            for carry in removal.carries { library.carryWatchState(from: carry.from, to: carry.to, now: now) }
+            do {
+                try await putio.deleteFiles(ids: [removal.deleteID])
+                await library.forget(Set(removal.oldFileIDs))
+                count += 1
+            } catch {
+                Self.log.error("Couldn't delete the old version \(removal.deleteID): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if count > 0 { await library.sendPending() }
+        return count
     }
 
     /// Adds the transfer. A 400 is put.io refusing it: already there (`AlreadyAdded`), or not taken at all.
@@ -430,8 +471,10 @@ public final class TransferMonitor {
                     confidence: 1, title: pending.title, posterPath: pending.posterPath, backdropPath: pending.backdropPath)
                 await library?.record(file: file, match: EpisodeNumbering.repaired(match, fileName: file.name) ?? match)
             }
+            let replaced = keepOneVersion ? await replaceOldCopies(newIDs: episodes.isEmpty ? [file.id] : episodes.map(\.file.id)) : 0
             await store.update { $0.pending.removeAll { $0.transferID == id } }
             if let done = tracked.first(where: { $0.id == id }) { onEvent?(.ready(done)) }
+            if replaced > 0 { onEvent?(.replaced(count: replaced)) }
         case .failed:
             guard let index = tracked.firstIndex(where: { $0.id == id }) else { return }
             tracked[index].notified = true
