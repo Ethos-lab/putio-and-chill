@@ -24,12 +24,11 @@ final class SignedOutUITests: XCTestCase {
         return app
     }
 
-    /// The Library tab shows a sign-in card (and the demo) instead of files.
+    /// The Library tab shows a sign-in card instead of files.
     func testLibraryAsksToSignIn() {
         let app = launch("library")
         XCTAssertTrue(app.staticTexts["Your put.io library"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Sign in with put.io"].exists)
-        XCTAssertTrue(app.buttons["try-demo"].exists)
         XCTAssertFalse(app.buttons["Files: browse and manage all of put.io"].exists, "no put.io file manager while signed out")
         shot("signed-out-library")
     }
