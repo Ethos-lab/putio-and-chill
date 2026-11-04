@@ -94,7 +94,7 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Section {
-                    link("Sources", "externaldrive.connected.to.line.below.fill", .indigo, value: mediaSourcesSummary) { SourcesView() }
+                    link("Media Servers", "externaldrive.connected.to.line.below.fill", .indigo, value: mediaSourcesSummary) { MediaServersView() }
                 }
                 Section { accountCard }
                     .listRowBackground(Color.clear)
@@ -489,7 +489,7 @@ struct SettingsView: View {
                     }
                 }
             } footer: {
-                Text("Your library is saved on this device so the app opens instantly. With automatic updates on, it checks your sources at this interval while the app is open and now and then in the background, and tells you when something new arrives.")
+                Text("Your library is saved on this device so the app opens instantly. With automatic updates on, it checks your libraries at this interval while the app is open and now and then in the background, and tells you when something new arrives.")
             }
             Section {
                 Button {

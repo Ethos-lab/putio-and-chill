@@ -156,7 +156,7 @@ public struct JellyfinClient: Sendable {
     }
 
     private var headers: [String: String] {
-        var value = "MediaBrowser Client=\"Chill Player\", Device=\"\(auth.deviceName)\", DeviceId=\"\(auth.deviceID)\", Version=\"\(auth.appVersion)\""
+        var value = "MediaBrowser Client=\"Putio and Chill\", Device=\"\(auth.deviceName)\", DeviceId=\"\(auth.deviceID)\", Version=\"\(auth.appVersion)\""
         if let token = auth.token { value += ", Token=\"\(token)\"" }
         return ["Authorization": value]
     }

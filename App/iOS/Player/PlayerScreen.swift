@@ -43,7 +43,7 @@ enum PlayerPresenter {
         guard let putio = app.putio, let presenter = topViewController() else {
             router.player = nil
             // Videos stream from put.io (and offline copies sync with it): nothing plays while no source is connected.
-            if !app.isSignedIn { router.toast = "Add a source in Settings → Sources to play your videos." }
+            if !app.isSignedIn { router.toast = "Add a media server in Settings → Media Servers to play your videos." }
             return
         }
         let coordinator = PlayerCoordinator(request: request, putio: putio, app: app, router: router, localURL: localURL)
@@ -56,8 +56,8 @@ enum PlayerPresenter {
     private static func presentFromSource(_ request: PlayerRequest, from seconds: Int, app: AppModel, router: Router) {
         guard let source = app.library.source(for: request.entry) else {
             router.player = nil
-            router.toast = app.isSignedIn ? "This video's server isn't connected. Check Settings → Sources."
-                : "Add a source in Settings → Sources to play your videos."
+            router.toast = app.isSignedIn ? "This video's server isn't connected. Check Settings → Media Servers."
+                : "Add a media server in Settings → Media Servers to play your videos."
             return
         }
         Task {

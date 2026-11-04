@@ -33,7 +33,7 @@ private func respond(_ pairs: [String: String]) throws -> StubTransport {
         let request = try #require(stub.requests.first)
         #expect(request.httpMethod == "GET")
         let header = try #require(request.value(forHTTPHeaderField: "Authorization"))
-        #expect(header == #"MediaBrowser Client="Chill Player", Device="iPad", DeviceId="dev-1", Version="1.2""#)
+        #expect(header == #"MediaBrowser Client="Putio and Chill", Device="iPad", DeviceId="dev-1", Version="1.2""#)
     }
 
     @Test func passwordSignIn() async throws {
@@ -44,7 +44,7 @@ private func respond(_ pairs: [String: String]) throws -> StubTransport {
         #expect(request.httpMethod == "POST")
         #expect(request.url?.path == "/Users/AuthenticateByName")
         let header = try #require(request.value(forHTTPHeaderField: "Authorization"))
-        #expect(header.contains(#"Client="Chill Player""#))
+        #expect(header.contains(#"Client="Putio and Chill""#))
         #expect(!header.contains("Token"))
         let body = try #require(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: String])
         #expect(body == ["Username": "chilltest", "Pw": "p\"w"])

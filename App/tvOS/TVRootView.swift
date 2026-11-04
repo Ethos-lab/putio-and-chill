@@ -15,7 +15,7 @@ struct TVRootView: View {
     @State private var username: String?
     /// Who's at the top of the sidebar: the put.io account, or the first other source (Jellyfin, Plex) without put.io.
     private var accountName: String {
-        if app.putio == nil { return app.registry.servers.first?.userName ?? app.registry.plexAccount?.username ?? "Sources" }
+        if app.putio == nil { return app.registry.servers.first?.userName ?? app.registry.plexAccount?.username ?? "Media Servers" }
         return username ?? "Account"
     }
 

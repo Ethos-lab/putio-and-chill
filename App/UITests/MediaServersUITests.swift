@@ -1,7 +1,7 @@
 import XCTest
 
 @MainActor
-final class SourcesUITests: XCTestCase {
+final class MediaServersUITests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
 
     /// Settings has a Sources page with an Add Jellyfin Server button that opens the address form.
@@ -12,7 +12,7 @@ final class SourcesUITests: XCTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 20))
         settings.tap()
-        let sources = app.staticTexts["Sources"].firstMatch
+        let sources = app.staticTexts["Media Servers"].firstMatch
         XCTAssertTrue(sources.waitForExistence(timeout: 10))
         sources.tap()
         let addServer = app.buttons["Add Jellyfin Server"]
@@ -30,7 +30,7 @@ final class SourcesUITests: XCTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 20))
         settings.tap()
-        let sources = app.staticTexts["Sources"].firstMatch
+        let sources = app.staticTexts["Media Servers"].firstMatch
         XCTAssertTrue(sources.waitForExistence(timeout: 10))
         sources.tap()
         let addPlex = app.buttons["Add Plex Account"]
@@ -55,7 +55,7 @@ final class SourcesUITests: XCTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 20))
         settings.tap()
-        let sources = app.staticTexts["Sources"].firstMatch
+        let sources = app.staticTexts["Media Servers"].firstMatch
         XCTAssertTrue(sources.waitForExistence(timeout: 10))
         sources.tap()
         let addFolder = app.buttons["Add Folder"]

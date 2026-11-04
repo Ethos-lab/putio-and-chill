@@ -3,7 +3,7 @@ import AMDBKit
 import SwiftUI
 
 /// Where the library's videos come from: put.io and any Jellyfin servers, in the order they play.
-struct SourcesView: View {
+struct MediaServersView: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
@@ -32,7 +32,7 @@ struct SourcesView: View {
                     serverRow(server)
                 }
             } footer: {
-                Text("Titles in more than one source play from the one you watched last.")
+                Text("Titles in more than one library play from the one you watched last.")
             }
             if let account = app.registry.plexAccount {
                 Section {

@@ -56,8 +56,8 @@ final class WebDAVE2ETVUITests: XCTestCase {
         sleep(6)
         remote.press(.right); sleep(1)
         remote.press(.right); sleep(1)
-        focus(app, "Sources", direction: .up)
-        focus(app, "Sources")
+        focus(app, "Media Servers", direction: .up)
+        focus(app, "Media Servers")
         remote.press(.select); sleep(2)
         let add = app.descendants(matching: .any).matching(identifier: "add-webdav-server").firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10))

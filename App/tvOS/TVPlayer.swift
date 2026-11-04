@@ -330,7 +330,7 @@ final class TVPlaybackCoordinator {
     private func cantPlay() {
         guard !finished else { return }
         BuiltInPlayer.log.notice("file \(self.request.entry.id): can't play (TV)")
-        let alert = UIAlertController(title: nil, message: "Can't play this right now. Check the server in Settings → Sources.",
+        let alert = UIAlertController(title: nil, message: "Can't play this right now. Check the server in Settings → Media Servers.",
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in self?.close() })
         Task { [weak self] in

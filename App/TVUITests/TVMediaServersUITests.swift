@@ -1,8 +1,8 @@
 import XCTest
 
-/// Settings → Sources lists put.io and offers to add a Jellyfin server, which asks for its address first.
+/// Settings → Media Servers lists put.io and offers to add a Jellyfin server, which asks for its address first.
 @MainActor
-final class TVSourcesUITests: XCTestCase {
+final class TVMediaServersUITests: XCTestCase {
     private let remote = XCUIRemote.shared
 
     private func focused(_ app: XCUIApplication) -> XCUIElement {
@@ -24,11 +24,11 @@ final class TVSourcesUITests: XCTestCase {
         sleep(6)
         remote.press(.right); sleep(1)
         remote.press(.right); sleep(1)
-        focus(app, "Sources", direction: .up)
-        focus(app, "Sources")
+        focus(app, "Media Servers", direction: .up)
+        focus(app, "Media Servers")
         remote.press(.select); sleep(2)
         let add = app.descendants(matching: .any).matching(identifier: "add-jellyfin-server").firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 10), "Add Jellyfin Server in Sources")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "Add Jellyfin Server in Media Servers")
         focus(app, "Add Jellyfin Server")
         remote.press(.select); sleep(2)
         let field = app.descendants(matching: .any).matching(identifier: "jellyfin-address").firstMatch
@@ -44,11 +44,11 @@ final class TVSourcesUITests: XCTestCase {
         sleep(6)
         remote.press(.right); sleep(1)
         remote.press(.right); sleep(1)
-        focus(app, "Sources", direction: .up)
-        focus(app, "Sources")
+        focus(app, "Media Servers", direction: .up)
+        focus(app, "Media Servers")
         remote.press(.select); sleep(2)
         let add = app.descendants(matching: .any).matching(identifier: "add-plex-account").firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 10), "Add Plex Account in Sources")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "Add Plex Account in Media Servers")
         focus(app, "Add Plex Account")
         remote.press(.select); sleep(2)
         let code = app.descendants(matching: .any).matching(identifier: "plex-code").firstMatch
@@ -65,11 +65,11 @@ final class TVSourcesUITests: XCTestCase {
         sleep(6)
         remote.press(.right); sleep(1)
         remote.press(.right); sleep(1)
-        focus(app, "Sources", direction: .up)
-        focus(app, "Sources")
+        focus(app, "Media Servers", direction: .up)
+        focus(app, "Media Servers")
         remote.press(.select); sleep(2)
         let add = app.descendants(matching: .any).matching(identifier: "add-webdav-server").firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 10), "Add WebDAV Server in Sources")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "Add WebDAV Server in Media Servers")
         focus(app, "Add WebDAV Server")
         remote.press(.select); sleep(2)
         let field = app.descendants(matching: .any).matching(identifier: "webdav-address").firstMatch

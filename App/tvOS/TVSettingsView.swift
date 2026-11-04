@@ -34,7 +34,7 @@ struct TVSettingsView: View {
                 .focusSection()
             List {
                 Section {
-                    link("Sources", "externaldrive.connected.to.line.below.fill", .purple, value: mediaSourcesSummary) { TVSourcesView() }
+                    link("Media Servers", "externaldrive.connected.to.line.below.fill", .purple, value: mediaSourcesSummary) { TVMediaServersView() }
                 }
                 Section {
                     link("Playback", "play.rectangle.fill", .blue, value: draft.autoPlayNextEpisode ? "Auto-play on" : "Auto-play off") { playbackPage }
@@ -105,13 +105,13 @@ struct TVSettingsView: View {
                     .foregroundStyle(TVMetrics.secondaryText).lineLimit(3)
             }
             NavigationLink {
-                TVSourcesView()
+                TVMediaServersView()
                     .modifier(TVBackGoesUp())
                     .frame(maxWidth: 1300)
                     .frame(maxWidth: .infinity)
                     .tvPageBackground()
-                    .navigationTitle("Sources")
-            } label: { Label("Sources", systemImage: "externaldrive.connected.to.line.below.fill") }
+                    .navigationTitle("Media Servers")
+            } label: { Label("Media Servers", systemImage: "externaldrive.connected.to.line.below.fill") }
                 .tvPill()
                 .accessibilityIdentifier("sources-panel-link")
             Button { router.showSignIn = true } label: { Label("Sign In to put.io", systemImage: "person.crop.circle.badge.checkmark") }

@@ -147,7 +147,7 @@ private struct PlayFromMenu: View {
                     .glassCapsule()
                     .contentShape(Circle())
             }
-            .accessibilityLabel("Play from another source")
+            .accessibilityLabel("Play from another library")
             .accessibilityIdentifier("play-from-menu")
         }
     }

@@ -30,7 +30,7 @@ public final class MDBLists {
     @ObservationIgnored private let maxAge: TimeInterval
     @ObservationIgnored private let hidesRipLists: Bool
 
-    /// `hidesRipLists`: leave out lists about releases and rips ("Latest 4K REMUX Releases") — for Chill Player.
+    /// `hidesRipLists`: leave out lists about releases and rips ("Latest 4K REMUX Releases") (the App Store build).
     public init(maxAge: TimeInterval = 3 * 3600, hidesRipLists: Bool = false) {
         self.maxAge = maxAge
         self.hidesRipLists = hidesRipLists

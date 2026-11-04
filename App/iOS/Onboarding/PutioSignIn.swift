@@ -91,7 +91,7 @@ struct SignInCard: View {
                     .accessibilityIdentifier("add-webdav-server")
                 Button { router.addingFolder = true } label: { Label("Add Folder", systemImage: "folder.badge.plus") }
                     .accessibilityIdentifier("add-folder")
-            } label: { Label("More Sources", systemImage: "ellipsis.circle") }
+            } label: { Label("More Media Servers", systemImage: "ellipsis.circle") }
                 .buttonStyle(.glassPill)
                 .accessibilityIdentifier("more-sources")
         }
@@ -119,13 +119,13 @@ struct SignInPage: View {
     }
 }
 
-/// On a title page with nothing connected, where Play would be: points to Settings → Sources.
+/// On a title page with nothing connected, where Play would be: points to Settings → Media Servers.
 struct SignInToPlayNote: View {
     @Environment(Router.self) private var router
 
     var body: some View {
         Button { router.showSettings = true } label: {
-            Label("Add a source in Settings → Sources to play your videos", systemImage: "person.crop.circle.badge.checkmark")
+            Label("Add a media server in Settings → Media Servers to play your videos", systemImage: "person.crop.circle.badge.checkmark")
                 .font(.subheadline.weight(.semibold))
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)

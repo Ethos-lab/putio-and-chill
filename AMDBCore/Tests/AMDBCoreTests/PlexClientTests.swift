@@ -36,7 +36,7 @@ private func respond(_ pairs: [String: String]) throws -> StubTransport {
         #expect(request.httpMethod == "POST")
         #expect(request.url?.absoluteString == "https://plex.tv/api/v2/pins")
         #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
-        #expect(request.value(forHTTPHeaderField: "X-Plex-Product") == "Chill Player")
+        #expect(request.value(forHTTPHeaderField: "X-Plex-Product") == "Putio and Chill")
         #expect(request.value(forHTTPHeaderField: "X-Plex-Version") == "1.2")
         #expect(request.value(forHTTPHeaderField: "X-Plex-Client-Identifier") == "dev-1")
         #expect(request.value(forHTTPHeaderField: "X-Plex-Platform") == "iOS")
@@ -104,9 +104,9 @@ private func respond(_ pairs: [String: String]) throws -> StubTransport {
     @Test func aDeviceNameWithNothingLeftIsTheAppsName() async throws {
         let stub = try respond(["/api/v2/user": "user"])
         _ = try await plexTV(stub, deviceName: "☃📺 \n").user()
-        #expect(stub.requests.first?.value(forHTTPHeaderField: "X-Plex-Device-Name") == "Chill Player")
-        #expect(PlexHeaders.deviceName("") == "Chill Player")
-        #expect(PlexHeaders.deviceName("  ") == "Chill Player")
+        #expect(stub.requests.first?.value(forHTTPHeaderField: "X-Plex-Device-Name") == "Putio and Chill")
+        #expect(PlexHeaders.deviceName("") == "Putio and Chill")
+        #expect(PlexHeaders.deviceName("  ") == "Putio and Chill")
         #expect(PlexHeaders.deviceName("Amir’s iPad") == "Amir's iPad")
     }
 
@@ -125,7 +125,7 @@ private func respond(_ pairs: [String: String]) throws -> StubTransport {
         #expect(request.value(forHTTPHeaderField: "X-Plex-Version") == "1.2")
         #expect(request.value(forHTTPHeaderField: "X-Plex-Platform") == "iOS")
         #expect(request.value(forHTTPHeaderField: "X-Plex-Device-Name") == "iPad")
-        #expect(request.value(forHTTPHeaderField: "X-Plex-Product") == "Chill Player")
+        #expect(request.value(forHTTPHeaderField: "X-Plex-Product") == "Putio and Chill")
     }
 
     @Test func sectionsKeepMoviesAndShows() async throws {
@@ -387,7 +387,7 @@ private func respond(_ pairs: [String: String]) throws -> StubTransport {
         #expect(query["videoCodec"] == "h264" && query["audioCodec"] == "aac")
         #expect(query["session"] == "SESSION-UUID" && query["X-Plex-Session-Identifier"] == "SESSION-UUID")
         #expect(query["X-Plex-Client-Identifier"] == "dev-1" && query["X-Plex-Token"] == "SRVTOKEN")
-        #expect(query["X-Plex-Product"] == "Chill Player" && query["X-Plex-Platform"] == "iOS")
+        #expect(query["X-Plex-Product"] == "Putio and Chill" && query["X-Plex-Platform"] == "iOS")
         #expect(query["maxVideoBitrate"] == nil && query["videoResolution"] == nil)
     }
 
@@ -420,7 +420,7 @@ private func respond(_ pairs: [String: String]) throws -> StubTransport {
                                           auth: PlexAuth(deviceName: "TV", deviceID: "dev-1", appVersion: "1", platform: platform, token: nil),
                                           transport: StubTransport(json: ""))
             let query = query(client.hlsURL(ratingKey: "1", session: "S"))
-            #expect(query["X-Plex-Platform"] == "iOS" && query["X-Plex-Product"] == "Chill Player")
+            #expect(query["X-Plex-Platform"] == "iOS" && query["X-Plex-Product"] == "Putio and Chill")
         }
     }
 

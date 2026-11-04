@@ -299,7 +299,7 @@ struct TVPlayFromButton: View {
         if choices.count > 1 {
             Button { asking = true } label: { Image(systemName: "chevron.down") }
                 .tvCircle()
-                .accessibilityLabel("Play from another source")
+                .accessibilityLabel("Play from another library")
                 .accessibilityIdentifier("play-from-menu")
                 .confirmationDialog("Play from", isPresented: $asking, titleVisibility: .visible) {
                     ForEach(choices, id: \.entry.id) { choice in

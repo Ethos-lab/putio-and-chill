@@ -45,7 +45,7 @@ final class WebDAVE2EUITests: XCTestCase {
             app.activate()
             openSources(app)
             let row = app.descendants(matching: .any).matching(identifier: "source-documents").firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 20), "On This iPhone is in Sources")
+            XCTAssertTrue(row.waitForExistence(timeout: 20), "On This iPhone is in Media Servers")
             let count = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'source-documents' AND label CONTAINS '1 video'")).firstMatch
             XCTAssertTrue(count.waitForExistence(timeout: 30), "it has 1 video: \(row.label)")
             shot("1-on-this-iphone")
@@ -216,7 +216,7 @@ final class WebDAVE2EUITests: XCTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 30))
         settings.tap()
-        let sources = app.staticTexts["Sources"].firstMatch
+        let sources = app.staticTexts["Media Servers"].firstMatch
         XCTAssertTrue(sources.waitForExistence(timeout: 10))
         sources.tap()
         var found = app.buttons["add-webdav-server"].waitForExistence(timeout: 10)

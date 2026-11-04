@@ -230,7 +230,7 @@ final class JellyfinE2EUITests: XCTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 30))
         settings.tap()
-        let sources = app.staticTexts["Sources"].firstMatch
+        let sources = app.staticTexts["Media Servers"].firstMatch
         XCTAssertTrue(sources.waitForExistence(timeout: 10))
         sources.tap()
         XCTAssertTrue(app.buttons["add-jellyfin-server"].waitForExistence(timeout: 10))
