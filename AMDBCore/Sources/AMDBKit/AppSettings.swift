@@ -138,16 +138,22 @@ public struct AppSettings: Codable, Sendable, Equatable {
         makeRoom = try c.decodeIfPresent(Bool.self, forKey: .makeRoom) ?? true
     }
 
-    public static let defaults = AppSettings(sources: [
-        SourceConfig(id: "yts", name: "YTS", enabled: true, baseURL: "https://movies-api.accel.li"),
-        SourceConfig(id: "eztv", name: "EZTV", enabled: true, baseURL: "https://eztvx.to"),
-        SourceConfig(id: "apibay", name: "The Pirate Bay (apibay)", enabled: true, baseURL: "https://apibay.org"),
-        SourceConfig(id: "knaben", name: "Knaben", enabled: true, baseURL: "https://api.knaben.org"),
-        SourceConfig(id: "torrentscsv", name: "Torrents.csv", enabled: true, baseURL: "https://torrents-csv.com"),
-        SourceConfig(id: "torrentgalaxy", name: "TorrentGalaxy", enabled: true, baseURL: "https://torrentgalaxy.info"),
-    ], defaultResolution: nil, autoPlayCountdown: true)
+    /// No sources of its own: they come from the user's search-sources.json. `sources` only remembers which of
+    /// those are switched off.
+    public static let defaults = AppSettings(sources: [], defaultResolution: nil, autoPlayCountdown: true)
 
     public func source(_ id: String) -> SourceConfig? { sources.first { $0.id == id } }
+
+    /// A source from the file is searched unless it was switched off here.
+    public func isSourceEnabled(_ id: String) -> Bool { source(id)?.enabled ?? true }
+
+    public mutating func setSource(_ id: String, name: String, enabled: Bool) {
+        if let index = sources.firstIndex(where: { $0.id == id }) {
+            sources[index].enabled = enabled
+        } else {
+            sources.append(SourceConfig(id: id, name: name, enabled: enabled, baseURL: ""))
+        }
+    }
 
     /// Release sources the app no longer has (chill, which needed an account).
     static let retiredSourceIDs: Set<String> = ["chill"]
@@ -157,8 +163,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     static func withoutRetiredSources(_ saved: [SourceConfig]) -> [SourceConfig] {
         var kept = saved.filter { !retiredSourceIDs.contains($0.id) }
         guard kept.count < saved.count, saved.contains(where: \.enabled), !kept.contains(where: \.enabled) else { return kept }
-        let defaultIDs = Set(defaults.sources.filter(\.enabled).map(\.id))
-        for index in kept.indices where defaultIDs.contains(kept[index].id) { kept[index].enabled = true }
+        for index in kept.indices { kept[index].enabled = true }
         return kept
     }
 
@@ -167,9 +172,6 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public static func load(from userDefaults: UserDefaults) -> AppSettings {
         guard let data = userDefaults.data(forKey: storageKey),
               var decoded = try? JSONDecoder().decode(AppSettings.self, from: data) else { return .defaults }
-        for source in AppSettings.defaults.sources where decoded.source(source.id) == nil {
-            decoded.sources.append(source)
-        }
         // Settings saved with a retired source are saved again without it, so the migration happens once.
         if let stored = try? JSONDecoder().decode(StoredSources.self, from: data),
            stored.sources?.contains(where: { retiredSourceIDs.contains($0.id) }) == true {

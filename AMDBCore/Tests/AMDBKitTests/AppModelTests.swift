@@ -45,24 +45,21 @@ final class ProviderCalls: @unchecked Sendable {
         #expect(!model.isReady)
     }
 
-    @Test func providersFollowSettings() {
+    /// No sources file read yet: nothing is searched.
+    @Test func noSourcesWithoutTheFile() {
         let calls = ProviderCalls()
         let model = makeModel([.putio: "p", .tmdb: "t"], calls: calls)
-        #expect(calls.all == ["yts", "eztv", "apibay", "knaben", "torrentscsv", "torrentgalaxy"])
-        calls.reset()
-        var settings = model.settings
-        settings.sources[1].enabled = false
-        model.updateSettings(settings)
-        #expect(calls.all == ["yts", "apibay", "knaben", "torrentscsv", "torrentgalaxy"])
+        #expect(calls.all.isEmpty)
+        #expect(model.enabledSearchSources.isEmpty)
     }
 
-    /// Someone who searched chill alone: chill is gone and the default sources search instead.
-    @Test func settingsWithOnlyChillSearchTheDefaultSources() {
+    /// Someone who searched chill alone: chill is gone and the other sources are switched back on.
+    @Test func settingsWithOnlyChillSwitchTheOthersBackOn() {
         let defaults = testDefaults()
         defaults.set(SettingsAndTokensTests.savedWithChill(chillEnabled: true, othersEnabled: false), forKey: AppSettings.storageKey)
-        let calls = ProviderCalls()
-        let model = makeModel([.putio: "p", .tmdb: "t"], calls: calls, defaults: defaults)
-        #expect(calls.all == ["yts", "eztv", "apibay", "knaben", "torrentscsv", "torrentgalaxy"])
+        let model = makeModel([.putio: "p", .tmdb: "t"], defaults: defaults)
+        #expect(model.settings.isSourceEnabled("yts"))
+        #expect(model.settings.isSourceEnabled("torrentgalaxy"))
         #expect(model.settings.source("chill") == nil)
     }
 

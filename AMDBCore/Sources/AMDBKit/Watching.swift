@@ -87,6 +87,8 @@ public struct NoMatchReason: Sendable, Equatable {
     public var limitGB: Double?
     /// An episode: its season was searched too and had nothing usable.
     public var seasonChecked = false
+    /// No search source is set up (no search-sources.json in put.io, or every source switched off).
+    public var noSources = false
 
     public init(subject: String, found: Int, leftovers: SmartPicker.Leftovers = .init(), unanswered: [String] = [],
                 limitGB: Double? = nil, seasonChecked: Bool = false) {
@@ -103,7 +105,11 @@ public struct NoMatchReason: Sendable, Equatable {
         }
     }
 
+    public static let noSourcesMessage = "No search sources are set up. Add \(SourcesFile.fileName) to the top folder of your put.io, "
+        + "or switch a source on in Settings → Sources."
+
     public var message: String {
+        if noSources { return Self.noSourcesMessage }
         let silent = Self.list(unanswered)
         var text: String
         if found == 0, let silent {

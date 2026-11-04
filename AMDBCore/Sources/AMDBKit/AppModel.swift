@@ -5,7 +5,8 @@ import Observation
 public struct ServiceFactory: Sendable {
     public var makePutio: @Sendable (String) -> any PutioService
     public var makeCatalog: @Sendable (String) -> any CatalogService
-    public var makeProvider: @Sendable (SourceConfig) -> (any SourceProvider)?
+    /// A search source from the user's sources file.
+    public var makeProvider: @Sendable (SourceRecipe) -> (any SourceProvider)?
     public var makeRatings: @Sendable (String) -> any RatingsService
     public var makeLists: @Sendable (String) -> any ListsService
     public var makeCharts: @Sendable (String) -> any ChartsService
@@ -22,7 +23,7 @@ public struct ServiceFactory: Sendable {
 
     public init(makePutio: @escaping @Sendable (String) -> any PutioService,
                 makeCatalog: @escaping @Sendable (String) -> any CatalogService,
-                makeProvider: @escaping @Sendable (SourceConfig) -> (any SourceProvider)?,
+                makeProvider: @escaping @Sendable (SourceRecipe) -> (any SourceProvider)?,
                 makeRatings: @escaping @Sendable (String) -> any RatingsService = {
                     RatingsClient(apiKey: $0, transport: URLSessionTransport())
                 },
@@ -66,18 +67,14 @@ public struct ServiceFactory: Sendable {
         return ServiceFactory(
             makePutio: { PutioClient(token: $0, transport: putio) },
             makeCatalog: { CatalogClient(accessToken: $0, transport: metadata) },
-            makeProvider: { config in
-                guard let url = URL(string: config.baseURL) else { return nil }
-                switch config.id {
-                case "yts": return YTSProvider(baseURL: url, transport: transport)
-                case "eztv": return EZTVProvider(baseURL: url, transport: transport)
-                case "apibay": return ApibayProvider(baseURL: url, transport: transport)
-                case "knaben": return KnabenProvider(baseURL: url, transport: transport)
-                case "torrentscsv": return TorrentsCSVProvider(baseURL: url, transport: transport)
-                case "torrentgalaxy":
-                    // It sometimes redirects a detail page to its home page (after bursts of requests); don't download that.
-                    return TorrentGalaxyProvider(baseURL: url, transport: URLSessionTransport(session: .noRedirects))
-                default: return nil
+            makeProvider: { recipe in
+                switch recipe.type {
+                case .json, .html:
+                    // `redirects: false` requests (a site that redirects pages it won't serve to its home page) use a
+                    // session that doesn't follow them.
+                    return RecipeProvider(recipe: recipe, transport: transport, noRedirects: URLSessionTransport(session: .noRedirects))
+                case .torznab:
+                    return TorznabProvider(recipe: recipe, transport: transport)
                 }
             },
             makeRatings: { RatingsClient(apiKey: $0, transport: metadata) },
@@ -145,6 +142,10 @@ public final class AppModel {
     @ObservationIgnored private let userDefaults: UserDefaults
     @ObservationIgnored private let factory: ServiceFactory
     @ObservationIgnored private var searcher: any ReleaseSearching = ReleaseAggregator(providers: [])
+    /// The user's search sources, from search-sources.json in their put.io.
+    public let searchSources: SourcesFileLoader
+    /// The searcher in use has at least one source.
+    @ObservationIgnored private var searcherHasSources = false
     @ObservationIgnored private var ratingsService: (any RatingsService)?
     @ObservationIgnored private let bundledTMDBToken: String?
     @ObservationIgnored private let ratingsCache: RatingsCache
@@ -162,7 +163,8 @@ public final class AppModel {
                 bundledTraktClientID: String? = nil, bundledOpenSubtitlesKey: String? = nil, bundledMDBListKey: String? = nil,
                 subtitleCache: SubtitleFileCache = SubtitleFileCache(directory: nil),
                 libraryCache: LibraryCache = LibraryCache(fileURL: nil), latestFeedURL: URL? = nil, watchHistoryURL: URL? = nil,
-                watchLogStore: (any WatchLogStore)? = nil, deviceName: String = "This device") {
+                watchLogStore: (any WatchLogStore)? = nil, deviceName: String = "This device",
+                searchSourcesTransport: any HTTPTransport = URLSessionTransport()) {
         self.tokens = tokens
         watchLog = WatchLogSync(store: watchLogStore, deviceName: deviceName)
         self.userDefaults = defaults
@@ -195,7 +197,27 @@ public final class AppModel {
         imdbWatchlist = IMDbWatchlistModel(store: store)
         watchHistory = WatchHistory(fileURL: watchHistoryURL)
         episodeAlerts = EpisodeAlerts(store: store)
+        searchSources = SourcesFileLoader(defaults: defaults, transport: searchSourcesTransport)
         rebuild()
+    }
+
+    /// The sources searched: the file's, without the ones switched off in Settings.
+    public var enabledSearchSources: [SourceRecipe] {
+        (searchSources.file?.sources ?? []).filter { settings.isSourceEnabled($0.id) }
+    }
+
+    /// Reads search-sources.json from put.io again (at most once an hour unless `force`), and searches with what it
+    /// says from then on.
+    public func reloadSearchSources(force: Bool = false) async {
+        if await searchSources.load(putio: putio, force: force) { rebuildSearcher() }
+    }
+
+    private func rebuildSearcher() {
+        let providers = enabledSearchSources.compactMap { factory.makeProvider($0) }
+        searcherHasSources = !providers.isEmpty
+        searcher = ReleaseAggregator(providers: providers, inspector: factory.fileLists) { [store] in
+            await store.snapshot.badReleases
+        }
     }
 
     public var isReady: Bool { putio != nil && catalog != nil }
@@ -213,6 +235,8 @@ public final class AppModel {
                             needsConversion: { id in await conversions.needsConversion(fileID: id) })
     }
     public var releaseSearcher: any ReleaseSearching { searcher }
+    /// At least one search source is set up and switched on.
+    public var hasSearchSources: Bool { searcherHasSources }
 
     public func token(_ key: TokenKey) -> String? { tokens.read(key) }
 
@@ -428,8 +452,9 @@ public final class AppModel {
         }
         var leftovers = SmartPicker.leftovers(latest.releases, rule: rule)
         leftovers.fakes += picked.rejected + latest.hiddenCount
-        let reason = NoMatchReason(subject: NoMatchReason.subject(of: query), found: latest.releases.count + latest.hiddenCount,
+        var reason = NoMatchReason(subject: NoMatchReason.subject(of: query), found: latest.releases.count + latest.hiddenCount,
                                    leftovers: leftovers, unanswered: latest.failures.map(\.providerID), limitGB: rule.maxSizeGB)
+        reason.noSources = !searcherHasSources
         return (picked.release, reason)
     }
 
@@ -446,7 +471,10 @@ public final class AppModel {
     }
 
     /// Test seam: replace the release searcher built from settings.
-    func overrideReleaseSearcher(_ searcher: any ReleaseSearching) { self.searcher = searcher }
+    func overrideReleaseSearcher(_ searcher: any ReleaseSearching) {
+        self.searcher = searcher
+        searcherHasSources = true
+    }
 
     public func validateMDBList(_ key: String) async throws {
         try await factory.makeRatings(key).validate()
@@ -622,6 +650,8 @@ public final class AppModel {
     private func rebuild() {
         // Another put.io account (or none): its own list of recent plays, looked up again by the next check.
         if lastTokens[.putio] != tokens.read(.putio) {
+            // Its own search sources too (read again once the app is ready); not at launch, when the copy kept is theirs.
+            if !lastTokens.isEmpty { searchSources.forgetFile() }
             watchLog.use(account: nil)
             lastPositionsCheck = nil
             // A check still asking the old account about its files would write their positions into the new one's.
@@ -638,10 +668,7 @@ public final class AppModel {
         openSubtitlesLogin = nil
         hasRatings = ratingsService != nil
         lists.use((tokens.read(.mdblist) ?? bundledMDBListKey).map(factory.makeLists))
-        let providers = settings.sources.filter(\.enabled).compactMap { factory.makeProvider($0) }
-        searcher = ReleaseAggregator(providers: providers, inspector: factory.fileLists) { [store] in
-            await store.snapshot.badReleases
-        }
+        rebuildSearcher()
         library.configure(putio: putio, catalog: catalog)
         storage.configure(putio: putio)
         conversions.configure(putio: putio)

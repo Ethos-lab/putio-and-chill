@@ -103,6 +103,12 @@ public final class SourcesFileLoader {
         return changed
     }
 
+    /// Drops the sources in use (another put.io account signed in); the next `load` reads that account's file.
+    public func forgetFile() {
+        forget()
+        status = .notLoaded
+    }
+
     private func forget() {
         file = nil
         readAt = nil

@@ -3,9 +3,10 @@ import Testing
 @testable import AMDBKit
 
 @Suite struct SettingsAndTokensTests {
-    @Test func defaultsIncludeAllSources() {
-        #expect(AppSettings.defaults.sources.map(\.id) == ["yts", "eztv", "apibay", "knaben", "torrentscsv", "torrentgalaxy"])
-        #expect(AppSettings.defaults.source("yts")?.baseURL == "https://movies-api.accel.li")
+    /// The app has no sources of its own: they come from search-sources.json, and all of them are on until switched off.
+    @Test func defaultsHaveNoSources() {
+        #expect(AppSettings.defaults.sources.isEmpty)
+        #expect(AppSettings.defaults.isSourceEnabled("anything"))
         #expect(AppSettings.defaults.autoPlayCountdown)
     }
 
@@ -13,7 +14,7 @@ import Testing
         let defaults = testDefaults()
         var settings = AppSettings.defaults
         settings.autoPlayCountdown = false
-        settings.sources[1].enabled = false
+        settings.setSource("eztv", name: "EZTV", enabled: false)
         settings.defaultResolution = 1080
         settings.save(to: defaults)
         #expect(AppSettings.load(from: defaults) == settings)
@@ -32,24 +33,18 @@ import Testing
         #expect(AppSettings.defaults.subtitleStyle == .standard)
     }
 
-    @Test func loadAddsNewlyIntroducedSources() {
+    @Test func switchingSourcesOnAndOff() {
         let defaults = testDefaults()
         var settings = AppSettings.defaults
-        settings.sources.removeAll { $0.id == "knaben" }
-        settings.save(to: defaults)
-        #expect(AppSettings.load(from: defaults).source("knaben") != nil)
-    }
-
-    @Test func settingsSavedBeforeTorrentGalaxyGetItTurnedOn() {
-        let defaults = testDefaults()
-        var settings = AppSettings.defaults
-        settings.sources.removeAll { $0.id == "torrentgalaxy" }
-        settings.sources[0].enabled = false
+        settings.setSource("yts", name: "YTS", enabled: false)
+        settings.setSource("yts", name: "YTS", enabled: false)
+        settings.setSource("knaben", name: "Knaben", enabled: true)
         settings.save(to: defaults)
         let loaded = AppSettings.load(from: defaults)
-        #expect(loaded.sources.last == SourceConfig(id: "torrentgalaxy", name: "TorrentGalaxy", enabled: true,
-                                                    baseURL: "https://torrentgalaxy.info"))
-        #expect(loaded.source("yts")?.enabled == false)
+        #expect(loaded.sources.map(\.id) == ["yts", "knaben"])
+        #expect(!loaded.isSourceEnabled("yts"))
+        #expect(loaded.isSourceEnabled("knaben"))
+        #expect(loaded.isSourceEnabled("torrentgalaxy"), "a source never switched is on")
     }
 
     @Test func inMemoryTokens() {
