@@ -39,8 +39,8 @@ public struct UpNextCard: Sendable, Hashable, Identifiable {
     public var id: String { "upnext-\(tmdbID)" }
     public var isInPutio: Bool { entry != nil }
     public var episodeLabel: String { "S\(season) E\(episode)" }
-    /// "Up Next · S2 E5", and "· Not in put.io" when it isn't there.
-    public var label: String { "Up Next · \(episodeLabel)" + (isInPutio ? "" : " · Not in put.io") }
+    /// "Up Next · S2 E5", and "· Not in your library" when it isn't there.
+    public var label: String { "Up Next · \(episodeLabel)" + (isInPutio ? "" : " · Not in your library") }
     public var titleItem: CatalogItem {
         CatalogItem(tmdbID: tmdbID, mediaType: .tv, title: showTitle, posterPath: posterPath, backdropPath: backdropPath,
                     year: year)
@@ -125,10 +125,13 @@ extension LibraryIndex {
     }
 
     /// Started or watched files, the most recently watched one of each title. Watched specials (season 0) don't
-    /// count: a show's place in its seasons decides what's up next.
+    /// count: a show's place in its seasons decides what's up next. An entry with no source (another source's title
+    /// known only from another device's play log) can't be played, so it has no card. A video only a server says is
+    /// played (never seen started here or on put.io) is watched, but not a play to follow up on.
     private var latestPerTitle: [LibraryEntry] {
         let active = entries.filter { entry in
-            resumeSeconds(for: entry) >= 30 || (isWatched(entry) && entry.match?.season != 0)
+            entry.sourceKey != nil && (resumeSeconds(for: entry) >= 30
+                || (isWatched(entry) && !playedOnlyOnServer(entry.id) && entry.match?.season != 0))
         }.sorted(by: watchedLater)
         var seen: Set<String> = []
         return active.filter { entry in

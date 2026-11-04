@@ -16,13 +16,72 @@ public struct URLSessionTransport: HTTPTransport {
     public init(session: URLSession = .shared) { self.session = session }
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: CredentialRedirectGuard())
         guard let http = response as? HTTPURLResponse else { throw AppError.transport("non-HTTP response") }
         return (data, http)
     }
 
     public func retire() {
         if session !== URLSession.shared { session.finishTasksAndInvalidate() }
+    }
+}
+
+/// What a redirect may carry along. A hand-set `Authorization` (a WebDAV server's Basic sign-in) belongs to the
+/// origin it was meant for: when a redirect changes scheme, host or port, the header is removed, so a server (or
+/// anyone who can make it redirect) can't collect the password at another address.
+///
+/// URLSession itself already drops `Authorization` on every redirect, same origin or not, before the delegate runs
+/// (checked against a real URLSession in `HTTPTests.urlSessionDropsAuthorizationOnARedirect`): this guard is defense in
+/// depth, should that ever change. So a server that redirects (http → https among them) answers the redirected
+/// request without the sign-in, usually with a 401.
+public enum RedirectPolicy {
+    /// `target` as it should be sent when `from` (the URL that answered with the redirect) sent it there.
+    public static func request(_ target: URLRequest, redirectedFrom from: URL?) -> URLRequest {
+        guard !sameOrigin(from, target.url) else { return target }
+        var request = target
+        request.setValue(nil, forHTTPHeaderField: "Authorization")
+        request.setValue(nil, forHTTPHeaderField: "Proxy-Authorization")
+        return request
+    }
+
+    /// Same scheme, host (any case) and port (the scheme's default when not written).
+    public static func sameOrigin(_ a: URL?, _ b: URL?) -> Bool {
+        guard let a, let b, let left = origin(a), let right = origin(b) else { return false }
+        return left == right
+    }
+
+    private static func origin(_ url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased() else { return nil }
+        let port = url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : 0)
+        return "\(scheme)://\(host):\(port)"
+    }
+}
+
+/// The per-request delegate `URLSessionTransport` sends with: applies `RedirectPolicy` to every redirect.
+final class CredentialRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(RedirectPolicy.request(request, redirectedFrom: response.url))
+    }
+}
+
+/// URL sessions that keep nothing on disk (no URL cache, cookies or credentials), for requests whose URLs or headers
+/// carry a token (a Jellyfin server's API key rides in its stream and subtitle URLs): none of it lands in the app's
+/// shared URL cache. A request that hears nothing for `timeout` seconds is given up.
+public enum UncachedSession {
+    public static func make(timeout: TimeInterval = 30) -> URLSession {
+        URLSession(configuration: configuration(timeout: timeout))
+    }
+
+    /// One for the app's lifetime (subtitle files, playlists).
+    public static let shared = make()
+
+    public static func configuration(timeout: TimeInterval = 30) -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = timeout
+        return configuration
     }
 }
 
@@ -36,11 +95,16 @@ public final class RenewingTransport: HTTPTransport, @unchecked Sendable {
     static let log = Logger(subsystem: "app.amdb", category: "network")
 
     private let makeConnection: @Sendable () -> any HTTPTransport
+    /// A GET that lost its connection is tried once more on the fresh one (off: it just fails, so a timeout isn't
+    /// waited for twice).
+    private let retries: Bool
     private let lock = NSLock()
     private var current: any HTTPTransport
     private var generation = 0
 
-    public init(makeConnection: @escaping @Sendable () -> any HTTPTransport = { URLSessionTransport(session: RenewingTransport.apiSession()) }) {
+    public init(retries: Bool = true,
+                makeConnection: @escaping @Sendable () -> any HTTPTransport = { URLSessionTransport(session: RenewingTransport.apiSession()) }) {
+        self.retries = retries
         self.makeConnection = makeConnection
         current = makeConnection()
     }
@@ -72,7 +136,7 @@ public final class RenewingTransport: HTTPTransport, @unchecked Sendable {
         } catch let error as URLError where Self.isStale(error) {
             Self.log.notice("\(request.url?.host() ?? "?", privacy: .public) stopped answering (URLError \(error.code.rawValue)); starting a fresh connection")
             renew(replacing: generation)
-            guard ["GET", "HEAD"].contains(request.httpMethod ?? "GET") else { throw error }
+            guard retries, ["GET", "HEAD"].contains(request.httpMethod ?? "GET") else { throw error }
             let (retryGeneration, retry) = connection
             do {
                 return try await retry.send(request)
@@ -156,6 +220,17 @@ public struct HTTPRequester: Sendable {
     /// Sends the request; on "429 Too Many Requests" (TMDB allows about 50 a second) waits as long as the server
     /// asks (Retry-After) or 1, 2, 4 s, up to three retries.
     public func data(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await response(request)
+        switch response.statusCode {
+        case 200..<300: return data
+        case 401: throw AppError.unauthorized(service: service)
+        default: throw AppError.http(service: service, status: response.statusCode)
+        }
+    }
+
+    /// The answer whatever its status (after the same 429 retries as `data`), for callers that read the response
+    /// itself (a WebDAV server's challenge, where a redirect ended); failures to get one are mapped as in `data`.
+    public func response(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         for attempt in 0... {
             let (data, response) = try await send(request)
             if response.statusCode == 429, attempt < 3 {
@@ -163,11 +238,7 @@ public struct HTTPRequester: Sendable {
                 try await Task.sleep(for: asked ?? rateLimitBackoff * (1 << attempt))
                 continue
             }
-            switch response.statusCode {
-            case 200..<300: return data
-            case 401: throw AppError.unauthorized(service: service)
-            default: throw AppError.http(service: service, status: response.statusCode)
-            }
+            return (data, response)
         }
         fatalError("unreachable")
     }

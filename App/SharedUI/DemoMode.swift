@@ -52,7 +52,9 @@ enum DemoMode {
             makeSubtitles: { _ in DemoSubtitles() },
             latestLists: [DemoLatest(kind: .movie), DemoLatest(kind: .tv)],
             imdbLists: DemoIMDbList(),
-            imdbHistory: DemoIMDbHistory())
+            imdbHistory: DemoIMDbHistory(),
+            // Never a real server: the form's Save is off in the demo, and this answers nothing anyway.
+            makeWebDAV: { WebDAVClient(baseURL: $0, credentials: $1, transport: DemoWebDAVTransport()) })
         // `-demoIMDb` starts with an IMDb watchlist connected.
         var tokens: [TokenKey: String] = [.putio: "demo", .tmdb: "demo"]
         if ProcessInfo.processInfo.arguments.contains("-demoIMDb") { tokens[.imdb] = "https://www.imdb.com/user/ur12345678/watchlist" }
@@ -85,6 +87,13 @@ enum DemoMode {
         // Lengths the player would have learned, so watched bars show (Interstellar, Severance S2 E4, Heat).
         for (fileID, seconds) in [(Int64(1), 10_140), (2, 3_300), (4, 10_200)] { model.library.noteDuration(fileID: fileID, seconds: seconds) }
         return model
+    }
+
+    /// The demo's WebDAV transport: every request fails without leaving the device.
+    private struct DemoWebDAVTransport: HTTPTransport {
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            throw AppError.transport("WebDAV isn't available in the demo")
+        }
     }
 
     #if os(iOS)
@@ -126,18 +135,18 @@ enum DemoMode {
             router.tab = .movies
             router.moviesPath = [.chart(.top250Movies)]
         case "player":
-            router.player = PlayerRequest(file: PutioFile(id: 1, name: "Interstellar.2014.1080p.BluRay.x264.mkv", fileType: "VIDEO"),
+            router.player = PlayerRequest(entry: LibraryEntry(file: PutioFile(id: 1, name: "Interstellar.2014.1080p.BluRay.x264.mkv", fileType: "VIDEO"), match: nil, folderName: nil),
                                           title: "Interstellar", resumeFrom: 4360, played: nil, next: nil, exactStart: true)
         case "player-convert":
             // A video put.io has to convert for Apple devices first.
-            router.player = PlayerRequest(file: PutioFile(id: 5, name: "Home.Video.2019.mov", fileType: "VIDEO"),
+            router.player = PlayerRequest(entry: LibraryEntry(file: PutioFile(id: 5, name: "Home.Video.2019.mov", fileType: "VIDEO"), match: nil, folderName: nil),
                                           title: "Home Video", resumeFrom: 0, played: nil, next: nil, exactStart: true)
         case "player-url":
             guard let file = playFile else { break }
-            router.player = PlayerRequest(file: file, title: file.name, resumeFrom: 0, played: nil, next: nil, exactStart: true)
+            router.player = PlayerRequest(entry: LibraryEntry(file: file, match: nil, folderName: nil), title: file.name, resumeFrom: 0, played: nil, next: nil, exactStart: true)
         case "player-episode":
             // Severance S2 E4, a few seconds before the credits, to show the Next Episode card.
-            router.player = PlayerRequest(file: PutioFile(id: 2, name: "Severance.S02E04.1080p.WEB.H264-NTb.mkv", fileType: "VIDEO"),
+            router.player = PlayerRequest(entry: LibraryEntry(file: PutioFile(id: 2, name: "Severance.S02E04.1080p.WEB.H264-NTb.mkv", fileType: "VIDEO"), match: nil, folderName: nil),
                                           title: "Severance", resumeFrom: 1745,
                                           played: PlayedTitle(tmdbID: DemoCatalog.shows[0].tmdbID, kind: .tv, title: "Severance"),
                                           next: nil, season: 2, episode: 4, exactStart: true)
@@ -525,6 +534,7 @@ final class DemoPutio: PutioService, @unchecked Sendable {
     }
     /// Like put.io's stream with one subtitle track: Apple's sample stream, which has an English WebVTT rendition.
     func hlsURL(fileID: Int64, subtitleKey: String) -> URL { hlsURL(fileID: fileID, subtitles: true) }
+    /// The demo has no subtitle files to serve.
     func originalURL(fileID: Int64) async throws -> URL { hlsURL(fileID: fileID) }
     func subtitles(fileID: Int64) async throws -> [PutioSubtitle] {
         [PutioSubtitle(key: "eng-mkv", language: "English", languageCode: "eng", name: "English (from the file)", source: "mkv"),

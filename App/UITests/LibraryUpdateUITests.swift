@@ -21,7 +21,7 @@ final class LibraryUpdateUITests: XCTestCase {
         let auto = app.switches["Update automatically"]
         XCTAssertTrue(auto.waitForExistence(timeout: 5))
         XCTAssertTrue(auto.exists)
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Check put.io every'")).firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Check for new videos every'")).firstMatch.exists)
         app.buttons["Update now"].tap()
         let status = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Up to date' OR value CONTAINS 'Up to date'")).firstMatch
         XCTAssertTrue(status.waitForExistence(timeout: 15))

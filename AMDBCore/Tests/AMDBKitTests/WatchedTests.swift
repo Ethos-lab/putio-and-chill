@@ -252,7 +252,7 @@ import Testing
         let card = try #require(index.continueWatchingCards.first?.upNext)
         #expect(card.episodeLabel == "S2 E6")
         #expect(!card.isInPutio)
-        #expect(card.label == "Up Next · S2 E6 · Not in put.io")
+        #expect(card.label == "Up Next · S2 E6 · Not in your library")
         #expect(card.titleItem.tmdbID == 95396)
     }
 

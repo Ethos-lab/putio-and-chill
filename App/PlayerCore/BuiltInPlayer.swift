@@ -24,10 +24,12 @@ enum BuiltInPlayer {
 
     /// A built-in player on `url`, or nil where there is none.
     /// - Parameter refreshURL: a fresh link when put.io's download link has expired (nil for a downloaded file).
+    /// - Parameter headers: sent with every request for the file (`SourcePlayback.builtInHeaders`).
     @MainActor
-    static func backend(url: URL, audioLanguage: String?, refreshURL: (() async -> URL?)?) -> (any PlayerBackend)? {
+    static func backend(url: URL, audioLanguage: String?, refreshURL: (() async -> URL?)?,
+                        headers: [String: String] = [:]) -> (any PlayerBackend)? {
         #if canImport(AetherEngine) && !targetEnvironment(macCatalyst)
-        AetherBackend(url: url, audioLanguage: audioLanguage, refreshURL: refreshURL)
+        AetherBackend(url: url, audioLanguage: audioLanguage, refreshURL: refreshURL, headers: headers)
         #else
         nil
         #endif

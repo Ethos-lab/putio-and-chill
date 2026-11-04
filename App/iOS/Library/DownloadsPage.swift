@@ -31,7 +31,7 @@ struct DownloadsPage: View {
                         Image(systemName: "arrow.down.circle").font(.system(size: 40, weight: .light))
                             .foregroundStyle(.white.opacity(0.5))
                         Text("Nothing downloaded yet").font(.headline)
-                        Text("Use the download button on a movie or episode that's in your put.io, or Download All in Files.")
+                        Text("Use the download button on a movie or episode that's in your library, or Download All in Files.")
                             .font(.footnote).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)

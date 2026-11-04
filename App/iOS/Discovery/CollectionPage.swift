@@ -96,7 +96,7 @@ private struct CollectionRow: View {
                         Text(item.year.map(String.init) ?? "Upcoming")
                         if let vote = item.voteAverage, vote > 0 { Label(String(format: "%.1f", vote), systemImage: "star.fill") }
                         if !app.library.matching(tmdbID: item.tmdbID).isEmpty {
-                            Label("In put.io", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good)
+                            Label("In your library", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good)
                         }
                     }
                     .font(.footnote.weight(.medium))

@@ -176,10 +176,11 @@ public enum DeviceSubtitleStream {
     }
 
     /// URLSession: the first `prefix` bytes as a Range request (servers that ignore Range send it all, also fine).
+    /// Stream URLs can carry a token (a Jellyfin server's API key): nothing is kept in the shared URL cache.
     public static let urlSession: Fetch = { url, prefix in
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         if let prefix { request.setValue("bytes=0-\(prefix - 1)", forHTTPHeaderField: "Range") }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await UncachedSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw AppError.http(service: "putio", status: http.statusCode)
         }

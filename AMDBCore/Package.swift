@@ -13,6 +13,6 @@ let package = Package(
         .target(name: "AMDBKit", dependencies: ["AMDBCore"]),
         .executableTarget(name: "amdb-spike", dependencies: ["AMDBCore"]),
         .testTarget(name: "AMDBCoreTests", dependencies: ["AMDBCore"], resources: [.copy("Fixtures")]),
-        .testTarget(name: "AMDBKitTests", dependencies: ["AMDBKit"]),
+        .testTarget(name: "AMDBKitTests", dependencies: ["AMDBKit"], resources: [.copy("Fixtures")]),
     ]
 )

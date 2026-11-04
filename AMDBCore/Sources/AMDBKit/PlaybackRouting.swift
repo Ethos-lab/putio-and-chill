@@ -220,3 +220,106 @@ public final class PlaybackPlan {
         }
     }
 }
+
+/// How a video from a source other than put.io plays (a Jellyfin, Plex or WebDAV server, a folder): its original file
+/// in Apple's player or the built-in one, or the source's HLS transcode in Apple's player (where the source has one).
+public enum SourceStep: Equatable, Sendable {
+    case original(PlaybackEngineKind)
+    /// The source transcodes it (H.264/AAC HLS) for Apple's player.
+    case hls
+    /// Nothing left to try.
+    case fail
+
+    /// What to ask the source for (nil: nothing).
+    public var preference: PlaybackPreference? {
+        switch self {
+        case .original: .original
+        case .hls: .hls
+        case .fail: nil
+        }
+    }
+
+    /// The step a stream the source gave stands for: a transcode served in place of the original (Plex over its
+    /// relay) is the `.hls` step (Apple's player), whatever was asked for.
+    public func served(as kind: SourcePlayback.Kind) -> SourceStep { kind == .hls ? .hls : self }
+
+    /// The player that plays it.
+    public var engine: PlaybackEngineKind? {
+        switch self {
+        case let .original(engine): engine
+        case .hls: .apple
+        case .fail: nil
+        }
+    }
+}
+
+/// The routing rules for other sources' videos, from the container and codecs the source reports, or, for a plain
+/// file (WebDAV, folders), its extension. No side effects.
+public enum SourceRoute {
+    /// Apple's player plays the original file: an MP4 / MOV with H.264 or HEVC video and audio it decodes (or none).
+    /// Unknown video (none reported) counts as not playable: the built-in player is the safer guess then. Jellyfin and
+    /// Plex name codecs alike ("h264", "hevc", "aac", "eac3"); Plex's DTS ("dca") and TrueHD aren't Apple's.
+    public static func applePlays(container: String?, videoCodec: String?, audioCodec: String?) -> Bool {
+        // Jellyfin may report ffprobe's format list for any ISO media file ("mov,mp4,m4a,3gp,3g2,mj2").
+        let formats = (container ?? "").lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard formats.contains(where: appleContainers.contains) else { return false }
+        guard let video = videoCodec?.lowercased(), appleVideo.contains(video) else { return false }
+        guard let audio = audioCodec?.lowercased() else { return true }
+        return appleAudio.contains(audio)
+    }
+
+    /// The same, for any source's entry; false for put.io's (no source: put.io routes its own way). A Jellyfin or Plex
+    /// entry goes by its codecs; a WebDAV or folder file (no codec info) by its extension: mp4, m4v and mov are worth
+    /// Apple's player first, anything else isn't.
+    public static func applePlays(_ source: EntrySource?) -> Bool {
+        guard let source else { return false }
+        let info = source.mediaInfo
+        switch source {
+        case .jellyfin, .plex:
+            return applePlays(container: info.container, videoCodec: info.videoCodec, audioCodec: info.audioCodec)
+        case .webdav, .folder:
+            return info.container.map { appleContainers.contains($0.lowercased()) } ?? false
+        }
+    }
+
+    /// The first thing to try: the original in Apple's player when it plays it; else the original in the built-in
+    /// player (always, for a source that can't transcode); else (the Mac app has no built-in player, or Settings
+    /// prefers converting) the source's transcode, or nothing for a source without one.
+    /// `appleNeedsCredentials`: the file needs a sign-in Apple's player can't be given (`MediaSource.applePlayerNeedsCredentials`),
+    /// so where there is a built-in player it goes there first (the Mac app, with no built-in player, still tries Apple's).
+    public static func first(applePlays: Bool, canTranscode: Bool = true, preference: UnsupportedVideoPlayer,
+                             builtInAvailable: Bool, appleNeedsCredentials: Bool = false) -> SourceStep {
+        if applePlays, appleNeedsCredentials, builtInAvailable { return .original(.builtIn) }
+        if applePlays { return .original(.apple) }
+        if builtInAvailable, preference == .builtIn || !canTranscode { return .original(.builtIn) }
+        return canTranscode ? .hls : .fail
+    }
+
+    /// `failed` didn't play. A source that transcodes: the original file once more as its transcode, then nothing. One
+    /// that can't (WebDAV, folders): Apple's player failing goes to the built-in one where there is one, and that
+    /// failing is the end (never a `.hls` retry, which would only get the same file back).
+    public static func after(failed: SourceStep, canTranscode: Bool = true, builtInAvailable: Bool = true) -> SourceStep {
+        guard canTranscode else {
+            return failed == .original(.apple) && builtInAvailable ? .original(.builtIn) : .fail
+        }
+        if case .original = failed { return .hls }
+        return .fail
+    }
+
+    /// What the player says once nothing's left to try: on the Mac (no built-in player) a file Apple's player can't
+    /// play from a source that can't transcode it is played elsewhere instead.
+    /// `formatIsApples`: the file is in a container Apple's player plays (mp4, m4v, mov), so its failing isn't about the
+    /// format (the Mac message would be wrong): the server or the file is the likelier cause.
+    public static func failureMessage(canTranscode: Bool, builtInAvailable: Bool, formatIsApples: Bool = false) -> String {
+        if !canTranscode, !builtInAvailable {
+            return formatIsApples ? "This video couldn't be played. Check that its server or folder is reachable." : macMessage
+        }
+        return canTranscode ? "This video couldn't be played. Try again in a moment." : "This video couldn't be played."
+    }
+
+    public static let macMessage = "This video can't play on the Mac. Try it on iPhone, iPad or Apple TV."
+
+    static let appleContainers: Set<String> = ["mp4", "m4v", "mov"]
+    static let appleVideo: Set<String> = ["h264", "avc", "avc1", "hevc", "h265", "hvc1"]
+    static let appleAudio: Set<String> = ["aac", "ac3", "eac3", "mp3", "alac", "flac"]
+}

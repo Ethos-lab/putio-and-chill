@@ -52,6 +52,9 @@ extension PutioSignInButton where Content == Label<Text, Image> {
 struct SignInCard: View {
     let title: String
     let message: String
+    /// A Jellyfin server is another way to connect, except where only put.io works (Files, Trash, Downloads).
+    var offersJellyfin = false
+    @Environment(Router.self) private var router
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -69,10 +72,29 @@ struct SignInCard: View {
         .padding(18)
         .frame(maxWidth: 640, alignment: .leading)
         .glassRounded()
+        // The add forms open from `MainView` (`Router.addSource`): adding the first source signs the app in and takes
+        // this card away, which would close a sheet presented here in the middle of saving.
     }
 
     @ViewBuilder private var buttons: some View {
         PutioSignInButton().buttonStyle(.primaryPill)
+        if offersJellyfin {
+            Button { router.addSource = .jellyfin } label: { Label("Add Jellyfin Server", systemImage: "plus.circle") }
+                .buttonStyle(.glassPill)
+                .accessibilityIdentifier("add-jellyfin-server")
+            Button { router.addSource = .plex } label: { Label("Add Plex Account", systemImage: "plus.circle") }
+                .buttonStyle(.glassPill)
+                .accessibilityIdentifier("add-plex-account")
+            // WebDAV and Files folders stay in one compact menu so the card doesn't grow.
+            Menu {
+                Button { router.addSource = .webdav } label: { Label("Add WebDAV Server", systemImage: "externaldrive.connected.to.line.below") }
+                    .accessibilityIdentifier("add-webdav-server")
+                Button { router.addingFolder = true } label: { Label("Add Folder", systemImage: "folder.badge.plus") }
+                    .accessibilityIdentifier("add-folder")
+            } label: { Label("More Sources", systemImage: "ellipsis.circle") }
+                .buttonStyle(.glassPill)
+                .accessibilityIdentifier("more-sources")
+        }
     }
 }
 
@@ -97,11 +119,13 @@ struct SignInPage: View {
     }
 }
 
-/// On a title page while signed out, where Play would be.
+/// On a title page with nothing connected, where Play would be: points to Settings → Sources.
 struct SignInToPlayNote: View {
+    @Environment(Router.self) private var router
+
     var body: some View {
-        PutioSignInButton {
-            Label("Sign in with put.io to play what's in your library", systemImage: "person.crop.circle.badge.checkmark")
+        Button { router.showSettings = true } label: {
+            Label("Add a source in Settings → Sources to play your videos", systemImage: "person.crop.circle.badge.checkmark")
                 .font(.subheadline.weight(.semibold))
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)

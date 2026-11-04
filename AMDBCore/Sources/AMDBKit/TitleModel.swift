@@ -8,7 +8,10 @@ public enum SeasonMark: Sendable, Equatable {
     case downloading(String?)
 }
 
+/// What the title page offers for a movie, a season or an episode: play what's already in a source (put.io or a
+/// server), or Get it into put.io.
 public enum TitleAction: Equatable, Sendable {
+    /// Not in any of the user's sources: Get & Watch.
     case get
     case play(LibraryEntry)
     case resume(LibraryEntry, seconds: Int)
@@ -100,6 +103,45 @@ public final class TitleModel {
         return await episodeRatingsProvider(imdbID, number)
     }
 
+    /// One source's copy of a title, for the "Play from" menu.
+    public struct PlayChoice: Equatable, Sendable {
+        public let source: SourceKey?
+        public let sourceName: String
+        public let entry: LibraryEntry
+    }
+
+    /// Where the title (or one episode) can be played from: one entry per source, in Settings order (put.io first,
+    /// then servers in the order added). A source with several copies offers the one furthest along.
+    public func playChoices(season: Int? = nil, episode: Int? = nil) -> [PlayChoice] {
+        // An entry with no source (another source's title known only from another device's play log) can't be played.
+        let hits = library.matching(tmdbID: item.tmdbID, season: season, episode: episode).filter { $0.sourceKey != nil }
+        let order = library.sources.map(\.key)
+        var groups: [(key: SourceKey?, entries: [LibraryEntry])] = []
+        for entry in hits {
+            let key = entry.sourceKey
+            if let index = groups.firstIndex(where: { $0.key == key }) {
+                groups[index].entries.append(entry)
+            } else {
+                groups.append((key, [entry]))
+            }
+        }
+        func rank(_ key: SourceKey?) -> Int { key.flatMap { order.firstIndex(of: $0) } ?? Int.max }
+        return groups.sorted { rank($0.key) < rank($1.key) }.compactMap { group in
+            guard let best = group.entries.max(by: { library.resumeSeconds(for: $0) < library.resumeSeconds(for: $1) }) else { return nil }
+            let name = library.sources.first { $0.key == group.key }?.displayName ?? "put.io"
+            return PlayChoice(source: group.key, sourceName: name, entry: best)
+        }
+    }
+
+    /// The choice Play uses: the most recently played source's copy, else the first in Settings order.
+    public func defaultChoice(season: Int? = nil, episode: Int? = nil) -> PlayChoice? {
+        let choices = playChoices(season: season, episode: episode)
+        let played = choices.filter { library.hasBeenPlayed($0.entry) }
+        guard var best = played.first else { return choices.first }
+        for next in played.dropFirst() where library.watchedLater(next.entry, best.entry) { best = next }
+        return best
+    }
+
     public func action(season: Int? = nil, episode: Int? = nil) -> TitleAction {
         if let transfer = transfers.latest(tmdbID: item.tmdbID, season: season, episode: episode) {
             switch transfer.phase {
@@ -108,10 +150,13 @@ public final class TitleModel {
             default: return .downloading(transfer)
             }
         }
-        let hits = library.matching(tmdbID: item.tmdbID, season: season, episode: episode)
-        // The copy watched last (another may have been started before it: switching versions), else the furthest.
-        guard let best = library.lastWatchedCopy(hits)
-            ?? hits.max(by: { library.resumeSeconds(for: $0) < library.resumeSeconds(for: $1) }) else { return .get }
+        // An entry with no source (another source's title known only from another device's play log) can't be played.
+        let hits = library.matching(tmdbID: item.tmdbID, season: season, episode: episode).filter { $0.sourceKey != nil }
+        // The copy watched last (another may have been started before it: switching versions), else the default
+        // source's copy (`defaultChoice`: the most recently played source, else the first in Settings order).
+        guard let best = library.lastWatchedCopy(hits) ?? defaultChoice(season: season, episode: episode)?.entry else {
+            return .get
+        }
         let seconds = library.resumeSeconds(forTitleOf: best)
         // A position in the credits (put.io's, from another device) is watched: play it from the start.
         return seconds >= 30 && !library.isWatched(best) ? .resume(best, seconds: seconds) : .play(best)

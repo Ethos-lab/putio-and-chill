@@ -1,0 +1,9 @@
+{"MediaContainer":{"size":5,"totalSize":5,"offset":0,"allowSync":true,"title1":"Movies","viewGroup":"movie","Metadata":[
+ {"ratingKey":"101","key":"/library/metadata/101","guid":"plex://movie/5d776b59ad5437001f79c6f8","type":"movie","title":"Big Buck Bunny","year":2008,"duration":596000,"addedAt":1760000000,"viewOffset":60000,"lastViewedAt":1760500000,"audienceRating":7.1,"Guid":[{"id":"imdb://tt1254207"},{"id":"tmdb://10378"},{"id":"tvdb://5"}],"Media":[{"id":5001,"duration":596000,"bitrate":2000,"width":1920,"height":1080,"container":"mp4","videoCodec":"h264","audioCodec":"aac","Part":[{"id":7001,"key":"/library/parts/7001/1760000000/file.mp4","duration":596000,"file":"/data/movies/Big Buck Bunny (2008)/Big Buck Bunny (2008).mp4","size":276134947,"container":"mp4"}]}]},
+ {"ratingKey":"102","type":"movie","title":"Sintel","year":2010,"duration":888000,"addedAt":1760000100,"viewCount":2,"Guid":[{"id":"imdb://tt1727587"},{"id":"tmdb://45745"}],"Media":[
+   {"id":5002,"container":"mkv","videoCodec":"hevc","audioCodec":"eac3","Part":[{"id":7002,"key":"/library/parts/7002/1760000100/file.mkv","file":"/data/movies/Sintel (2010)/Sintel 4K.mkv","size":14625077}]},
+   {"id":5003,"container":"mp4","videoCodec":"h264","audioCodec":"aac","Part":[{"id":7003,"key":"/library/parts/7003/1760000100/file.mp4","size":99}]}]},
+ {"ratingKey":"103","type":"movie","title":"Tears of Steel (no guids)","year":2012,"duration":734000,"addedAt":1760000200,"Media":[{"container":"mkv","videoCodec":"h264","audioCodec":"aac","Part":[{"key":"/library/parts/7004/1/file.mkv","file":"/data/movies/Tears of Steel.mkv","size":1000}]}],"SomeNewPlexField":{"nested":[1,2,3]}},
+ {"ratingKey":104,"type":"movie","title":"Numeric Key Movie","Guid":[{"id":"plex://movie/abc"},{"id":"tmdb://notanumber"}],"Media":[{"container":"mkv","Part":[{"key":"/library/parts/7005/1/file.mkv"}]}]},
+ {"type":"movie","title":"No rating key, skipped"}
+]}}

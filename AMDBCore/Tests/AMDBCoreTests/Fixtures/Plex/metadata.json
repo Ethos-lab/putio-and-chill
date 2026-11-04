@@ -1,0 +1,9 @@
+{"MediaContainer":{"size":1,"Metadata":[
+ {"ratingKey":"102","key":"/library/metadata/102","type":"movie","title":"Sintel","year":2010,"duration":888000,"Media":[
+   {"id":5002,"container":"mkv","Part":[{"id":7002,"key":"/library/parts/7002/1760000100/file.mkv","file":"/data/movies/Sintel (2010)/Sintel 4K.mkv","size":14625077,"Stream":[
+     {"id":10,"streamType":1,"codec":"hevc","index":0},
+     {"id":11,"streamType":2,"codec":"eac3","languageCode":"eng","displayTitle":"English (EAC3 5.1)","index":1},
+     {"id":12,"streamType":3,"codec":"srt","languageCode":"eng","displayTitle":"English (SRT External)","key":"/library/streams/12","forced":false},
+     {"id":13,"streamType":3,"codec":"pgs","languageCode":"fra","displayTitle":"French (PGS)"},
+     {"id":14,"streamType":3,"codec":"srt","languageCode":"spa","displayTitle":"Spanish (SRT External)","key":"/library/streams/14","forced":true}]}]}]}
+]}}

@@ -2,6 +2,9 @@ import AMDBCore
 import AMDBKit
 import SwiftUI
 
+/// A title's buttons: Get & Watch when it isn't in any source (with nothing connected, a note pointing to Settings →
+/// Sources instead); otherwise Play or Resume, a "Play from" menu when more than one source has it, Download (put.io)
+/// and Versions.
 struct PrimaryActions: View {
     let model: TitleModel
     let season: Int?
@@ -39,7 +42,8 @@ struct PrimaryActions: View {
                 Button { router.play(entry, resumeFrom: 0) } label: { playLabel("Play", entry: entry) }
                     .buttonStyle(.primaryPill)
                     .playSourceMenu(entry: entry, resumeFrom: 0)
-                DownloadButton(entry: entry)
+                PlayFromMenu(choices: model.playChoices(season: season, episode: episode), current: entry)
+                if entry.isPutio { DownloadButton(entry: entry) }
                 versionsButton(title: versionsTitle)
             case let .resume(entry, seconds):
                 Button { router.play(entry, resumeFrom: seconds) } label: {
@@ -47,7 +51,8 @@ struct PrimaryActions: View {
                 }
                 .buttonStyle(.primaryPill)
                 .playSourceMenu(entry: entry, resumeFrom: seconds)
-                DownloadButton(entry: entry)
+                PlayFromMenu(choices: model.playChoices(season: season, episode: episode), current: entry)
+                if entry.isPutio { DownloadButton(entry: entry) }
                 versionsButton(title: versionsTitle)
             case let .downloading(transfer):
                 DownloadStatus(transfer: transfer, large: true)
@@ -116,6 +121,35 @@ struct PrimaryActions: View {
     private func failure(_ transfer: TrackedTransfer) -> String {
         if case let .failed(message) = transfer.phase { return message }
         return "Transfer failed"
+    }
+}
+
+/// When more than one source has the title: play it from a specific one (Play itself uses the one played last).
+private struct PlayFromMenu: View {
+    let choices: [TitleModel.PlayChoice]
+    let current: LibraryEntry
+    @Environment(AppModel.self) private var app
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        if choices.count > 1 {
+            Menu {
+                ForEach(choices, id: \.entry.id) { choice in
+                    Button { router.play(choice.entry, resumeFrom: app.library.resumeSeconds(for: choice.entry)) } label: {
+                        Label("Play from \(choice.sourceName)", systemImage: choice.entry.id == current.id ? "checkmark" : "play")
+                    }
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .foregroundStyle(.white)
+                    .glassCapsule()
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("Play from another source")
+            .accessibilityIdentifier("play-from-menu")
+        }
     }
 }
 
@@ -195,11 +229,11 @@ struct EpisodeActionButton: View {
                     iconButton("icloud.and.arrow.down", label: "Get episode") { Task { await get() } }
                 }
             case let .play(entry):
-                if !compact { DownloadButton(entry: entry, plain: true) }
+                if !compact, entry.isPutio { DownloadButton(entry: entry, plain: true) }
                 iconButton("play.circle.fill", label: "Play episode") { router.play(entry, resumeFrom: 0, next: next) }
                     .playSourceMenu(entry: entry, resumeFrom: 0, next: next)
             case let .resume(entry, seconds):
-                if !compact { DownloadButton(entry: entry, plain: true) }
+                if !compact, entry.isPutio { DownloadButton(entry: entry, plain: true) }
                 iconButton("play.circle.fill", label: "Resume episode") { router.play(entry, resumeFrom: seconds, next: next) }
                     .playSourceMenu(entry: entry, resumeFrom: seconds, next: next)
             case let .downloading(transfer):
@@ -233,9 +267,19 @@ struct EpisodeActionButton: View {
             Button { openVersions() } label: {
                 Label(owned.isEmpty ? "Choose a Version…" : "Choose Another Version…", systemImage: "square.stack.3d.up")
             }
-            if owned.count > 1 {
+            let choices = model.playChoices(season: season, episode: episode)
+            if choices.count > 1 {
+                Section("Play from") {
+                    ForEach(choices, id: \.entry.id) { choice in
+                        Button { router.play(choice.entry, resumeFrom: app.library.resumeSeconds(for: choice.entry), next: next) } label: {
+                            Label(choice.sourceName, systemImage: choice.entry.id == Self.entryID(action) ? "checkmark" : "play")
+                        }
+                    }
+                }
+            }
+            if owned.filter(\.isPutio).count > 1 {
                 Section("In put.io") {
-                    ForEach(owned) { entry in
+                    ForEach(owned.filter(\.isPutio)) { entry in
                         Button { router.play(entry, resumeFrom: app.library.resumeSeconds(forTitleOf: entry), next: next) } label: {
                             Label(Self.versionLabel(entry), systemImage: "play")
                         }
@@ -249,16 +293,26 @@ struct EpisodeActionButton: View {
         .accessibilityLabel("More for episode \(episode)")
     }
 
+    /// The file Play or Resume would play, if the episode is in a source.
+    private static func entryID(_ action: TitleAction) -> Int64? {
+        switch action {
+        case let .play(entry), let .resume(entry, _): entry.id
+        default: nil
+        }
+    }
+
     @ViewBuilder private func playItems(_ entry: LibraryEntry, resumeFrom: Int) -> some View {
         if app.downloads.finished.contains(where: { $0.fileID == entry.id }) {
             Button { router.play(entry, resumeFrom: resumeFrom, next: next, source: .device) } label: {
                 Label("Play from This Device", systemImage: "arrow.down.circle")
             }
         }
-        Button { router.play(entry, resumeFrom: resumeFrom, next: next, source: .stream) } label: {
-            Label("Stream from put.io", systemImage: "icloud")
+        if entry.isPutio {
+            Button { router.play(entry, resumeFrom: resumeFrom, next: next, source: .stream) } label: {
+                Label("Stream from put.io", systemImage: "icloud")
+            }
+            if compact { downloadItem(entry) }
         }
-        if compact { downloadItem(entry) }
     }
 
     @ViewBuilder private func downloadItem(_ entry: LibraryEntry) -> some View {
@@ -341,8 +395,10 @@ private struct PlaySourceMenu: ViewModifier {
                     Label("Play from This Device", systemImage: "arrow.down.circle")
                 }
             }
-            Button { router.play(entry, resumeFrom: resumeFrom, next: next, source: .stream) } label: {
-                Label("Stream from put.io", systemImage: "icloud")
+            if entry.isPutio {
+                Button { router.play(entry, resumeFrom: resumeFrom, next: next, source: .stream) } label: {
+                    Label("Stream from put.io", systemImage: "icloud")
+                }
             }
             if resumeFrom > 0 {
                 Button { router.play(entry, resumeFrom: 0, next: next, exactStart: true) } label: { Label("Start Over", systemImage: "backward.end") }

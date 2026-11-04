@@ -97,7 +97,7 @@ struct OpenTitleIntent: OpenIntent {
 /// "Play Severance in Putio & Chill": resumes the movie, or the show where you left off (else its first episode in put.io).
 struct PlayTitleIntent: AppIntent {
     static let title: LocalizedStringResource = "Play"
-    static let description = IntentDescription("Plays a movie or show from your put.io, resuming where you left off.")
+    static let description = IntentDescription("Plays a movie or show from your library, resuming where you left off.")
     static let openAppWhenRun = true
 
     @Parameter(title: "Title") var target: TitleEntity

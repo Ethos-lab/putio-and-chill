@@ -110,3 +110,25 @@ import Testing
         #expect(SeasonDownloadStatus.of(total: 10, inPutio: 3, downloaded: 1, active: 2) == .downloading(count: 2))
     }
 }
+
+/// "Download season" saves put.io's copies only (downloads are put.io's).
+@MainActor @Suite struct PutioEpisodesTests {
+    @Test func downloadSeasonUsesPutiosCopiesOnly() async {
+        let show = 1399
+        let e1 = FakeSource.item("e1", name: "S01E01.mkv", known: KnownMatch(tmdbID: show, kind: .tv, season: 1, episode: 1))
+        let e2 = FakeSource.item("e2", name: "S01E02.mkv", known: KnownMatch(tmdbID: show, kind: .tv, season: 1, episode: 2))
+        let putio = MultiSourceTests.putio()
+        let index = LibraryIndex(store: LocalStore(fileURL: nil))
+        index.configure(sources: [PutioSource(putio: putio), FakeSource(items: [e1, e2])], putio: putio,
+                        catalog: MultiSourceTests.catalog())
+        await index.refresh()
+        #expect(index.matching(tmdbID: show, season: 1).count == 2)
+        // Only on the server: nothing to download.
+        #expect(index.putioEpisodes(tmdbID: show, season: 1, episodes: [1, 2]).isEmpty)
+        // In both for episode 1: put.io's copy.
+        await index.record(file: PutioFile(id: 50, name: "Show.S01E01.mkv", fileType: "VIDEO"),
+                           match: LibraryMatch(tmdbID: show, mediaType: .tv, season: 1, episode: 1, confidence: 1,
+                                               title: "Show", posterPath: nil))
+        #expect(index.putioEpisodes(tmdbID: show, season: 1, episodes: [1, 2]).map(\.id) == [50])
+    }
+}

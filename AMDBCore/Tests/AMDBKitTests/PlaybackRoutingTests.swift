@@ -50,7 +50,7 @@ import Testing
 
     @Test func needsConvertingAndUndecodableGoesStraightToBuiltIn() {
         #expect(first(needsConvert: true, verdict: .appleCannotPlay("mpeg4")) == .play(.builtIn))
-        // Not in the Mac app (no built-in player there), nor with "Convert with put.io".
+        // Not in the Mac app (no built-in player there), nor with "Convert" as the player for unsupported videos.
         #expect(first(needsConvert: true, verdict: .appleCannotPlay("mpeg4"), builtInAvailable: false) == .play(.apple))
         #expect(first(needsConvert: true, verdict: .appleCannotPlay("mpeg4"), preference: .convert) == .play(.apple))
     }
@@ -67,7 +67,7 @@ import Testing
         // Built-in already failed too: put.io's conversion, the last resort, only when put.io says it's needed.
         #expect(after(.apple, tried: [.apple, .builtIn], needsConvert: true) == .convert)
         #expect(after(.apple, tried: [.apple, .builtIn], needsConvert: false) == .fail)
-        // "Convert with put.io", or the Mac app: straight to converting, as before.
+        // "Convert" as the player for unsupported videos, or the Mac app: straight to converting, as before.
         #expect(after(.apple, tried: [.apple], needsConvert: true, preference: .convert) == .convert)
         #expect(after(.apple, tried: [.apple], needsConvert: true, builtInAvailable: false) == .convert)
     }

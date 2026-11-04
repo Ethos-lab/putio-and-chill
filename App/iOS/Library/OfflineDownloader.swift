@@ -80,7 +80,8 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     }
 
     func start(_ entry: LibraryEntry) async {
-        guard Self.isSupported, let putio = app.putio, tasks[entry.id] == nil, !starting.contains(entry.id),
+        // Offline copies are put.io's only.
+        guard Self.isSupported, entry.isPutio, let putio = app.putio, tasks[entry.id] == nil, !starting.contains(entry.id),
               !originals.isRunning(fileID: entry.id) else { return }
         starting.insert(entry.id)
         defer { starting.remove(entry.id) }

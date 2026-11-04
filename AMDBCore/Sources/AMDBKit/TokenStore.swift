@@ -15,15 +15,21 @@ public enum TokenKey: String, CaseIterable, Sendable {
 public protocol TokenStore: Sendable {
     func read(_ key: TokenKey) -> String?
     func write(_ value: String?, for key: TokenKey)
+    /// Secrets that aren't one of the fixed keys (a Jellyfin server's token, account `jellyfin.<serverID>`); never synchronized.
+    func read(account: String) -> String?
+    func write(_ value: String?, account: String)
 }
 
 public final class InMemoryTokenStore: TokenStore, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [TokenKey: String]
+    private var accounts: [String: String] = [:]
 
     public init(_ values: [TokenKey: String] = [:]) { self.values = values }
     public func read(_ key: TokenKey) -> String? { lock.withLock { values[key] } }
-    public func write(_ value: String?, for key: TokenKey) { lock.withLock { values[key] = value } }
+    public func write(_ value: String?, for key: TokenKey) { lock.withLock { values[key] = value.flatMap { $0.isEmpty ? nil : $0 } } }
+    public func read(account: String) -> String? { lock.withLock { accounts[account] } }
+    public func write(_ value: String?, account: String) { lock.withLock { accounts[account] = value.flatMap { $0.isEmpty ? nil : $0 } } }
 }
 
 public struct KeychainTokenStore: TokenStore {
@@ -35,9 +41,24 @@ public struct KeychainTokenStore: TokenStore {
         Keychain.read(service: service, account: key.rawValue).flatMap { String(data: $0, encoding: .utf8) }
     }
 
+    /// The fixed keys: readable after the first unlock; synchronized ones go to the user's other devices.
+    static var keyAccessibility: CFString { kSecAttrAccessibleAfterFirstUnlock }
+    /// Server and account tokens (Jellyfin, Plex): readable after the first unlock, on this device only (never in a
+    /// backup restored to another device). An item saved before this is rewritten so on its next write.
+    static var accountAccessibility: CFString { kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
+
     public func write(_ value: String?, for key: TokenKey) {
         Keychain.write(value.flatMap { $0.isEmpty ? nil : Data($0.utf8) }, service: service, account: key.rawValue,
-                       synchronizes: key.synchronizes)
+                       synchronizes: key.synchronizes, accessibility: Self.keyAccessibility)
+    }
+
+    public func read(account: String) -> String? {
+        Keychain.read(service: service, account: account).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    public func write(_ value: String?, account: String) {
+        Keychain.write(value.flatMap { $0.isEmpty ? nil : Data($0.utf8) }, service: service, account: account, synchronizes: false,
+                       accessibility: Self.accountAccessibility)
     }
 
     /// Deletes an item saved under a key the app no longer has (on this device and, for synced items, through
@@ -70,21 +91,29 @@ enum Keychain {
     }
 
     /// Replaces the item (nil deletes it).
-    static func write(_ data: Data?, service: String, account: String, synchronizes: Bool) {
+    static func write(_ data: Data?, service: String, account: String, synchronizes: Bool,
+                      accessibility: CFString = kSecAttrAccessibleAfterFirstUnlock) {
         var deleteQuery = baseQuery(service: service, account: account)
         deleteQuery[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
         SecItemDelete(deleteQuery as CFDictionary)
         guard let data else { return }
 
-        var item = baseQuery(service: service, account: account)
-        item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        if synchronizes { item[kSecAttrSynchronizable as String] = true }
+        var item = newItem(data, service: service, account: account, synchronizes: synchronizes, accessibility: accessibility)
         if SecItemAdd(item as CFDictionary, nil) != errSecSuccess, synchronizes {
             // Simulators and free provisioning can refuse synchronizable items; keep a device-only copy.
             item[kSecAttrSynchronizable as String] = false
             SecItemAdd(item as CFDictionary, nil)
         }
+    }
+
+    /// The attributes of a new item.
+    static func newItem(_ data: Data, service: String, account: String, synchronizes: Bool,
+                        accessibility: CFString) -> [String: Any] {
+        var item = baseQuery(service: service, account: account)
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = accessibility
+        if synchronizes { item[kSecAttrSynchronizable as String] = true }
+        return item
     }
 
     private static func baseQuery(service: String, account: String) -> [String: Any] {

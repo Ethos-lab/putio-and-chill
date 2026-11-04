@@ -12,6 +12,13 @@ import Testing
         #expect(DeepLink.title(tmdbID: 7, kind: .tv).url.absoluteString == "amdb://title/tv/7")
     }
 
+    @Test func anotherSourcesNegativeIdRoundTrips() {
+        let id = SourceID.stable("jf:server:item")
+        #expect(id < 0)
+        #expect(DeepLink(url: DeepLink.play(fileID: id).url) == .play(fileID: id))
+        #expect(DeepLink(url: URL(string: "amdb://play/-42")!) == .play(fileID: -42))
+    }
+
     @Test func rejectsOtherURLs() {
         #expect(DeepLink(url: URL(string: "amdb://oauth/putio#access_token=x")!) == nil)
         #expect(DeepLink(url: URL(string: "https://example.com/play/1")!) == nil)

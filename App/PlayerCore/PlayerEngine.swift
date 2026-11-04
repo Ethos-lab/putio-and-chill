@@ -50,6 +50,8 @@ final class PlayerEngine {
 
     /// Playback stopped (the user paused, or it ended): a moment to save the position.
     @ObservationIgnored var onPause: (() -> Void)?
+    /// Playback started or went on (after a pause, or buffering).
+    @ObservationIgnored var onPlay: (() -> Void)?
     /// The player changed (the screen swaps the picture and rebuilds Picture in Picture).
     @ObservationIgnored var onBackendChanged: (() -> Void)?
     /// The picture's layer changed within the same player (the built-in one moved to its software path).
@@ -142,6 +144,7 @@ final class PlayerEngine {
 
     func report(playing: Bool, buffering: Bool) {
         if !playing, isPlaying { onPause?() }
+        if playing, !isPlaying { onPlay?() }
         if isPlaying != playing { isPlaying = playing }
         if isBuffering != buffering { isBuffering = buffering }
         updateNowPlaying()

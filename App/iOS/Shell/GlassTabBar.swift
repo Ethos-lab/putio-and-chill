@@ -67,7 +67,7 @@ private struct LibraryUpdatePill: View {
             }
             .buttonStyle(.plain)
             .transition(.scale.combined(with: .opacity))
-            .accessibilityLabel("Updating library from put.io")
+            .accessibilityLabel("Updating your library")
         }
     }
 }

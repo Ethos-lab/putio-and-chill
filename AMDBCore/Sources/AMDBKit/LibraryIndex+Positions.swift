@@ -58,6 +58,8 @@ extension LibraryIndex {
 
     private func isWatched(fileID: Int64, seconds: Int, length: Int?) -> Bool {
         if positions[fileID]?.isWatched == true { return true }
+        // Played on another source's server, and nothing about it here.
+        if playedOnlyOnServer(fileID) { return true }
         guard seconds >= Watched.rewatchSeconds, let length else { return false }
         return Watched.isReached(position: Double(seconds), duration: Double(length))
     }
@@ -73,6 +75,42 @@ extension LibraryIndex {
             if merged != positions[file.id] { positions[file.id] = merged }
         }
     }
+
+    /// Watch state a source other than put.io keeps itself (a Jellyfin server: every client of it shares it), read at
+    /// `readAt`. Against what's known here, the newer wins (`WatchProgress`):
+    /// - a started position is as of the server's last play of the video when it says (its clock), else of the read;
+    ///   it counts like put.io's (a rewatch elsewhere un-marks a watched video, a peek doesn't);
+    /// - played with no position: watched elsewhere (marking it played doesn't date it: as of the read). A video
+    ///   started here becomes watched (its resume card goes, a show's next episode is up next); one never seen here
+    ///   just shows as watched (`sourcePlayed`), without an Up Next card for every show ever watched on the server;
+    /// - neither, after a position here: reset elsewhere, but only when the server played it after that position was
+    ///   saved here (a report the server never got doesn't wipe it).
+    func noteSourceProgress(_ values: [Int64: SourceProgress], readAt: Date, firstRead: Bool) {
+        for (id, progress) in values {
+            if progress.played, progress.seconds == 0 { sourcePlayed.insert(id) } else { sourcePlayed.remove(id) }
+            let current = positions[id]
+            if progress.seconds > 0 {
+                let watchedAt = progress.lastPlayedAt ?? (firstRead ? nil : readAt)
+                let incoming = WatchProgress(seconds: progress.seconds, at: progress.lastPlayedAt ?? readAt, source: .putio,
+                                             watchedAt: watchedAt)
+                let merged = WatchProgress.merged(current, incoming)
+                if merged != current { positions[id] = merged }
+            } else if progress.played {
+                // A position saved here after the read began is newer.
+                guard let current, !current.isWatched, current.at < readAt else { continue }
+                positions[id] = WatchProgress(seconds: 0, at: readAt, source: .putio,
+                                              watchedAt: WatchProgress.latest(current.watchedAt, progress.lastPlayedAt),
+                                              finishedAt: readAt)
+            } else {
+                guard let current, !current.isWatched, current.seconds > 0, let played = progress.lastPlayedAt,
+                      current.at < played else { continue }
+                positions[id] = WatchProgress(seconds: 0, at: played, source: .putio, watchedAt: current.watchedAt)
+            }
+        }
+    }
+
+    /// Watched only by what another source's server says (`sourcePlayed`), nothing known here.
+    func playedOnlyOnServer(_ fileID: Int64) -> Bool { positions[fileID] == nil && sourcePlayed.contains(fileID) }
 
     /// Positions read from put.io's start-from (as of `readAt`, when the reads began). A changed value means the file
     /// was watched since, somewhere; 0 means it was reset (watched to the end elsewhere).
@@ -96,8 +134,9 @@ extension LibraryIndex {
             let merged = WatchProgress.merged(positions[item.fileID], incoming)
             if merged != positions[item.fileID] { positions[item.fileID] = merged }
             if let duration = item.duration, duration > 0, durations[item.fileID] == nil { durations[item.fileID] = duration }
-            // A watched episode too: its show's next one is up next.
-            if merged.seconds >= 30 || merged.isWatched, !goneFiles.contains(item.fileID),
+            // A watched episode too: its show's next one is up next. Only put.io's files: another source's item (from
+            // an older build's log) can't be played from the log, so it's never added as a card of its own.
+            if SourceID.isPutio(item.fileID), merged.seconds >= 30 || merged.isWatched, !goneFiles.contains(item.fileID),
                !entries.contains(where: { $0.id == item.fileID }) {
                 notePlayed(item.entry)
             }
@@ -113,9 +152,9 @@ extension LibraryIndex {
         Task { await persist() }
     }
 
-    /// Positions saved here that put.io doesn't have yet.
+    /// Positions saved here that put.io doesn't have yet (only put.io's files ever wait for put.io).
     public var pendingPositions: [(fileID: Int64, seconds: Int, at: Date)] {
-        positions.filter(\.value.pending).map { ($0.key, $0.value.seconds, $0.value.at) }.sorted { $0.at < $1.at }
+        positions.filter { $0.value.pending && SourceID.isPutio($0.key) }.map { ($0.key, $0.value.seconds, $0.value.at) }.sorted { $0.at < $1.at }
     }
 
     /// Sends positions put.io didn't get when they were saved (offline, an error). A file put.io no longer has is
@@ -144,10 +183,12 @@ extension LibraryIndex {
     }
 
     /// Reads put.io's current position for each file, `parallelism` at a time, each given up on after `timeout`
-    /// (it's then left as it was). Returns the positions read.
+    /// (it's then left as it was). Returns the positions read. Other sources' files are skipped (their positions come
+    /// with their library).
     @discardableResult
     public func checkPositions(_ fileIDs: [Int64], timeout: Duration = positionTimeout, parallelism: Int = 6,
                                now: Date = Date()) async -> [Int64: Int] {
+        let fileIDs = fileIDs.filter(SourceID.isPutio)
         guard let putio = putioService, !fileIDs.isEmpty else { return [:] }
         let account = generation
         enum Outcome: Sendable { case position(Int), gone, unknown }
@@ -190,10 +231,22 @@ extension LibraryIndex {
         return read
     }
 
-    /// The position to resume `fileID` from: put.io's current one when it answers within `timeout` (it may have been
-    /// watched on another device since this one last looked), merged with what's known here; newest wins.
+    /// The position to resume `fileID` from: its source's current one when it answers within `timeout` (it may have
+    /// been watched on another device since this one last looked), merged with what's known here; newest wins. put.io's
+    /// start-from for put.io's files; another source's own watch state (`MediaSource.position`) for its entries. No
+    /// answer in time: what's known here.
     public func freshResumeSeconds(fileID: Int64, timeout: Duration = .seconds(2)) async -> Int {
-        await checkPositions([fileID], timeout: timeout)
+        if SourceID.isPutio(fileID) {
+            await checkPositions([fileID], timeout: timeout)
+        } else if let entry = entries.first(where: { $0.id == fileID }), let source = source(for: entry) {
+            let account = generation
+            let readAt = Date()
+            if let progress = try? await Self.withTimeout(timeout, service: "source", { try await source.position(for: entry) }),
+               account == generation {
+                noteSourceProgress([fileID: progress], readAt: readAt, firstRead: false)
+                Task { await persist() }
+            }
+        }
         return resumeSeconds(fileID: fileID)
     }
 
@@ -225,16 +278,16 @@ extension LibraryIndex {
         }
     }
 
-    nonisolated static func withTimeout<T: Sendable>(_ timeout: Duration,
+    nonisolated static func withTimeout<T: Sendable>(_ timeout: Duration, service: String = "putio",
                                                      _ work: @escaping @Sendable () async throws -> T) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await work() }
             group.addTask {
                 try await Task.sleep(for: timeout)
-                throw AppError.timeout(service: "putio")
+                throw AppError.timeout(service: service)
             }
             defer { group.cancelAll() }
-            guard let first = try await group.next() else { throw AppError.timeout(service: "putio") }
+            guard let first = try await group.next() else { throw AppError.timeout(service: service) }
             return first
         }
     }

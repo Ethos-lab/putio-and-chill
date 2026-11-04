@@ -93,6 +93,9 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    link("Sources", "externaldrive.connected.to.line.below.fill", .indigo, value: mediaSourcesSummary) { SourcesView() }
+                }
                 Section { accountCard }
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -132,8 +135,8 @@ struct SettingsView: View {
                 }
             }
             .task { draft = app.settings }
-            // Again after signing in from here.
-            .task(id: app.isSignedIn) {
+            // Again after signing in to put.io from here (a Jellyfin server alone doesn't change it).
+            .task(id: app.putio != nil) {
                 username = try? await app.putio?.accountInfo().username
                 await app.storage.refresh()
             }
@@ -156,7 +159,7 @@ struct SettingsView: View {
 
     /// put.io account: who, how much space, sign out; signed out, where to sign in.
     @ViewBuilder private var accountCard: some View {
-        if app.isSignedIn { signedInCard } else { signedOutCard }
+        if app.putio != nil { signedInCard } else { signedOutCard }
     }
 
     /// Browsing works without an account; this is where to sign in later.
@@ -256,6 +259,12 @@ struct SettingsView: View {
         return draft.smartGet.maxSizeGB.map { "\(quality) · ≤ \(Int($0)) GB" } ?? quality
     }
 
+    private var mediaSourcesSummary: String {
+        let count = (app.putio != nil ? 1 : 0) + app.registry.servers.count + app.registry.plexServers.filter { !$0.isHidden }.count
+            + app.registry.webdavServers.count + app.registry.folders.count + (app.registry.documentsListed ? 1 : 0)
+        return count == 0 ? "None" : "\(count) connected"
+    }
+
     private var servicesSummary: String {
         let count = [app.catalog != nil, app.hasRatings, app.hasSubtitleSearch, app.imdbWatchlist.isConnected].filter { $0 }.count
         return "\(count) connected"
@@ -288,12 +297,12 @@ struct SettingsView: View {
                 Section {
                     Picker("Player for unsupported videos", selection: $draft.unsupportedVideoPlayer) {
                         Text("Built-in (recommended)").tag(UnsupportedVideoPlayer.builtIn)
-                        Text("Convert with put.io").tag(UnsupportedVideoPlayer.convert)
+                        Text("Convert (put.io or the server)").tag(UnsupportedVideoPlayer.convert)
                     }
                 } footer: {
                     Text("Some videos (older formats like XviD or MPEG-2, or DTS and TrueHD sound) don't play in Apple's player. "
-                         + "Built-in plays the original file right away; put.io converts it only if that fails too. Convert with "
-                         + "put.io waits for put.io to make an MP4 first, which can take a while. AirPlay sends only the sound "
+                         + "Built-in plays the original file right away; it converts it only if that fails too. Convert "
+                         + "has put.io make an MP4 first (which can take a while), or a Jellyfin server convert it while streaming. AirPlay sends only the sound "
                          + "of videos in the built-in player.")
                 }
             }
@@ -471,7 +480,7 @@ struct SettingsView: View {
             Section {
                 Toggle("Update automatically", isOn: $draft.libraryAutoUpdate)
                 if draft.libraryAutoUpdate {
-                    Picker("Check put.io every", selection: $draft.libraryUpdateMinutes) {
+                    Picker("Check for new videos every", selection: $draft.libraryUpdateMinutes) {
                         Text("15 minutes").tag(15)
                         Text("30 minutes").tag(30)
                         Text("Hour").tag(60)
@@ -480,7 +489,7 @@ struct SettingsView: View {
                     }
                 }
             } footer: {
-                Text("Your put.io library is saved on this device so the app opens instantly. With automatic updates on, it checks put.io at this interval while the app is open and now and then in the background, and tells you when something new arrives.")
+                Text("Your library is saved on this device so the app opens instantly. With automatic updates on, it checks your sources at this interval while the app is open and now and then in the background, and tells you when something new arrives.")
             }
             Section {
                 Button {
@@ -489,7 +498,7 @@ struct SettingsView: View {
                         let before = app.library.entries.count
                         await app.refreshLibraryIfDue(force: true)
                         let difference = app.library.entries.count - before
-                        libraryStatus = app.library.lastError != nil ? "Couldn't reach put.io."
+                        libraryStatus = app.library.lastError != nil ? "Couldn't update your library."
                             : difference > 0 ? "Updated · \(difference) new" : "Up to date"
                     }
                 } label: {
@@ -535,17 +544,20 @@ struct SettingsView: View {
 
     private var storagePage: some View {
         Form {
-            Section {
-                Picker("Delete finished movies", selection: $draft.autoCleanDays) {
-                    Text("Never").tag(Int?.none)
-                    Text("After 7 days").tag(Int?.some(7))
-                    Text("After 30 days").tag(Int?.some(30))
-                    Text("After 90 days").tag(Int?.some(90))
+            // put.io only: nothing is ever deleted from another source.
+            if app.putio != nil {
+                Section {
+                    Picker("Delete finished movies", selection: $draft.autoCleanDays) {
+                        Text("Never").tag(Int?.none)
+                        Text("After 7 days").tag(Int?.some(7))
+                        Text("After 30 days").tag(Int?.some(30))
+                        Text("After 90 days").tag(Int?.some(90))
+                    }
+                } header: {
+                    Text("put.io")
+                } footer: {
+                    Text("Only movies you watched to the end in Putio & Chill are deleted from put.io, never shows or unwatched files. You'll see the list before the first cleanup.")
                 }
-            } header: {
-                Text("put.io")
-            } footer: {
-                Text("Only movies you watched to the end in Putio & Chill are deleted from put.io, never shows or unwatched files. You'll see the list before the first cleanup.")
             }
             Section {
                 Toggle("Play downloads when available", isOn: $draft.preferDownloads)

@@ -67,7 +67,7 @@ struct TVComingUpView: View {
     @ViewBuilder private func shows(_ model: ComingUpModel) -> some View {
         let episodes = model.yourEpisodes.flatMap { day in day.episodes.map { (day.label, $0) } }
         if episodes.isEmpty, !model.isLoading {
-            Text("Nothing scheduled in the next 30 days for shows in your put.io or My List.")
+            Text("Nothing scheduled in the next 30 days for shows in your library or My List.")
                 .font(.system(size: 24)).foregroundStyle(TVMetrics.secondaryText).padding(.horizontal, TVMetrics.edge)
         } else if !episodes.isEmpty {
             TVShelf(title: "Your Upcoming Episodes") {

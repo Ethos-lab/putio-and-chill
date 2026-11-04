@@ -152,7 +152,7 @@ struct TVCollectionView: View {
         let years = collection.parts.compactMap(\.year)
         let span = years.min().map { first in years.max().map { $0 == first ? "\(first)" : "\(first)–\($0)" } ?? "\(first)" }
         let owned = collection.parts.filter { !app.library.matching(tmdbID: $0.tmdbID).isEmpty }.count
-        return ["Collection", "\(collection.parts.count) movies", span, owned > 0 ? "\(owned) in put.io" : nil]
+        return ["Collection", "\(collection.parts.count) movies", span, owned > 0 ? "\(owned) in your library" : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }
 }
@@ -329,7 +329,7 @@ struct TVChartView: View {
                     .frame(width: 64, height: 96).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 6) {
                     Text(entry.title).font(.system(size: 27, weight: .semibold)).lineLimit(1)
-                    Text([entry.year.map(String.init), owned ? "In put.io" : nil].compactMap { $0 }.joined(separator: " · "))
+                    Text([entry.year.map(String.init), owned ? "In your library" : nil].compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: 21)).opacity(0.7)
                 }
                 Spacer(minLength: 0)

@@ -61,6 +61,14 @@ struct MainView: View {
         }
         .sheet(item: $router.fixMatch) { FixMatchSheet(request: $0) }
         .sheet(isPresented: $router.showSettings) { SettingsView() }
+        .sheet(item: $router.addSource) { sheet in
+            switch sheet {
+            case .jellyfin: AddJellyfinView()
+            case .plex: AddPlexView()
+            case .webdav: AddWebDAVView()
+            }
+        }
+        .addFolderFlow(isPresented: $router.addingFolder)
         .fullScreenCover(isPresented: $router.showSurprise) { SurprisePage() }
         .fullScreenCover(isPresented: $router.showBlast) { SurprisePage(mode: .blast) }
         .task {
@@ -261,7 +269,8 @@ struct MainView: View {
             try? await Task.sleep(for: .seconds(1))
         }
         try? await Task.sleep(for: .seconds(2))
-        var request = PlayerRequest(file: file, title: file.name, resumeFrom: 0, played: nil, next: nil, exactStart: true)
+        var request = PlayerRequest(entry: LibraryEntry(file: file, match: nil, folderName: nil), title: file.name, resumeFrom: 0,
+                                    played: nil, next: nil, exactStart: true)
         request.source = .device
         router.player = request
     }
@@ -320,8 +329,9 @@ private struct TabStack: View {
                     case let .person(id): PersonPage(personID: id)
                     case let .collection(id): CollectionPage(collectionID: id)
                     case .myList: MyListPage()
-                    // put.io screens: a sign-in page instead while signed out (e.g. after signing out on one of them).
-                    case .downloads where !app.isSignedIn, .files where !app.isSignedIn, .trash where !app.isSignedIn:
+                    // put.io screens: a sign-in page instead without put.io (signed out on one of them, or only a
+                    // Jellyfin server connected).
+                    case .downloads where app.putio == nil, .files where app.putio == nil, .trash where app.putio == nil:
                         SignInPage(title: "put.io", message: "Sign in with put.io to browse and manage your files, its Trash and your downloads.")
                     case .downloads: DownloadsPage()
                     case let .files(folder): FilesPage(folder: folder)

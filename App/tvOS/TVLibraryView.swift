@@ -36,7 +36,7 @@ struct TVLibraryView: View {
                     }
                     .focusSection()
                     if cards.isEmpty {
-                        Text(app.library.isRefreshing ? "Reading your put.io…" : "Nothing here yet.").foregroundStyle(TVMetrics.secondaryText)
+                        Text(app.library.isRefreshing ? "Updating your library…" : "Nothing here yet.").foregroundStyle(TVMetrics.secondaryText)
                     }
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(TVMetrics.poster.width), spacing: 40), count: 6),
                               alignment: .leading, spacing: 50) {
@@ -73,7 +73,7 @@ struct TVLibraryView: View {
     private var statusLine: String {
         var parts: [String] = []
         if app.library.isRefreshing {
-            parts.append("Updating from put.io…")
+            parts.append("Updating your library…")
         } else if let updated = app.library.lastUpdated {
             parts.append("Updated \(RelativeDateTimeFormatter().localizedString(for: updated, relativeTo: .now))")
         }
@@ -87,7 +87,7 @@ struct TVLibraryView: View {
             Button {
                 Task {
                     await app.refreshLibraryIfDue(force: true)
-                    notice = app.library.lastError == nil ? nil : "Couldn't reach put.io. Try again in a moment."
+                    notice = app.library.lastError == nil ? nil : "Couldn't update your library. Try again in a moment."
                 }
             } label: {
                 if app.library.isRefreshing { Label("Updating…", systemImage: "arrow.triangle.2.circlepath") }
@@ -95,11 +95,13 @@ struct TVLibraryView: View {
             }
             .tvPill()
             .disabled(app.library.isRefreshing)
-            Button { router.open(.files(.root)) } label: { Label("Files", systemImage: "folder") }
-                .tvPill()
-            Button { router.open(.organize) } label: { Label("Organize", systemImage: "folder.badge.gearshape") }
-                .tvPill()
-                .disabled(app.library.entries.isEmpty)
+            if app.putio != nil {
+                Button { router.open(.files(.root)) } label: { Label("Files", systemImage: "folder") }
+                    .tvPill()
+                Button { router.open(.organize) } label: { Label("Organize", systemImage: "folder.badge.gearshape") }
+                    .tvPill()
+                    .disabled(app.library.entries.isEmpty)
+            }
             if !cleanable.isEmpty {
                 Button { confirmClean = true } label: { Label("Clean Up \(cleanable.count)", systemImage: "trash") }
                     .tvPill()
@@ -176,7 +178,7 @@ struct TVLibraryView: View {
                 .contextMenu {
                     Button("Play") { router.play(entry, from: resume) }
                     Button("Fix Match…") { router.open(.fixMatch(.entries([entry]))) }
-                    Button("Delete from put.io", role: .destructive) { doomed = [entry] }
+                    if entry.isPutio { Button("Delete from put.io", role: .destructive) { doomed = [entry] } }
                 }
             }
         case let .show(tmdbID, title, posterPath, episodes):
@@ -186,8 +188,11 @@ struct TVLibraryView: View {
             TVPosterButton(item: item, badge: "\(episodes.count) ep" + (watched ? " · ✓" : "")) { router.open(item) }
                 .contextMenu {
                     Button("Fix Match…") { router.open(.fixMatch(.entries(episodes))) }
-                    Button(episodes.count == 1 ? "Delete Episode" : "Delete All \(episodes.count) Episodes", role: .destructive) {
-                        doomed = episodes
+                    let putio = episodes.filter(\.isPutio)
+                    if !putio.isEmpty {
+                        Button(putio.count == 1 ? "Delete Episode" : "Delete All \(putio.count) Episodes", role: .destructive) {
+                            doomed = putio
+                        }
                     }
                 }
         case let .file(entry):
@@ -203,7 +208,7 @@ struct TVLibraryView: View {
             .buttonStyle(.card)
             .contextMenu {
                 Button("Fix Match…") { router.open(.fixMatch(.entries([entry]))) }
-                Button("Delete from put.io", role: .destructive) { doomed = [entry] }
+                if entry.isPutio { Button("Delete from put.io", role: .destructive) { doomed = [entry] } }
             }
         }
     }
@@ -212,13 +217,15 @@ struct TVLibraryView: View {
 
     private func loadCare() async {
         await app.storage.refresh()
-        // Clean Up offers every movie finished in Putio & Chill, or only older ones when auto-clean has a window set.
-        cleanable = AutoCleaner.candidates(entries: app.library.entries, finished: await app.store.snapshot.finished,
+        // Clean Up offers every movie finished in Putio & Chill (put.io's only), or only older ones when auto-clean has a window set.
+        cleanable = AutoCleaner.candidates(entries: app.library.entries.filter(\.isPutio), finished: await app.store.snapshot.finished,
                                            olderThanDays: app.settings.autoCleanDays ?? 0, now: Date())
     }
 
     private func delete(_ entries: [LibraryEntry]) async {
         doomed = []
+        let entries = entries.filter(\.isPutio)
+        guard !entries.isEmpty else { return }
         do {
             try await app.library.delete(entries)
             notice = "Deleted \(entries.count) item\(entries.count == 1 ? "" : "s") from put.io."

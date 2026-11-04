@@ -55,7 +55,7 @@ struct TVTitleView: View {
         VStack(alignment: .leading, spacing: 22) {
             TVTitleArt(item: item, logoPath: model?.detail?.logoPath)
             TVMetaLine(item: item, detail: model?.detail,
-                       extra: app.library.matching(tmdbID: item.tmdbID).isEmpty ? [] : ["In put.io"])
+                       extra: app.library.matching(tmdbID: item.tmdbID).isEmpty ? [] : ["In your library"])
             TVRatingsLine(ratings: model?.ratings, tmdb: model?.detail?.item.voteAverage ?? item.voteAverage)
             let overview = model?.detail?.item.overview.isEmpty == false ? model!.detail!.item.overview : item.overview
             if !overview.isEmpty {
@@ -98,6 +98,7 @@ struct TVTitleView: View {
 }
 
 /// Play / Resume / Get & Watch / progress, then Versions, My List and Trailer — shared by title pages and Home's hero.
+/// A title in more than one source can be played from a specific one; without put.io, Get & Watch can't be offered.
 struct TVTitleActions: View {
     let model: TitleModel
     let item: CatalogItem
@@ -143,7 +144,7 @@ struct TVTitleActions: View {
     }
 
     /// Shows: resume where you left off, or play the episode up next after a watched one (get it when it isn't in
-    /// put.io), else the first episode you have in put.io.
+    /// the library), else the first episode you have.
     @ViewBuilder private var showPrimary: some View {
         let card = app.library.watchingCard(tmdbID: item.tmdbID)
         if let entry = card?.resumeEntry {
@@ -152,14 +153,19 @@ struct TVTitleActions: View {
                 Label("Resume \(Self.episodeLabel(entry))", systemImage: "play.fill")
             }
             .tvPill().focused($primaryFocused)
+            TVPlayFromButton(choices: model.playChoices(season: entry.match?.season, episode: entry.match?.episode), current: entry)
         } else if let next = card?.upNext {
             if let entry = next.entry {
                 Button { router.play(entry, from: 0, exactStart: true) } label: {
                     Label("Play \(next.episodeLabel)", systemImage: "play.fill")
                 }
                 .tvPill().focused($primaryFocused)
+                TVPlayFromButton(choices: model.playChoices(season: entry.match?.season, episode: entry.match?.episode), current: entry)
             } else if case let .downloading(transfer) = model.action(season: next.season, episode: next.episode) {
                 TVTransferStatus(transfer: transfer)
+            } else if app.putio == nil {
+                // Getting it needs put.io: say what's next, as without a way to get it.
+                Text(next.label).font(.system(size: 24, weight: .semibold)).foregroundStyle(TVMetrics.secondaryText)
             } else {
                 Button { Task { await get(season: next.season, episode: next.episode) } } label: {
                     if working { Label("Matching…", systemImage: "hourglass") } else {
@@ -171,6 +177,9 @@ struct TVTitleActions: View {
         } else if let first = app.library.matching(tmdbID: item.tmdbID).min(by: Self.episodeOrder) {
             Button { router.play(first, from: 0) } label: { Label("Play \(Self.episodeLabel(first))", systemImage: "play.fill") }
                 .tvPill().focused($primaryFocused)
+        } else if !showsDetails, app.putio == nil {
+            // No put.io to get episodes with: say so (or offer sign-in) where Play would be.
+            notInLibrary
         }
     }
 
@@ -185,6 +194,14 @@ struct TVTitleActions: View {
 
     @ViewBuilder private var primary: some View {
         switch model.action() {
+        case .get where app.putio == nil:
+            // Without put.io nothing can be got: the featured slider opens the title's page; the page says so.
+            if showsDetails {
+                Button { router.open(item) } label: { Label("More Info", systemImage: "info.circle") }
+                    .tvPill().focused($primaryFocused)
+            } else {
+                notInLibrary
+            }
         case .get:
             Button { Task { await get() } } label: {
                 if working { Label("Matching…", systemImage: "hourglass") } else { Label("Get & Watch", systemImage: "play.fill") }
@@ -193,14 +210,20 @@ struct TVTitleActions: View {
             Button { openVersions() } label: { Label("Versions", systemImage: "square.stack.3d.up") }.tvPill()
         case let .play(entry):
             Button { router.play(entry, from: 0) } label: { Label("Play", systemImage: "play.fill") }.tvPill().focused($primaryFocused)
-            Button { openVersions() } label: { Label("Versions", systemImage: "square.stack.3d.up") }.tvPill()
+            TVPlayFromButton(choices: model.playChoices(), current: entry)
+            if app.putio != nil {
+                Button { openVersions() } label: { Label("Versions", systemImage: "square.stack.3d.up") }.tvPill()
+            }
         case let .resume(entry, seconds):
             Button { router.play(entry, from: seconds) } label: { Label("Resume \(Format.clock(seconds))", systemImage: "play.fill") }.tvPill()
                 .focused($primaryFocused)
             Button { router.play(entry, from: 0, exactStart: true) } label: { Image(systemName: "arrow.counterclockwise") }
                 .tvCircle().accessibilityLabel("Start over")
+            TVPlayFromButton(choices: model.playChoices(), current: entry)
             // Partly watched: another copy (4K instead of 1080p…) goes on from here.
-            Button { openVersions() } label: { Label("Versions", systemImage: "square.stack.3d.up") }.tvPill()
+            if app.putio != nil {
+                Button { openVersions() } label: { Label("Versions", systemImage: "square.stack.3d.up") }.tvPill()
+            }
         case let .downloading(transfer):
             TVTransferStatus(transfer: transfer)
             Button("Cancel") { Task { try? await app.transfers.cancel(transfer.id) } }.tvPill()
@@ -214,8 +237,21 @@ struct TVTitleActions: View {
         }
     }
 
+    /// Without put.io: signed out, a way to sign in; signed in to other sources, says plainly the title isn't in the library.
+    @ViewBuilder private var notInLibrary: some View {
+        if app.isSignedIn {
+            TVNotInLibraryNote()
+        } else {
+            Button { router.showSignIn = true } label: { Label("Sign In to Play", systemImage: "person.crop.circle.badge.checkmark") }
+                .tvPill().focused($primaryFocused)
+                .accessibilityIdentifier("sign-in-to-play")
+        }
+    }
+
     /// The movie, or one episode (a show's Up Next).
     private func get(season: Int? = nil, episode: Int? = nil) async {
+        // Getting sends to put.io: without it, sign in first.
+        guard app.putio != nil else { router.showSignIn = true; return }
         guard let query = model.query(season: season, episode: episode) else {
             message = model.queryUnavailableMessage
             return
@@ -251,6 +287,47 @@ struct TVTitleActions: View {
     }
 }
 
+/// When more than one source has the title: play it from a specific one (Play itself uses the one played last).
+struct TVPlayFromButton: View {
+    let choices: [TitleModel.PlayChoice]
+    let current: LibraryEntry
+    @Environment(AppModel.self) private var app
+    @Environment(TVRouter.self) private var router
+    @State private var asking = false
+
+    var body: some View {
+        if choices.count > 1 {
+            Button { asking = true } label: { Image(systemName: "chevron.down") }
+                .tvCircle()
+                .accessibilityLabel("Play from another source")
+                .accessibilityIdentifier("play-from-menu")
+                .confirmationDialog("Play from", isPresented: $asking, titleVisibility: .visible) {
+                    ForEach(choices, id: \.entry.id) { choice in
+                        Button((choice.entry.id == current.id ? "✓ " : "") + "Play from \(choice.sourceName)") {
+                            router.play(choice.entry, from: app.library.resumeSeconds(for: choice.entry))
+                        }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                }
+        }
+    }
+}
+
+/// Said plainly where Play would be, for a title that isn't in the user's library.
+struct TVNotInLibraryNote: View {
+    var body: some View {
+        Label("Not in your library", systemImage: "icloud.slash")
+            .font(.system(size: 27, weight: .semibold))
+            .labelStyle(TVActionLabelStyle())
+            .foregroundStyle(.white.opacity(0.8))
+            .padding(.horizontal, 38).frame(height: 76)
+            .background(Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 1))
+            .fixedSize()
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("not-in-library")
+    }
+}
+
 /// ＋ / ✓ My List as a round button.
 struct TVMyListCircle: View {
     let item: CatalogItem
@@ -265,6 +342,7 @@ struct TVMyListCircle: View {
 }
 
 /// Seasons and episodes: IMDb score per episode, best of season, resume points; choose to play, get or pick a version.
+/// Without put.io, episodes that aren't in the library say so.
 struct TVEpisodes: View {
     let model: TitleModel
     let item: CatalogItem
@@ -351,10 +429,10 @@ struct TVEpisodes: View {
         var parts: [String] = []
         switch action {
         case .resume: parts.append("Resume \(Format.clock(resume))")
-        case .play: parts.append(finished ? "Watched" : "In put.io")
+        case .play: parts.append(finished ? "Watched" : "In your library")
         case let .downloading(transfer): parts.append("Getting · \(transfer.statusText)")
         case .failed: parts.append("Didn't download · choose another version")
-        case .get: break
+        case .get: if app.putio == nil, app.isSignedIn { parts.append("Not in your library") }
         }
         if let score = model.episodeRatings[episode.number] { parts.append(String(format: "IMDb %.1f", score.rating)) }
         if let runtime = Format.runtime(episode.runtimeMinutes) { parts.append(runtime) }
@@ -378,13 +456,16 @@ struct TVEpisodes: View {
         }
     }
 
-    /// Select: plays what's in put.io; gets what isn't (progress shows on the card, then select plays it).
+    /// Select: plays what's in the library; gets what isn't (progress shows on the card, then select plays it).
+    /// Without put.io: signed out, it offers sign-in; otherwise says the episode isn't in the library.
     private func tap(_ action: TitleAction, season: Int, episode: Int) {
         switch action {
         case let .play(entry): router.play(entry, from: 0)
         case let .resume(entry, seconds): router.play(entry, from: seconds)
         case .downloading: message = "Still downloading to put.io. It plays as soon as it's ready."
         case .failed: openVersions(season, episode)
+        case .get where app.putio == nil:
+            if app.isSignedIn { message = "Episode \(episode) isn't in your library." } else { router.showSignIn = true }
         case .get:
             if app.settings.oneTapGet { Task { await get(season, episode) } } else { openVersions(season, episode) }
         }
@@ -401,13 +482,24 @@ struct TVEpisodes: View {
         case let .downloading(transfer):
             Button("Cancel Download", role: .destructive) { Task { try? await app.transfers.cancel(transfer.id) } }
         case .get, .failed:
-            Button("Get & Watch") { Task { await get(season, episode) } }
+            if app.putio != nil { Button("Get & Watch") { Task { await get(season, episode) } } }
         }
-        Button(entries.isEmpty ? "Choose Version" : "Other Versions") { openVersions(season, episode) }
-        Button("Get Whole Season") { openVersions(season, nil) }
-        if !entries.isEmpty {
-            Button(entries.count == 1 ? "Delete from put.io" : "Delete \(entries.count) Versions from put.io", role: .destructive) {
-                deleting = entries
+        // More than one source has it: play it from a specific one.
+        let choices = model.playChoices(season: season, episode: episode)
+        if choices.count > 1 {
+            ForEach(choices, id: \.entry.id) { choice in
+                Button("Play from \(choice.sourceName)") { router.play(choice.entry, from: app.library.resumeSeconds(for: choice.entry)) }
+            }
+        }
+        if app.putio != nil {
+            Button(entries.isEmpty ? "Choose Version" : "Other Versions") { openVersions(season, episode) }
+            Button("Get Whole Season") { openVersions(season, nil) }
+        }
+        // Only put.io's files can be deleted from here.
+        let putio = entries.filter(\.isPutio)
+        if !putio.isEmpty {
+            Button(putio.count == 1 ? "Delete from put.io" : "Delete \(putio.count) Versions from put.io", role: .destructive) {
+                deleting = putio
             }
         }
     }

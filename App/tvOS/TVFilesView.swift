@@ -3,7 +3,21 @@ import AMDBKit
 import SwiftUI
 
 /// The whole put.io on the TV: open folders, play videos; hold Select on anything to rename, move, copy or delete it.
+/// Without put.io (only a Jellyfin, Plex or WebDAV server): how to sign in to put.io.
 struct TVFilesView: View {
+    let folder: FilesFolder
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if app.putio != nil {
+            TVFilesContent(folder: folder)
+        } else {
+            TVSignInPage(title: "Files", message: "Sign in with put.io to browse and manage your files and its Trash.")
+        }
+    }
+}
+
+private struct TVFilesContent: View {
     let folder: FilesFolder
     @Environment(AppModel.self) private var app
     @Environment(TVRouter.self) private var router

@@ -112,11 +112,22 @@ public struct LocalState: Codable, Sendable, Equatable {
     public var matchOverrides = MatchOverrides()
     /// Releases that downloaded as a fake (a program, or no video), by lowercased info-hash or link: never offered again.
     public var badReleases: Set<String> = []
+    /// Jellyfin servers the user connected (their tokens are in the keychain).
+    public var jellyfinServers: [JellyfinServer] = []
+    /// The signed-in Plex account (its token is in the keychain).
+    public var plexAccount: PlexAccount?
+    /// The Plex servers the account reaches (their tokens are in the keychain).
+    public var plexServers: [PlexServerRecord] = []
+    /// WebDAV servers the user added (passwords are in the keychain).
+    public var webdavServers: [WebDAVServer] = []
+    /// Files-app folders the user added (their bookmarks).
+    public var folders: [FolderRecord] = []
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case matches, unmatched, unmatchedAt, pending, recentSearches, lastPlayed, folderIDs, myList, finished, downloads, subtitleChoices
-        case imdbWatchlist, imdbMatches, imdbArtworkCheckedAt, followedShows, matchOverrides, badReleases
+        case imdbWatchlist, imdbMatches, imdbArtworkCheckedAt, followedShows, matchOverrides, badReleases, jellyfinServers
+        case plexAccount, plexServers, webdavServers, folders
     }
 
     /// Every field is optional on disk, so files written by older versions keep loading.
@@ -139,7 +150,22 @@ public struct LocalState: Codable, Sendable, Equatable {
         followedShows = try c.decodeIfPresent([SavedTitle].self, forKey: .followedShows) ?? []
         matchOverrides = try c.decodeIfPresent(MatchOverrides.self, forKey: .matchOverrides) ?? MatchOverrides()
         badReleases = try c.decodeIfPresent(Set<String>.self, forKey: .badReleases) ?? []
+        jellyfinServers = try c.decodeIfPresent([JellyfinServer].self, forKey: .jellyfinServers) ?? []
+        // Newer fields: one that doesn't read is dropped rather than losing the whole file.
+        plexAccount = (try? c.decodeIfPresent(PlexAccount.self, forKey: .plexAccount)) ?? nil
+        // Per record: one that doesn't read is dropped, the others stay.
+        plexServers = ((try? c.decodeIfPresent([LenientRecord<PlexServerRecord>].self, forKey: .plexServers)) ?? nil ?? [])
+            .compactMap(\.value)
+        webdavServers = ((try? c.decodeIfPresent([LenientRecord<WebDAVServer>].self, forKey: .webdavServers)) ?? nil ?? [])
+            .compactMap(\.value)
+        folders = ((try? c.decodeIfPresent([LenientRecord<FolderRecord>].self, forKey: .folders)) ?? nil ?? [])
+            .compactMap(\.value)
     }
+}
+
+private struct LenientRecord<Value: Decodable>: Decodable {
+    let value: Value?
+    init(from decoder: any Decoder) throws { value = try? Value(from: decoder) }
 }
 
 public actor LocalStore {
@@ -165,6 +191,11 @@ public actor LocalStore {
                 state.myList = saved
             }
         }
+        initialJellyfinServers = state.jellyfinServers
+        initialPlexAccount = state.plexAccount
+        initialPlexServers = state.plexServers
+        initialWebDAVServers = state.webdavServers
+        initialFolders = state.folders
     }
 
     public static func defaultURL() -> URL {
@@ -172,6 +203,16 @@ public actor LocalStore {
     }
 
     public var snapshot: LocalState { state }
+
+    /// The connected Jellyfin servers as read at launch, so the app knows its sources before anything async runs.
+    public nonisolated let initialJellyfinServers: [JellyfinServer]
+    /// The Plex account and its servers as read at launch.
+    public nonisolated let initialPlexAccount: PlexAccount?
+    public nonisolated let initialPlexServers: [PlexServerRecord]
+    /// The WebDAV servers as read at launch.
+    public nonisolated let initialWebDAVServers: [WebDAVServer]
+    /// The Files-app folders as read at launch.
+    public nonisolated let initialFolders: [FolderRecord]
 
     public func update(_ body: @Sendable (inout LocalState) -> Void) {
         body(&state)

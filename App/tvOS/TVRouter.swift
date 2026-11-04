@@ -77,6 +77,8 @@ final class TVRouter {
     var ready: TrackedTransfer?
     /// A short message in the corner (e.g. what the folder merge moved).
     var notice: String?
+    /// The put.io code screen, over whatever is on screen (Home, Library, a title page, Settings).
+    var showSignIn = false
 
     /// Pages opened from the sidebar's lower sections (Your Lists, Browse, Surprise Me).
     var listsPath: [TVRoute] = []

@@ -70,9 +70,13 @@ final class FakePutio: PutioService, @unchecked Sendable {
     /// Folder listings that take this long (to sign out while an update is still reading put.io).
     var listDelay: Duration = .zero
 
+    /// put.io can't be reached.
+    var failsListing = false
+
     func listFiles(parentID: Int64) async throws -> PutioFileList {
-        let delay = lock.withLock { listDelay }
+        let (delay, fails) = lock.withLock { (listDelay, failsListing) }
         if delay > .zero { try await Task.sleep(for: delay) }
+        if fails { throw AppError.transport("offline") }
         return try lock.withLock {
             listCalls += 1
             // Like put.io: a deleted folder can't be listed.
@@ -305,6 +309,8 @@ struct FakeCatalog: CatalogService {
     final class Outage: @unchecked Sendable { var isOn = true }
     /// Makes title searches slow, to look at a refresh while it's still matching.
     var searchDelay: Duration = .zero
+    /// Records title searches and lookups by id (copies share it).
+    var calls: CatalogCalls?
     /// Records the rating filters discover was asked for.
     var discoverCalls: DiscoverCalls?
     var multiPages: [String: [Int: [CatalogItem]]] = [:]
@@ -357,14 +363,17 @@ struct FakeCatalog: CatalogService {
         return try guarded(CatalogPage(items: page == 1 ? discovered : [], page: page, totalPages: 1))
     }
     func item(_ kind: MediaKind, id: Int) async throws -> CatalogItem {
+        calls?.noteItem(id)
         if let detail = details[id] { return try guarded(detail.item) }
         return try guarded(CatalogItem(tmdbID: id, mediaType: kind, title: "Title \(id)", posterPath: "/p\(id).jpg"))
     }
     func searchMovie(title: String, year: Int?) async throws -> [CatalogItem] {
+        calls?.noteSearch(title)
         if searchDelay > .zero { try? await Task.sleep(for: searchDelay) }
         return try guarded(movieSearch[title.lowercased()] ?? [])
     }
     func searchTV(title: String, year: Int?) async throws -> [CatalogItem] {
+        calls?.noteSearch(title)
         if searchDelay > .zero { try? await Task.sleep(for: searchDelay) }
         return try guarded(tvSearch[title.lowercased()] ?? [])
     }
@@ -409,6 +418,110 @@ final class TestClock: @unchecked Sendable {
     private var current = Date(timeIntervalSince1970: 0)
     var now: Date { lock.withLock { current } }
     func advance(_ seconds: TimeInterval) { lock.withLock { current = current.addingTimeInterval(seconds) } }
+}
+
+final class CatalogCalls: @unchecked Sendable {
+    private let lock = NSLock()
+    private var searchedTitles: [String] = []
+    private var itemIDs: [Int] = []
+    var searches: [String] { lock.withLock { searchedTitles } }
+    var items: [Int] { lock.withLock { itemIDs } }
+    func noteSearch(_ title: String) { lock.withLock { searchedTitles.append(title) } }
+    func noteItem(_ id: Int) { lock.withLock { itemIDs.append(id) } }
+}
+
+/// Another source (a Jellyfin server in the app): hands out the items it's given, records what playback reports to it,
+/// and can be told to fail.
+final class FakeSource: MediaSource, @unchecked Sendable {
+    let key: SourceKey
+    let displayName = "Fake server"
+    private let lock = NSLock()
+    private var storedItems: [SourceItem]
+    private var storedFails = false
+    private var storedReports: [(event: PlaybackReport, id: Int64)] = []
+
+    init(serverID: String = "s1", items: [SourceItem] = []) {
+        key = .jellyfin(serverID: serverID)
+        storedItems = items
+    }
+
+    var items: [SourceItem] {
+        get { lock.withLock { storedItems } }
+        set { lock.withLock { storedItems = newValue } }
+    }
+    var fails: Bool {
+        get { lock.withLock { storedFails } }
+        set { lock.withLock { storedFails = newValue } }
+    }
+    var reports: [(event: PlaybackReport, id: Int64)] { lock.withLock { storedReports } }
+    private var storedSubtitles: [SourceSubtitle] = []
+    var subtitleTracks: [SourceSubtitle] {
+        get { lock.withLock { storedSubtitles } }
+        set { lock.withLock { storedSubtitles = newValue } }
+    }
+
+    /// An item of this server, with the id the app would give it.
+    static func item(_ itemID: String, name: String, serverID: String = "s1", createdAt: String = "2026-10-20T00:00:00",
+                     folder: String? = nil, known: KnownMatch? = nil, progress: SourceProgress? = nil) -> SourceItem {
+        let id = SourceID.stable("jf:\(serverID):\(itemID)")
+        let file = PutioFile(id: id, name: name, fileType: "VIDEO", size: 1_000_000_000, createdAt: createdAt,
+                             startFrom: progress?.seconds)
+        return SourceItem(entry: LibraryEntry(file: file, match: nil, folderName: folder,
+                                              source: .jellyfin(JellyfinRef(serverID: serverID, itemID: itemID))),
+                          known: known, progress: progress)
+    }
+
+    func library() async throws -> [SourceItem] {
+        if let hold = lock.withLock({ storedHoldLibrary }) { await hold() }
+        let (fails, items) = lock.withLock { (storedFails, storedItems) }
+        if fails { throw AppError.transport("server unreachable") }
+        return items
+    }
+
+    private var storedHoldLibrary: (@Sendable () async -> Void)?
+    /// A slow server: reading the library waits for this first.
+    var holdLibrary: (@Sendable () async -> Void)? {
+        get { lock.withLock { storedHoldLibrary } }
+        set { lock.withLock { storedHoldLibrary = newValue } }
+    }
+
+    private var storedProgress: [Int64: SourceProgress] = [:]
+    /// What `position(for:)` answers per entry (else the entry's start-from, unplayed).
+    var progress: [Int64: SourceProgress] {
+        get { lock.withLock { storedProgress } }
+        set { lock.withLock { storedProgress = newValue } }
+    }
+
+    func playback(for entry: LibraryEntry, prefer: PlaybackPreference) async throws -> SourcePlayback {
+        SourcePlayback(url: URL(string: "https://fake.test/\(entry.id)")!, kind: prefer == .hls ? .hls : .original,
+                       fileSize: entry.file.size)
+    }
+
+    func position(for entry: LibraryEntry) async throws -> SourceProgress {
+        if let hold = lock.withLock({ storedHoldPosition }) { await hold() }
+        return progress[entry.id] ?? SourceProgress(seconds: entry.file.startFrom ?? 0, played: false)
+    }
+
+    private var storedHoldPosition: (@Sendable () async -> Void)?
+    /// A slow server: asking for a position waits for this first.
+    var holdPosition: (@Sendable () async -> Void)? {
+        get { lock.withLock { storedHoldPosition } }
+        set { lock.withLock { storedHoldPosition = newValue } }
+    }
+
+    func report(_ event: PlaybackReport, for entry: LibraryEntry) async {
+        lock.withLock { storedReports.append((event, entry.id)) }
+        // A slow server: the report is in, but the call doesn't return yet.
+        if case .started = event, let hold = lock.withLock({ storedHoldStarted }) { await hold() }
+    }
+
+    private var storedHoldStarted: (@Sendable () async -> Void)?
+    var holdStarted: (@Sendable () async -> Void)? {
+        get { lock.withLock { storedHoldStarted } }
+        set { lock.withLock { storedHoldStarted = newValue } }
+    }
+
+    func subtitles(for entry: LibraryEntry) async throws -> [SourceSubtitle] { subtitleTracks }
 }
 
 @MainActor

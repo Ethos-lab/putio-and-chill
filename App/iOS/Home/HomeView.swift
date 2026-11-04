@@ -24,7 +24,7 @@ struct HomeView: View {
                 }
                 SurpriseCard()
                 if LibraryLoadingRow.isShowing(app.library) {
-                    LibraryLoadingRow(title: "Your put.io", cardSize: CGSize(width: Metrics.poster(sizeClass), height: Metrics.poster(sizeClass) * 1.5),
+                    LibraryLoadingRow(title: "Your library", cardSize: CGSize(width: Metrics.poster(sizeClass), height: Metrics.poster(sizeClass) * 1.5),
                                       gutter: Metrics.gutter(sizeClass))
                 } else if !app.library.continueWatchingCards.isEmpty {
                     ContinueWatchingRow(cards: app.library.continueWatchingCards)
@@ -35,7 +35,7 @@ struct HomeView: View {
                     }
                 }
                 if !app.library.recentlyAdded.isEmpty {
-                    EntryRowView(title: "New in Your put.io", entries: app.library.recentlyAdded)
+                    EntryRowView(title: "New in Your Library", entries: app.library.recentlyAdded)
                 }
                 if !app.imdbWatchlist.items.isEmpty {
                     CatalogRowView(row: CatalogRow(id: "imdb", title: "IMDb Watchlist", items: Array(app.imdbWatchlist.items.prefix(30)))) {

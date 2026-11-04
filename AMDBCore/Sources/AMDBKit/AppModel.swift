@@ -20,6 +20,14 @@ public struct ServiceFactory: Sendable {
     public var imdbHistory: any IMDbHistoryService
     /// Reads torrents' file lists to catch fakes (see `ReleaseAggregator`).
     public var fileLists: FileListInspector
+    /// A Jellyfin client for a server address and the device's identity (and token, once signed in).
+    public var makeJellyfin: @Sendable (URL, JellyfinAuth) -> JellyfinClient
+    /// plex.tv (PIN sign-in, the account, its servers) for the device's identity (and the account's token, once signed in).
+    public var makePlex: @Sendable (PlexAuth) -> PlexClient
+    /// A Plex Media Server at one of its addresses, with the server's token and the device's identity.
+    public var makePlexServer: @Sendable (URL, String, PlexAuth) -> PlexServerClient
+    /// A WebDAV server at an address, signed in with the credentials (or not).
+    public var makeWebDAV: @Sendable (URL, WebDAVCredentials?) -> WebDAVClient
 
     public init(makePutio: @escaping @Sendable (String) -> any PutioService,
                 makeCatalog: @escaping @Sendable (String) -> any CatalogService,
@@ -42,10 +50,26 @@ public struct ServiceFactory: Sendable {
                                                          MyMovizClient(kind: .tv, transport: URLSessionTransport())],
                 imdbLists: any IMDbListService = IMDbWatchlistClient(transport: URLSessionTransport()),
                 imdbHistory: any IMDbHistoryService = IMDbWatchlistClient(transport: URLSessionTransport()),
-                fileLists: FileListInspector = FileListInspector(transport: URLSessionTransport())) {
+                fileLists: FileListInspector = FileListInspector(transport: URLSessionTransport()),
+                makeJellyfin: @escaping @Sendable (URL, JellyfinAuth) -> JellyfinClient = {
+                    JellyfinClient(baseURL: $0, auth: $1, transport: URLSessionTransport(session: UncachedSession.shared))
+                },
+                makePlex: @escaping @Sendable (PlexAuth) -> PlexClient = {
+                    PlexClient(auth: $0, transport: URLSessionTransport(session: UncachedSession.shared))
+                },
+                makePlexServer: @escaping @Sendable (URL, String, PlexAuth) -> PlexServerClient = {
+                    PlexServerClient(baseURL: $0, token: $1, auth: $2, transport: URLSessionTransport(session: UncachedSession.shared))
+                },
+                makeWebDAV: @escaping @Sendable (URL, WebDAVCredentials?) -> WebDAVClient = {
+                    WebDAVClient(baseURL: $0, credentials: $1, transport: URLSessionTransport(session: UncachedSession.shared))
+                }) {
         self.imdbLists = imdbLists
         self.imdbHistory = imdbHistory
         self.fileLists = fileLists
+        self.makeWebDAV = makeWebDAV
+        self.makeJellyfin = makeJellyfin
+        self.makePlex = makePlex
+        self.makePlexServer = makePlexServer
         self.makePutio = makePutio
         self.makeCatalog = makeCatalog
         self.makeProvider = makeProvider
@@ -64,6 +88,15 @@ public struct ServiceFactory: Sendable {
         // so one silently dead connection can't leave every title page blank until the app restarts.
         let metadata = RenewingTransport()
         let putio = RenewingTransport { URLSessionTransport(session: URLSession(configuration: .default)) }
+        // Jellyfin: the token rides in its URLs and headers, so nothing is kept on disk (no URL cache); a server that
+        // doesn't answer fails its request without a second try (`JellyfinSource.reachTimeout` bounds the library read).
+        let jellyfin = RenewingTransport(retries: false) { URLSessionTransport(session: UncachedSession.make()) }
+        // Plex: the same (tokens ride in its headers and URLs), with a shorter wait; picking a server's address bounds
+        // each try itself (`PlexSource.defaultProbeTimeout`).
+        let plex = RenewingTransport(retries: false) { URLSessionTransport(session: UncachedSession.make(timeout: 15)) }
+        // WebDAV: the password rides in each listing's Authorization header, so nothing is kept (no cache, cookies or
+        // credentials); `WebDAVSource.reachTimeout` bounds the first listing.
+        let webdav = RenewingTransport(retries: false) { URLSessionTransport(session: UncachedSession.make()) }
         return ServiceFactory(
             makePutio: { PutioClient(token: $0, transport: putio) },
             makeCatalog: { CatalogClient(accessToken: $0, transport: metadata) },
@@ -82,7 +115,11 @@ public struct ServiceFactory: Sendable {
             makeCharts: { TraktClient(clientID: $0, transport: metadata) },
             trailers: IMDbTrailerClient(transport: metadata),
             episodeRatings: IMDbEpisodeRatingsClient(transport: metadata),
-            makeSubtitles: { OpenSubtitlesClient(apiKey: $0, transport: transport) })
+            makeSubtitles: { OpenSubtitlesClient(apiKey: $0, transport: transport) },
+            makeJellyfin: { JellyfinClient(baseURL: $0, auth: $1, transport: jellyfin) },
+            makePlex: { PlexClient(auth: $0, transport: plex) },
+            makePlexServer: { PlexServerClient(baseURL: $0, token: $1, auth: $2, transport: plex) },
+            makeWebDAV: { WebDAVClient(baseURL: $0, credentials: $1, transport: webdav) })
     }()
 }
 
@@ -108,6 +145,8 @@ public final class AppModel {
     public var hasCharts: Bool { chartsService != nil }
     public let library: LibraryIndex
     public let transfers: TransferMonitor
+    /// The connected Jellyfin servers and the Plex account.
+    public let registry: SourceRegistry
     public let store: LocalStore
     public let myList: MyList
     /// MDBList charts and lists for the Movies and TV tabs.
@@ -137,6 +176,8 @@ public final class AppModel {
     @ObservationIgnored public var mergesOldFolders = true
     @ObservationIgnored private var oldFolderMergeRunning = false
     @ObservationIgnored private var lastTokens: [TokenKey: String] = [:]
+    /// The services were built once (at launch): a put.io token differing after that is an account change.
+    @ObservationIgnored private var hasBuilt = false
 
     @ObservationIgnored private let tokens: any TokenStore
     @ObservationIgnored private let userDefaults: UserDefaults
@@ -164,7 +205,8 @@ public final class AppModel {
                 subtitleCache: SubtitleFileCache = SubtitleFileCache(directory: nil),
                 libraryCache: LibraryCache = LibraryCache(fileURL: nil), latestFeedURL: URL? = nil, watchHistoryURL: URL? = nil,
                 watchLogStore: (any WatchLogStore)? = nil, deviceName: String = "This device",
-                searchSourcesTransport: any HTTPTransport = URLSessionTransport()) {
+                searchSourcesTransport: any HTTPTransport = URLSessionTransport(),
+                folderAccess: (any FolderAccessing)? = nil) {
         self.tokens = tokens
         watchLog = WatchLogSync(store: watchLogStore, deviceName: deviceName)
         self.userDefaults = defaults
@@ -191,6 +233,10 @@ public final class AppModel {
         settings = current
         library = LibraryIndex(store: store, cache: libraryCache)
         transfers = TransferMonitor(store: store)
+        registry = SourceRegistry(
+            tokens: tokens, store: store, defaults: defaults, factory: factory, library: library, deviceName: deviceName,
+            appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0",
+            folderAccess: folderAccess)
         myList = MyList(store: store, synced: watchLogStore)
         downloads = DownloadsIndex(store: store)
         latestFeed = LatestFeed(fileURL: latestFeedURL)
@@ -198,6 +244,8 @@ public final class AppModel {
         watchHistory = WatchHistory(fileURL: watchHistoryURL)
         episodeAlerts = EpisodeAlerts(store: store)
         searchSources = SourcesFileLoader(defaults: defaults, transport: searchSourcesTransport)
+        registry.onChange = { [weak self] in self?.sourcesChanged() }
+        registry.migrateTokensToDeviceOnly()
         rebuild()
     }
 
@@ -220,7 +268,7 @@ public final class AppModel {
         }
     }
 
-    public var isReady: Bool { putio != nil && catalog != nil }
+    public var isReady: Bool { catalog != nil && isSignedIn }
 
     /// The routing for one playback (see PlaybackPlan): put.io's codec info and conversion status, the setting, and
     /// what this device can do.
@@ -231,14 +279,16 @@ public final class AppModel {
                             options: .init(preference: settings.unsupportedVideoPlayer, builtInAvailable: builtInAvailable,
                                            hardwareVP9: hardwareVP9, hardwareAV1: hardwareAV1),
                             memory: playbackEngines,
-                            mediaInfo: { id in try? await putio?.mediaInfo(fileID: id) },
+                            mediaInfo: { id in SourceID.isPutio(id) ? try? await putio?.mediaInfo(fileID: id) : nil },
                             needsConversion: { id in await conversions.needsConversion(fileID: id) })
     }
     public var releaseSearcher: any ReleaseSearching { searcher }
     /// At least one search source is set up and switched on.
     public var hasSearchSources: Bool { searcherHasSources }
-    /// Signed in to put.io. Everything else (browsing, title pages, My List, trailers) works without it.
-    public var isSignedIn: Bool { putio != nil }
+
+    /// Signed in to put.io or Plex, or connected to another source. Everything else (browsing, title pages, My List,
+    /// trailers) works without one.
+    public var isSignedIn: Bool { putio != nil || library.isConnected || registry.plexAccount != nil }
 
     /// Saves the token put.io's sign-in page returned and reads the library and free space right away, so Home and
     /// Library fill in without a relaunch.
@@ -348,7 +398,9 @@ public final class AppModel {
     /// (or always, when `force`). Returns whether it ran.
     @discardableResult
     public func refreshLibraryIfDue(force: Bool = false, now: Date = Date()) async -> Bool {
-        guard putio != nil else { return false }
+        // A video copied into (or the last one out of) the Documents folder meanwhile: On This iPhone comes or goes.
+        await registry.checkDocuments()
+        guard library.isConnected else { return false }
         let due = library.isStale(maxAge: TimeInterval(settings.libraryUpdateMinutes * 60), now: now)
         // Also when what the library reads changed (a new build, or a folder picked in Settings).
         guard force || (settings.libraryAutoUpdate && due) || library.lastUpdated == nil || library.needsRescan else { return false }
@@ -362,7 +414,8 @@ public final class AppModel {
     /// put.io for the current position of the files that matter (`LibraryIndex.positionCandidates`). Skipped when the
     /// last check was under `minInterval` seconds ago; a check already running is waited for instead.
     public func refreshContinueWatching(minInterval: TimeInterval = 0, now: Date = Date()) async {
-        guard putio != nil else { return }
+        // put.io's steps skip themselves without put.io; Up Next works for every source.
+        guard library.isConnected else { return }
         if let running = positionsCheck {
             await running.value
             return
@@ -568,9 +621,29 @@ public final class AppModel {
 
     /// Subtitle search for one video, wired to the signed-in OpenSubtitles account and the file's hash.
     /// `includePutio` false: put.io's tracks are left to the player (Apple TV shows them in its own menu).
-    public func subtitleFinder(for context: SubtitleContext, fileSize: Int64?, includePutio: Bool = true) -> SubtitleFinder {
+    /// - Parameter entry: what's playing; for another source's entry (a Jellyfin server's), that source's tracks are
+    ///   listed and its original file is hashed for OpenSubtitles.
+    public func subtitleFinder(for context: SubtitleContext, fileSize: Int64?, includePutio: Bool = true,
+                               entry: LibraryEntry? = nil) -> SubtitleFinder {
         let language = settings.subtitleLanguage ?? Locale.current.language.languageCode?.identifier ?? "en"
-        let putio = putio
+        if let entry, !entry.isPutio {
+            let source = library.source(for: entry)
+            // The source's subtitle and file URLs carry its token: nothing of them is kept in the shared URL cache.
+            let transport = URLSessionTransport(session: UncachedSession.shared)
+            let tracks = source.flatMap { source in
+                includePutio ? PutioSubtitleSource.tracks(of: source, entry: entry, fetch: { url in
+                    let data = try await HTTPRequester(service: "subtitles", transport: transport).data(URLRequest(url: url))
+                    return SubtitleText.decode(data)
+                }) : nil
+            }
+            return SubtitleFinder(context: context, service: subtitleService, putio: tracks, store: store, cache: subtitleCache,
+                                  language: language, preferredLanguage: settings.subtitleLanguage,
+                                  signedIn: openSubtitlesUser != nil, session: { [weak self] in await self?.openSubtitlesSession() },
+                                  hasher: source.flatMap { PutioSubtitleSource.hasher(of: $0, entry: entry, transport: transport) },
+                                  sourceName: source?.displayName ?? "the server")
+        }
+        // put.io's subtitles and file only for put.io's files.
+        let putio = SourceID.isPutio(context.fileID) ? putio : nil
         let hasher: (@Sendable () async -> String?)? = putio.flatMap { putio in
             guard let size = fileSize else { return nil }
             return {
@@ -590,7 +663,7 @@ public final class AppModel {
 
     /// Saves put.io's subtitles for a file on the device (offline copies play them without a connection).
     public func cachePutioSubtitles(fileID: Int64) async {
-        guard let putio, let tracks = try? await putio.subtitles(fileID: fileID) else { return }
+        guard SourceID.isPutio(fileID), let putio, let tracks = try? await putio.subtitles(fileID: fileID) else { return }
         subtitleCache.writePutioList(tracks, fileID: fileID)
         for track in tracks where subtitleCache.readPutio(fileID: fileID, key: track.key) == nil {
             if let text = try? await putio.subtitleText(fileID: fileID, key: track.key) {
@@ -667,8 +740,17 @@ public final class AppModel {
         return values
     }
 
+    /// A Jellyfin server or the Plex account was added or removed (or a Plex server hidden): only the library's sources change (nothing else is rebuilt: an
+    /// OpenSubtitles session, conversions, storage and the watchlist stay), and the library is read again at once, not
+    /// after an update that was already running for the old sources (`LibraryIndex.refresh`).
+    private func sourcesChanged() {
+        library.configure(sources: registry.sources(putio: putio), putio: putio, catalog: catalog)
+        Task { await library.refresh() }
+    }
+
     private func rebuild() {
         // Another put.io account (or none): its own list of recent plays, looked up again by the next check.
+        let putioChanged = hasBuilt && lastTokens[.putio] != tokens.read(.putio)
         if lastTokens[.putio] != tokens.read(.putio) {
             // Its own search sources too (read again once the app is ready); not at launch, when the copy kept is theirs.
             if !lastTokens.isEmpty { searchSources.forgetFile() }
@@ -689,7 +771,9 @@ public final class AppModel {
         hasRatings = ratingsService != nil
         lists.use((tokens.read(.mdblist) ?? bundledMDBListKey).map(factory.makeLists))
         rebuildSearcher()
-        library.configure(putio: putio, catalog: catalog)
+        library.configure(sources: registry.sources(putio: putio), putio: putio, catalog: catalog,
+                          putioAccountChanged: putioChanged)
+        hasBuilt = true
         storage.configure(putio: putio)
         conversions.configure(putio: putio)
         episodeAlerts.configure(catalog: catalog)

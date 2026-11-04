@@ -32,7 +32,7 @@ struct BrowseView: View {
                 }
                 let recent = app.library.recentlyAdded(kind)
                 if !recent.isEmpty {
-                    EntryRowView(title: "Recently Added to put.io", entries: recent)
+                    EntryRowView(title: "New in Your Library", entries: recent)
                 }
                 // New to Stream / New Episodes This Week (TMDB), then MyMoviz's newest.
                 if let fresh = model?.newReleases { CatalogRowView(row: fresh) }

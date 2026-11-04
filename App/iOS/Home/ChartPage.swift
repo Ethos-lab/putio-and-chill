@@ -108,7 +108,7 @@ private struct ChartListRow: View {
                             Label(String(format: "%.1f", vote), systemImage: "star.fill")
                         }
                         if let item, !app.library.matching(tmdbID: item.tmdbID).isEmpty {
-                            Label("In put.io", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good)
+                            Label("In your library", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good)
                         }
                     }
                     .font(.footnote.weight(.medium))

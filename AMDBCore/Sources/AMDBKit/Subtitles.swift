@@ -74,6 +74,80 @@ public struct PutioSubtitleSource: Sendable {
     }
 }
 
+extension PutioSubtitleSource {
+    /// Another source's subtitles (a Jellyfin server's tracks as WebVTT, Plex's external SRT files, the subtitle files
+    /// next to a WebDAV server's or a folder's video), listed like put.io's: `key` is the track's id, `source` is
+    /// "source" (`SubtitleFinder.sourceName` names it). A track's text is what the source reads itself
+    /// (`MediaSource.subtitleData`), else what `fetch` reads from its URL.
+    public static func tracks(of source: any MediaSource, entry: LibraryEntry,
+                              fetch: @escaping @Sendable (URL) async throws -> String) -> PutioSubtitleSource {
+        PutioSubtitleSource(
+            list: { try await source.subtitles(for: entry).map(Self.track) },
+            text: { key in
+                guard let track = try await source.subtitles(for: entry).first(where: { $0.id == key }) else {
+                    throw AppError.decoding(service: "subtitles", detail: "no subtitle \(key)")
+                }
+                if let data = try await source.subtitleData(track) { return SubtitleText.decode(data) }
+                return try await fetch(track.url)
+            })
+    }
+
+    static func track(_ subtitle: SourceSubtitle) -> PutioSubtitle {
+        let code = subtitle.language.map(LanguageMatcher.normalize)
+        let language = code.flatMap { Locale.current.localizedString(forLanguageCode: $0) } ?? subtitle.language
+        var name = subtitle.title
+        if subtitle.isSDH { name += " (SDH)" }
+        if subtitle.isForced { name += " (forced)" }
+        return PutioSubtitle(key: subtitle.id, language: language ?? name, languageCode: subtitle.language, name: name,
+                             source: "source")
+    }
+
+    /// The OpenSubtitles hash of another source's original file (nil without its size: the hash needs it). Read with
+    /// two range requests carrying the source's headers for the built-in player (a WebDAV server's sign-in), or from
+    /// disk for a file on this device (a folder's, with its access held meanwhile).
+    public static func hasher(of source: any MediaSource, entry: LibraryEntry,
+                              transport: any HTTPTransport) -> (@Sendable () async -> String?)? {
+        guard let size = entry.file.size, size > 0 else { return nil }
+        let service: String = if case .webdav = source.key { "webdav" } else { "putio" }
+        return {
+            // Only the file itself hashes (a source may serve a transcode instead, e.g. Plex over its relay).
+            guard let playback = try? await source.playback(for: entry, prefer: .original), playback.kind == .original else {
+                return nil
+            }
+            if playback.url.isFileURL {
+                let held = await source.beginAccess()
+                defer { held?.end() }
+                return try? OpenSubtitlesHash.compute(fileAt: playback.url)
+            }
+            return try? await OpenSubtitlesHash.compute(url: playback.url, size: playback.fileSize ?? size, transport: transport,
+                                                        headers: playback.builtInHeaders,
+                                                        service: service)
+        }
+    }
+}
+
+/// A subtitle file's bytes as text. UTF-8 when they are; otherwise the likeliest of the legacy encodings subtitle
+/// files are still found in (Windows Arabic/Persian, Cyrillic and Western: windows-1256, -1251, -1252), and Latin-1
+/// as the last resort (it reads any bytes).
+public enum SubtitleText {
+    public static func decode(_ data: Data) -> String {
+        if let utf8 = String(data: data, encoding: .utf8) { return utf8 }
+        var converted: NSString?
+        var lossy: ObjCBool = false
+        let found = NSString.stringEncoding(for: data, encodingOptions: [
+            .suggestedEncodingsKey: likely.map { NSNumber(value: $0.rawValue) },
+            .useOnlySuggestedEncodingsKey: true,
+            .allowLossyKey: false,
+        ], convertedString: &converted, usedLossyConversion: &lossy)
+        if found != 0, let converted { return converted as String }
+        return String(data: data, encoding: .isoLatin1) ?? ""
+    }
+
+    static let windowsArabic = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+        CFStringEncoding(CFStringEncodings.windowsArabic.rawValue)))
+    static let likely: [String.Encoding] = [windowsArabic, .windowsCP1251, .windowsCP1252]
+}
+
 /// Subtitle files on disk (nil directory = memory only, for tests). OpenSubtitles files are kept so re-watching never
 /// spends another download; put.io tracks so offline copies keep their subtitles.
 public final class SubtitleFileCache: @unchecked Sendable {
@@ -141,6 +215,8 @@ public final class SubtitleFinder {
     /// OpenSubtitles search is set up (API key present).
     public var canSearch: Bool { service != nil }
     public var isShowing: Bool { track != nil }
+    /// Where `putioTracks` come from: "put.io", or another source's name (a Jellyfin server's).
+    public let sourceName: String
 
     @ObservationIgnored private let service: (any SubtitleService)?
     @ObservationIgnored private let putio: PutioSubtitleSource?
@@ -155,8 +231,9 @@ public final class SubtitleFinder {
     public init(context: SubtitleContext, service: (any SubtitleService)?, putio: PutioSubtitleSource? = nil, store: LocalStore,
                 cache: SubtitleFileCache, language: String, preferredLanguage: String? = nil, signedIn: Bool = false,
                 session: @escaping @MainActor () async -> OpenSubtitlesLogin? = { nil },
-                hasher: (@Sendable () async -> String?)? = nil) {
+                hasher: (@Sendable () async -> String?)? = nil, sourceName: String = "put.io") {
         self.context = context
+        self.sourceName = sourceName
         self.service = service
         self.putio = putio
         self.store = store
@@ -211,7 +288,7 @@ public final class SubtitleFinder {
         message = nil
         defer { loadingPutioKey = nil }
         guard let text = await putioText(putioTrack.key), !SubtitleParser.parse(text).cues.isEmpty else {
-            message = "Couldn't load that subtitle from put.io."
+            message = "Couldn't load that subtitle from \(sourceName)."
             return
         }
         let picked = Self.choice(for: putioTrack, offset: choice?.putioKey == putioTrack.key ? choice?.offset ?? 0 : 0)

@@ -36,7 +36,7 @@ struct LibraryLoadingRow: View {
 
     private var note: String {
         let pending = app.library.pendingMatches
-        return pending > 0 ? "Matching \(pending) title\(pending == 1 ? "" : "s")…" : "Reading your put.io…"
+        return pending > 0 ? "Matching \(pending) title\(pending == 1 ? "" : "s")…" : "Updating your library…"
     }
 
     /// First load: nothing to show yet and put.io hasn't been read (or is being read / matched right now).

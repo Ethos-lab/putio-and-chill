@@ -11,6 +11,7 @@ struct TVSettingsView: View {
     ]
 
     @Environment(AppModel.self) private var app
+    @Environment(TVRouter.self) private var router
     @State private var draft = AppSettings.defaults
     @State private var loaded = false
     @State private var username: String?
@@ -32,6 +33,9 @@ struct TVSettingsView: View {
                 .frame(width: 520)
                 .focusSection()
             List {
+                Section {
+                    link("Sources", "externaldrive.connected.to.line.below.fill", .purple, value: mediaSourcesSummary) { TVSourcesView() }
+                }
                 Section {
                     link("Playback", "play.rectangle.fill", .blue, value: draft.autoPlayNextEpisode ? "Auto-play on" : "Auto-play off") { playbackPage }
                     link("Subtitles", "captions.bubble.fill", .orange, value: subtitlesSummary) { subtitlesPage }
@@ -61,6 +65,9 @@ struct TVSettingsView: View {
         .tvPageBackground()
         .task {
             if !loaded { draft = app.settings; loaded = true }
+        }
+        // Again after signing in to put.io from here (a Jellyfin server alone doesn't change it).
+        .task(id: app.putio != nil) {
             username = try? await app.putio?.accountInfo().username
             await app.storage.refresh()
         }
@@ -75,7 +82,48 @@ struct TVSettingsView: View {
 
     // MARK: Hub
 
-    private var accountPanel: some View {
+    /// The put.io account (who, how much space, sign out), or, with only other sources (Jellyfin, Plex, WebDAV), who's
+    /// connected and a way to add put.io.
+    @ViewBuilder private var accountPanel: some View {
+        if app.putio != nil {
+            signedInPanel
+        } else {
+            sourcesPanel
+        }
+    }
+
+    /// Signed in with Jellyfin only: who's connected, and put.io as an option.
+    private var sourcesPanel: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            Image(systemName: "externaldrive.connected.to.line.below.fill")
+                .font(.system(size: 60, weight: .semibold))
+                .frame(width: 150, height: 150)
+                .background(.white.opacity(0.12), in: Circle())
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Your library").font(.system(size: 44, weight: .bold)).lineLimit(1)
+                Text(app.registry.servers.map(\.name).joined(separator: ", ")).font(.system(size: 24))
+                    .foregroundStyle(TVMetrics.secondaryText).lineLimit(3)
+            }
+            NavigationLink {
+                TVSourcesView()
+                    .modifier(TVBackGoesUp())
+                    .frame(maxWidth: 1300)
+                    .frame(maxWidth: .infinity)
+                    .tvPageBackground()
+                    .navigationTitle("Sources")
+            } label: { Label("Sources", systemImage: "externaldrive.connected.to.line.below.fill") }
+                .tvPill()
+                .accessibilityIdentifier("sources-panel-link")
+            Button { router.showSignIn = true } label: { Label("Sign In to put.io", systemImage: "person.crop.circle.badge.checkmark") }
+                .tvPill()
+                .accessibilityIdentifier("sign-in")
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 36, style: .continuous).fill(.white.opacity(0.06)))
+    }
+
+    private var signedInPanel: some View {
         let name = username ?? "put.io"
         return VStack(alignment: .leading, spacing: 26) {
             Text(String(name.prefix(1)).uppercased())
@@ -143,6 +191,12 @@ struct TVSettingsView: View {
         return draft.smartGet.maxSizeGB.map { "\(quality) · ≤ \(Int($0)) GB" } ?? quality
     }
 
+    private var mediaSourcesSummary: String {
+        let count = (app.putio != nil ? 1 : 0) + app.registry.servers.count + app.registry.plexServers.filter { !$0.isHidden }.count
+            + app.registry.webdavServers.count
+        return count == 0 ? "None connected" : count == 1 ? "1 connected" : "\(count) connected"
+    }
+
     private var servicesSummary: String {
         let count = [app.catalog != nil, app.hasRatings, app.hasSubtitleSearch, app.imdbWatchlist.isConnected].filter { $0 }.count
         return "\(count) connected"
@@ -167,11 +221,11 @@ struct TVSettingsView: View {
             }
             Section {
                 TVChoice(title: "Player for unsupported videos", selection: $draft.unsupportedVideoPlayer,
-                         options: [("Built-in (recommended)", UnsupportedVideoPlayer.builtIn), ("Convert with put.io", .convert)])
+                         options: [("Built-in (recommended)", UnsupportedVideoPlayer.builtIn), ("Convert (put.io or the server)", .convert)])
             } footer: {
                 Text("Some videos (older formats like XviD or MPEG-2, or DTS and TrueHD sound) don't play in Apple's player. "
-                     + "Built-in plays the original file right away; put.io converts it only if that fails too. Convert with put.io "
-                     + "waits for put.io to make an MP4 first, which can take a while.")
+                     + "Built-in plays the original file right away; it converts it only if that fails too. Convert "
+                     + "has put.io make an MP4 first (which can take a while), or a Jellyfin server convert it while streaming.")
             }
         }
     }
@@ -258,7 +312,7 @@ struct TVSettingsView: View {
             Section {
                 Toggle("Update automatically", isOn: $draft.libraryAutoUpdate)
                 if draft.libraryAutoUpdate {
-                    TVChoice(title: "Check put.io every", selection: $draft.libraryUpdateMinutes,
+                    TVChoice(title: "Check for new videos every", selection: $draft.libraryUpdateMinutes,
                              options: [("15 minutes", 15), ("30 minutes", 30), ("Hour", 60), ("6 hours", 360), ("Day", 1440)])
                 }
                 Button {
@@ -267,7 +321,7 @@ struct TVSettingsView: View {
                         let before = app.library.entries.count
                         await app.refreshLibraryIfDue(force: true)
                         let difference = app.library.entries.count - before
-                        libraryStatus = app.library.lastError != nil ? "Couldn't reach put.io"
+                        libraryStatus = app.library.lastError != nil ? "Couldn't update your library"
                             : difference > 0 ? "Updated · \(difference) new" : "Up to date"
                     }
                 } label: {
@@ -277,11 +331,14 @@ struct TVSettingsView: View {
                 }
                 .disabled(app.library.isRefreshing)
             }
-            Section {
-                TVChoice(title: "Delete finished movies", selection: $draft.autoCleanDays,
-                         options: [("Never", Int?.none), ("After 7 days", 7), ("After 30 days", 30), ("After 90 days", 90)])
-            } footer: {
-                Text("Only movies you watched to the end in Putio & Chill are offered for deletion, never shows or unwatched files; Library → Clean Up asks first.")
+            // put.io only: nothing is ever deleted from another source.
+            if app.putio != nil {
+                Section {
+                    TVChoice(title: "Delete finished movies", selection: $draft.autoCleanDays,
+                             options: [("Never", Int?.none), ("After 7 days", 7), ("After 30 days", 30), ("After 90 days", 90)])
+                } footer: {
+                    Text("Only movies you watched to the end in Putio & Chill are offered for deletion, never shows or unwatched files; Library → Clean Up asks first.")
+                }
             }
         }
     }
@@ -295,11 +352,13 @@ struct TVSettingsView: View {
                 } label: {
                     LabeledContent("Movies", value: draft.moviesFolder?.path ?? FolderLayout.defaultMoviesPath.joined(separator: "/"))
                 }
+                .disabled(app.putio == nil)
                 NavigationLink {
                     TVFolderPicker(title: "TV Folder", defaultPath: FolderLayout.defaultTVPath.joined(separator: "/"), selection: $draft.tvFolder)
                 } label: {
                     LabeledContent("TV shows", value: draft.tvFolder?.path ?? FolderLayout.defaultTVPath.joined(separator: "/"))
                 }
+                .disabled(app.putio == nil)
                 Toggle("Season folders", isOn: $draft.seasonFolders)
                 NavigationLink("Organize Library…") { TVOrganizeView().modifier(TVBackGoesUp()) }
                     .disabled(app.library.entries.isEmpty)

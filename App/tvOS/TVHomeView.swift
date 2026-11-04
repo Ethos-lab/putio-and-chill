@@ -16,7 +16,7 @@ struct TVHomeView: View {
                     TVHeroCarousel(items: hero)
                 }
                 if LibraryLoadingRow.isShowing(app.library) {
-                    LibraryLoadingRow(title: "Your put.io", cardSize: TVMetrics.wide, gutter: TVMetrics.edge,
+                    LibraryLoadingRow(title: "Your library", cardSize: TVMetrics.wide, gutter: TVMetrics.edge,
                                       titleFont: .system(size: 30, weight: .semibold))
                 } else if !app.library.continueWatchingCards.isEmpty {
                     TVContinueWatchingShelf(cards: app.library.continueWatchingCards)
@@ -49,7 +49,7 @@ struct TVHomeView: View {
                     }
                 }
                 if !app.library.recentlyAdded.isEmpty {
-                    TVEntryShelf(title: "Recently Added to put.io", entries: app.library.recentlyAdded)
+                    TVEntryShelf(title: "Recently Added to Your Library", entries: app.library.recentlyAdded)
                 }
                 if !app.imdbWatchlist.items.isEmpty {
                     TVShelf(title: "IMDb Watchlist") {
@@ -147,7 +147,7 @@ struct TVBrowseView: View {
                 }
                 let recent = app.library.recentlyAdded(kind)
                 if !recent.isEmpty {
-                    TVEntryShelf(title: "Recently Added to put.io", entries: recent)
+                    TVEntryShelf(title: "Recently Added to Your Library", entries: recent)
                 }
                 // New to Stream / New Episodes This Week (TMDB), then MyMoviz's newest.
                 if let fresh = model?.newReleases { TVCatalogShelf(row: fresh) }

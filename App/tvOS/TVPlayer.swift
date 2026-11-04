@@ -62,8 +62,14 @@ final class TVPlaybackCoordinator {
     private var builtIn: PlayerEngine?
     private let builtInChrome = TVBuiltInChrome()
     private var builtInTicker: Task<Void, Never>?
-    /// Which player to try next when one fails.
+    /// Which player to try next when one fails (put.io's videos).
     private let plan: PlaybackPlan?
+    /// Another source's video (a Jellyfin server's): where it streams from, and what plays it now.
+    private let source: (any MediaSource)?
+    private var sourceStep: SourceStep?
+    /// The source heard playback started; paused since (the next play is a resume).
+    private var begun = false
+    private var paused = false
     private var routingTask: Task<Void, Never>?
     private var endHandled = false
     private var timeObserver: Any?
@@ -106,7 +112,7 @@ final class TVPlaybackCoordinator {
     init(request: TVPlayRequest, app: AppModel) {
         self.request = request
         self.app = app
-        if let putio = app.putio {
+        if request.entry.isPutio, let putio = app.putio {
             // With the entry, a file the library doesn't have yet (played from Files, a new transfer) still shows in
             // Continue Watching as soon as it's been watched a little.
             session = PlaybackSession(fileID: request.entry.id, resumeFrom: request.resumeFrom, putio: putio,
@@ -114,12 +120,21 @@ final class TVPlaybackCoordinator {
             // Subtitles stay out of the stream: ours draws them, so style and timing apply to all of them.
             player = AVPlayer(url: putio.hlsURL(fileID: request.entry.id, subtitles: false))
             plan = BuiltInPlayer.plan(fileID: request.entry.id, app: app)
+            source = nil
+        } else if !request.entry.isPutio, let source = app.library.source(for: request.entry) {
+            // Another source: its stream is asked for when playback starts (see startFromSource).
+            session = PlaybackSession(fileID: request.entry.id, resumeFrom: request.resumeFrom, source: source,
+                                      entry: request.entry, library: app.library, store: app.store, watchLog: app.watchLog)
+            player = AVPlayer()
+            plan = nil
+            self.source = source
         } else {
             session = nil
             player = AVPlayer()
             plan = nil
+            source = nil
         }
-        finder = app.subtitleFinder(for: request.subtitleContext, fileSize: request.entry.file.size)
+        finder = app.subtitleFinder(for: request.subtitleContext, fileSize: request.entry.file.size, entry: request.entry)
         line.style = app.settings.subtitleStyle
         if let match = request.entry.match, match.mediaType == .tv, let season = match.season, let episode = match.episode {
             Task { [weak self, app] in
@@ -173,6 +188,15 @@ final class TVPlaybackCoordinator {
             guard let self, !self.finished else { return }
             let seconds = fresh ?? self.request.resumeFrom
             self.session?.startedAt(seconds)
+            if let source = self.source {
+                await self.startFromSource(source, at: seconds)
+                return
+            }
+            if !self.request.entry.isPutio {
+                // Its server isn't connected (or nothing is): nothing to play.
+                self.cantPlay()
+                return
+            }
             let step = await self.plan?.firstStep() ?? .play(.apple)
             BuiltInPlayer.log.notice("file \(id): first \(String(describing: step)) (TV)")
             if step == .play(.builtIn), await self.switchToBuiltIn(at: Double(seconds)) {
@@ -190,8 +214,11 @@ final class TVPlaybackCoordinator {
             let playing = change.newValue == .playing
             guard paused || playing else { return }
             Task { @MainActor in
-                if paused { self?.saveProgress() }
-                if playing { self?.resumedAfterSleepTimer() }
+                if paused { self?.pausedNow() }
+                if playing {
+                    self?.resumedAfterSleepTimer()
+                    self?.resumedNow()
+                }
             }
         }
         // put.io's tracks, then the saved pick or the preferred language from Settings.
@@ -230,7 +257,7 @@ final class TVPlaybackCoordinator {
         }
         rebuildMenus()
         // A video put.io has to convert first (the last resort): a card shows how far, then it plays.
-        if let content = controller.contentOverlayView, app.putio != nil {
+        if let content = controller.contentOverlayView, request.entry.isPutio, app.putio != nil {
             let card = UIHostingController(rootView: TVConversionOverlay(conversions: app.conversions, fileID: request.entry.id))
             card.view.backgroundColor = .clear
             card.view.isUserInteractionEnabled = false
@@ -246,22 +273,117 @@ final class TVPlaybackCoordinator {
 
     /// Apple's player has up to 20 s to get going (60 s when put.io doesn't say the format needs converting). If it
     /// fails, the next player: the built-in one on the original file, then put.io's conversion, the last resort.
+    /// Another source's video: its transcode next.
     private func watchApplesPlayer() async {
-        guard let plan, builtIn == nil else { return }
+        guard plan != nil || source != nil, builtIn == nil else { return }
         for second in 1...60 {
             try? await Task.sleep(for: .seconds(1))
             guard !finished, builtIn == nil else { return }
             if player.currentItem?.status == .readyToPlay, await applesPlayerDecodes() {
-                plan.succeeded(.apple)
+                plan?.succeeded(.apple)
                 BuiltInPlayer.log.notice("file \(self.request.entry.id): playing with apple (TV)")
+                await beginSession()
                 return
             }
             let failed = player.currentItem?.status == .failed || (player.currentItem?.status == .readyToPlay)
-            let stuck = second == 20 ? await app.conversions.needsConversion(fileID: request.entry.id) : false
+            let stuck = second == 20 && plan != nil ? await app.conversions.needsConversion(fileID: request.entry.id) : false
             if failed || stuck || second == 60 { break }
         }
         guard !finished else { return }
-        await moveOn(after: .apple)
+        if let sourceStep { await sourceFailed(sourceStep) } else { await moveOn(after: .apple) }
+    }
+
+    // MARK: Another source
+
+    /// Another source's video: the original file in Apple's player or the built-in one, or the server's transcode
+    /// where neither plays it (see `SourceRoute`); whichever the source gives a stream for first.
+    private func startFromSource(_ source: any MediaSource, at seconds: Int) async {
+        let builtInAvailable = BuiltInPlayer.isAvailable
+        var step = SourceRoute.first(applePlays: SourceRoute.applePlays(request.entry.source), canTranscode: source.canTranscode,
+                                     preference: app.settings.unsupportedVideoPlayer, builtInAvailable: builtInAvailable,
+                                     appleNeedsCredentials: source.applePlayerNeedsCredentials)
+        BuiltInPlayer.log.notice("file \(self.request.entry.id): first \(String(describing: step)) from \(source.displayName, privacy: .public) (TV)")
+        while let preference = step.preference, !finished {
+            if let playback = try? await source.playback(for: request.entry, prefer: preference), !finished {
+                step = step.served(as: playback.kind)
+                if step == .original(.builtIn) {
+                    if showBuiltIn(url: playback.url, refreshURL: playback.refresh, headers: playback.builtInHeaders, at: Double(seconds)) {
+                        sourceStep = step
+                        startSeconds = seconds
+                        atStart = true
+                        return
+                    }
+                } else {
+                    sourceStep = step
+                    replaceItem(with: playback.url)
+                    start(at: seconds)
+                    await watchApplesPlayer()
+                    return
+                }
+            }
+            step = SourceRoute.after(failed: step, canTranscode: source.canTranscode, builtInAvailable: builtInAvailable)
+        }
+        if !finished { cantPlay() }
+    }
+
+    /// Nothing gives a stream (the server isn't connected, or won't play it): says so, then closes.
+    private func cantPlay() {
+        guard !finished else { return }
+        BuiltInPlayer.log.notice("file \(self.request.entry.id): can't play (TV)")
+        let alert = UIAlertController(title: nil, message: "Can't play this right now. Check the server in Settings → Sources.",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in self?.close() })
+        Task { [weak self] in
+            guard let self else { return }
+            // The player's screen may not be up yet.
+            for _ in 0..<20 where self.host.viewIfLoaded?.window == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            guard !self.finished else { return }
+            if self.host.viewIfLoaded?.window != nil { self.host.present(alert, animated: true) } else { self.close() }
+        }
+    }
+
+    /// The original file didn't play: once more as the server's transcode in Apple's player, or, for a source without
+    /// one (WebDAV), Apple's player failing goes to the built-in one; then nothing.
+    private func sourceFailed(_ failed: SourceStep) async {
+        guard let source, !finished else { return }
+        let builtInAvailable = BuiltInPlayer.isAvailable
+        let next = SourceRoute.after(failed: failed, canTranscode: source.canTranscode, builtInAvailable: builtInAvailable)
+        BuiltInPlayer.log.notice("file \(self.request.entry.id): \(String(describing: failed)) failed, next \(String(describing: next)) (TV)")
+        let playback: SourcePlayback? = if let preference = next.preference {
+            try? await source.playback(for: request.entry, prefer: preference)
+        } else {
+            nil
+        }
+        guard let playback, !finished else {
+            sourceStep = .fail
+            // The built-in player says so on its own screen; Apple's (its transcode failed too) gets the message.
+            if builtIn != nil {
+                builtInChrome.message = SourceRoute.failureMessage(canTranscode: source.canTranscode, builtInAvailable: builtInAvailable)
+            } else {
+                cantPlay()
+            }
+            return
+        }
+        let step = next.served(as: playback.kind)
+        if step == .original(.builtIn) {
+            if showBuiltIn(url: playback.url, refreshURL: playback.refresh, headers: playback.builtInHeaders, at: resumePoint) {
+                sourceStep = step
+            } else {
+                sourceStep = .fail
+                cantPlay()
+            }
+            return
+        }
+        sourceStep = step == .hls ? .hls : .original(.apple)
+        switchToApple(url: playback.url)
+        await watchApplesPlayer()
+    }
+
+    /// The source hears playback started (once, when a player is ready).
+    private func beginSession() async {
+        guard let session, !begun else { return }
+        begun = true
+        await session.begin(seconds: resumePoint)
     }
 
     /// "Ready to play" can also mean a video AVFoundation opens but can't decode (a black picture).
@@ -307,13 +429,19 @@ final class TVPlaybackCoordinator {
     private func switchToBuiltIn(at seconds: Double) async -> Bool {
         guard let putio = app.putio else { return false }
         let fileID = request.entry.id
-        guard let original = try? await putio.originalURL(fileID: fileID), !finished,
-              let backend = BuiltInPlayer.backend(url: original, audioLanguage: app.settings.audioLanguage,
-                                                  refreshURL: { try? await putio.originalURL(fileID: fileID) }) else { return false }
+        guard let original = try? await putio.originalURL(fileID: fileID), !finished else { return false }
+        return showBuiltIn(url: original, refreshURL: { try? await putio.originalURL(fileID: fileID) }, at: seconds)
+    }
+
+    /// The built-in player takes over the screen on `url` (an original file), from `seconds`.
+    private func showBuiltIn(url: URL, refreshURL: (() async -> URL?)?, headers: [String: String] = [:], at seconds: Double) -> Bool {
+        guard let backend = BuiltInPlayer.backend(url: url, audioLanguage: app.settings.audioLanguage,
+                                                  refreshURL: refreshURL, headers: headers) else { return false }
         player.pause()
         player.replaceCurrentItem(with: nil)
         let engine = PlayerEngine(backend: backend)
-        engine.onPause = { [weak self] in self?.saveProgress() }
+        engine.onPause = { [weak self] in self?.pausedNow() }
+        engine.onPlay = { [weak self] in self?.resumedNow() }
         engine.enableNowPlaying(title: request.title)
         builtIn = engine
         builtInChrome.message = nil
@@ -339,16 +467,21 @@ final class TVPlaybackCoordinator {
         shownActions = []
         if let controller { host.show(controller) }
         if let url {
-            let item = AVPlayerItem(url: url)
-            let metadata = AVMutableMetadataItem()
-            metadata.identifier = .commonIdentifierTitle
-            metadata.value = request.title as NSString
-            item.externalMetadata = [metadata]
-            player.replaceCurrentItem(with: item)
+            replaceItem(with: url)
             start(at: resumeAt)
-            Task { await loadStreamCaptions() }
         }
         rebuildMenus()
+    }
+
+    /// Apple's player on `url` (with the title for its info panel), and the captions in that stream.
+    private func replaceItem(with url: URL) {
+        let item = AVPlayerItem(url: url)
+        let metadata = AVMutableMetadataItem()
+        metadata.identifier = .commonIdentifierTitle
+        metadata.value = request.title as NSString
+        item.externalMetadata = [metadata]
+        player.replaceCurrentItem(with: item)
+        Task { await loadStreamCaptions() }
     }
 
     /// The built-in player's clock drives subtitles, Next Episode, the sleep timer and saving; a failure moves on.
@@ -363,6 +496,7 @@ final class TVPlaybackCoordinator {
                     remembered = true
                     plan?.succeeded(.builtIn)
                     BuiltInPlayer.log.notice("file \(self.request.entry.id): playing with builtIn (TV)")
+                    await beginSession()
                 }
                 // Going from paused to playing (the engine reports the pause a moment after it's asked for, so only
                 // the change counts): the user went on after the sleep timer stopped it.
@@ -378,7 +512,12 @@ final class TVPlaybackCoordinator {
                 waited += 1
             }
             if engine.status.isFailed || waited >= 240 {
-                await moveOn(after: .builtIn)
+                // In a task of its own: this one is cancelled once the player switches, and the next player's watch
+                // (which sleeps) would end at once inside it.
+                routingTask = Task { [weak self] in
+                    guard let self else { return }
+                    if let sourceStep = self.sourceStep { await self.sourceFailed(sourceStep) } else { await self.moveOn(after: .builtIn) }
+                }
                 return
             }
         }
@@ -471,8 +610,9 @@ final class TVPlaybackCoordinator {
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         pauseObservation?.invalidate()
         player.pause()
-        saveProgress()
         builtIn?.onPause = nil
+        builtIn?.onPlay = nil
+        closeProgress()
         builtIn?.tearDown()
         controller = nil
     }
@@ -486,6 +626,34 @@ final class TVPlaybackCoordinator {
         BackgroundSave.run("Save playback position") {
             await session.finish(seconds: position, duration: duration)
         }
+    }
+
+    /// The last save as the player closes (another source also hears playback stopped).
+    private func closeProgress() {
+        let position = currentSeconds
+        let duration = currentDuration
+        guard let session, position.isFinite else { return }
+        // Another source always hears playback stopped once it started (even right after a switch to the server's
+        // transcode, or on the error screen); put.io only saves a position that's been reached.
+        let sourceBegun = !request.entry.isPutio && begun
+        guard sourceBegun || (atStart && position > 0) else { return }
+        let closeAt = sourceBegun ? max(position, Double(startSeconds)) : position
+        BackgroundSave.run("Save playback position") {
+            await session.close(seconds: closeAt, duration: duration)
+        }
+    }
+
+    private func pausedNow() {
+        paused = true
+        saveProgress()
+    }
+
+    /// Playing again after a pause: another source hears it isn't paused anymore.
+    private func resumedNow() {
+        guard paused, begun, !finished, let session else { return }
+        paused = false
+        let position = currentSeconds, duration = currentDuration
+        Task { await session.resumed(seconds: position, duration: duration) }
     }
 
     // MARK: Next episode (Netflix-style)
@@ -512,7 +680,9 @@ final class TVPlaybackCoordinator {
         guard var next = nextUp, !finished else { return }
         if !next.isInPutio, gettingTask == nil { next = next.resolved(in: app.library); nextUp = next }
         var actions: [TVMenuItem] = []
-        let show = (inCredits && !creditsDismissed) || atEnd || gettingStatus != nil || gettingFailed
+        // Not in the library and no put.io to get it with (only other sources): nothing to offer.
+        let show = ((inCredits && !creditsDismissed) || atEnd || gettingStatus != nil || gettingFailed)
+            && (next.isInPutio || app.putio != nil)
         if show {
             if next.isInPutio {
                 var title = "Next Episode"
@@ -764,7 +934,7 @@ final class TVPlaybackCoordinator {
         })
 
         if !finder.putioTracks.isEmpty {
-            items.append(.header("From put.io"))
+            items.append(.header("From \(finder.sourceName)"))
             for track in finder.putioTracks {
                 let showing = finder.isShowing && finder.choice?.putioKey == track.key
                 items.append(TVMenuItem(title: Self.title(track), isOn: showing) { [weak self] in
@@ -901,7 +1071,7 @@ final class TVPlaybackCoordinator {
 
     static func title(_ track: PutioSubtitle) -> String {
         let language = track.language ?? track.languageCode?.uppercased() ?? "Subtitle"
-        let source = switch track.source { case "mkv": "in the file"; case "folder": "next to the file"; default: track.name }
+        let source = switch track.source { case "mkv": "in the file"; case "folder": "next to the file"; case "source": track.name == track.language ? nil : track.name; default: track.name }
         return [language, source].compactMap { $0 }.joined(separator: " · ")
     }
 

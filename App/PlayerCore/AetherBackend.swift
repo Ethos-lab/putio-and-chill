@@ -18,6 +18,8 @@ final class AetherBackend: NSObject, PlayerBackend {
     private let audioLanguage: String?
     /// A fresh download link when put.io's has expired (nil for a file on this device).
     private let refreshURL: (() async -> URL?)?
+    /// Sent with every request for the file (a signed-in WebDAV server's `Authorization`).
+    private let headers: [String: String]
     private weak var engine: PlayerEngine?
     private var subscriptions: Set<AnyCancellable> = []
     private var loadTask: Task<Void, Never>?
@@ -31,10 +33,11 @@ final class AetherBackend: NSObject, PlayerBackend {
         set { player?.volume = newValue }
     }
 
-    init(url: URL, audioLanguage: String?, refreshURL: (() async -> URL?)?) {
+    init(url: URL, audioLanguage: String?, refreshURL: (() async -> URL?)?, headers: [String: String] = [:]) {
         self.url = url
         self.audioLanguage = audioLanguage
         self.refreshURL = refreshURL
+        self.headers = headers
         player = try? AetherEngine()
         super.init()
         surface.backgroundColor = .black
@@ -138,6 +141,7 @@ final class AetherBackend: NSObject, PlayerBackend {
     private func load(at seconds: Double, rate: Float, player: AetherEngine) async {
         var options = LoadOptions()
         if let audioLanguage { options.preferredAudioLanguages = [audioLanguage] }
+        options.httpHeaders = headers
         // The app's sessions own the audio session (category set at launch); activate it for the software path.
         try? AVAudioSession.sharedInstance().setActive(true)
         do {

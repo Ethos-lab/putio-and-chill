@@ -30,10 +30,16 @@ import Testing
         return putio
     }
 
-    @Test func readsMoviesTVSeriesAndLooseTopLevelVideos() async throws {
-        let putio = Self.world()
+    /// The walk (nonisolated) with the folders it reported, collected off the main actor.
+    nonisolated static func walkCollectingFolders(_ putio: FakePutio) async throws -> ([LibraryIndex.FoundVideo], [PutioFile]) {
         var folders: [PutioFile] = []
         let found = try await LibraryIndex.walk(putio, maxFolders: 2000) { folders.append($0) }
+        return (found, folders)
+    }
+
+    @Test func readsMoviesTVSeriesAndLooseTopLevelVideos() async throws {
+        let putio = Self.world()
+        let (found, folders) = try await Self.walkCollectingFolders(putio)
         #expect(Set(found.map(\.file.id)) == [1, 111, 221], "not Downloads, AMDB or Media; not Subs")
         #expect(found.first { $0.file.id == 221 }?.folder == "Season 2")
         // Other top-level folders are known (Movies / TV Series are found by name) but not opened.

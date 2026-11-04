@@ -19,6 +19,17 @@ struct LibraryView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var filter: LibraryFilter = .all
 
+    /// Shown when the library is empty and not loading; names the Jellyfin server that failed, if one did.
+    private var emptyMessage: String {
+        let library = app.library
+        guard library.lastError != nil || !library.sourceErrors.isEmpty else { return "Nothing here yet." }
+        if library.lastError == nil,
+           let failed = library.sources.first(where: { library.sourceErrors[$0.key] != nil }) {
+            return "Couldn't reach \(failed.displayName). Pull to retry."
+        }
+        return "Couldn't update your library. Pull to retry."
+    }
+
     var body: some View {
         let cards = LibraryCard.cards(from: app.library.entries, filter: filter)
         let width = Metrics.poster(sizeClass)
@@ -29,9 +40,11 @@ struct LibraryView: View {
                     LibraryFreshness()
                 }
                 if !app.isSignedIn {
-                    SignInCard(title: "Your put.io library",
-                               message: "Sign in with put.io to see the movies and shows in your account, play them, manage your files and download videos to watch offline. My List works without an account.")
-                } else {
+                    SignInCard(title: "Your library",
+                               message: "Sign in with put.io or add a Jellyfin server to see your movies and shows here and play them. With put.io you can also manage your files and download videos to watch offline. My List works without an account.",
+                               offersJellyfin: true)
+                } else if app.putio != nil {
+                    // put.io's space and files (a Jellyfin server alone has neither here).
                     HStack(alignment: .center, spacing: 16) {
                         StorageMeter()
                         Spacer(minLength: 0)
@@ -40,8 +53,8 @@ struct LibraryView: View {
                             .accessibilityLabel("Files: browse and manage all of put.io")
                     }
                 }
-                // Offline copies play through put.io (resume, subtitles), so they show while signed in.
-                if app.isSignedIn, !app.downloads.records.isEmpty {
+                // Offline copies play through put.io (resume, subtitles), so they show while signed in to put.io.
+                if app.putio != nil, !app.downloads.records.isEmpty {
                     HStack {
                         Text("On this device").font(.title3.weight(.semibold))
                         Spacer()
@@ -86,9 +99,9 @@ struct LibraryView: View {
                     .frame(maxWidth: 420)
                     if cards.isEmpty {
                         if app.library.isRefreshing {
-                            ProgressView("Reading your put.io…").frame(maxWidth: .infinity).padding(.top, 40)
+                            ProgressView("Updating your library…").frame(maxWidth: .infinity).padding(.top, 40)
                         } else {
-                            Text(app.library.lastError == nil ? "Nothing here yet." : "Couldn't read your put.io files. Pull to retry.")
+                            Text(emptyMessage)
                                 .foregroundStyle(.secondary).padding(.top, 40)
                         }
                     }
@@ -129,6 +142,8 @@ private struct LibraryCardView: View {
         }
     }
 
+    private var putioEntries: [LibraryEntry] { entries.filter(\.isPutio) }
+
     var body: some View {
         content
             .contextMenu {
@@ -142,15 +157,17 @@ private struct LibraryCardView: View {
                 Button { router.fixMatch = .entries(entries) } label: {
                     Label("Fix Match…", systemImage: "wand.and.stars")
                 }
-                Button(role: .destructive) { confirmDelete = true } label: {
-                    Label(entries.count > 1 ? "Delete \(entries.count) episodes from put.io" : "Delete from put.io", systemImage: "trash")
+                if !putioEntries.isEmpty {
+                    Button(role: .destructive) { confirmDelete = true } label: {
+                        Label(putioEntries.count > 1 ? "Delete \(putioEntries.count) episodes from put.io" : "Delete from put.io", systemImage: "trash")
+                    }
                 }
             }
             .confirmationDialog("Delete from put.io?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
                     Task {
                         do {
-                            try await app.library.delete(entries)
+                            try await app.library.delete(putioEntries)
                             await app.storage.refresh()
                         } catch {
                             withAnimation { router.toast = "Couldn't delete from put.io. Check your connection and try again." }
@@ -158,7 +175,7 @@ private struct LibraryCardView: View {
                     }
                 }
             } message: {
-                Text("This removes \(entries.count == 1 ? "the file" : "\(entries.count) files") from your put.io account. It can't be undone in Putio & Chill.")
+                Text("This removes \(putioEntries.count == 1 ? "the file" : "\(putioEntries.count) files") from your put.io account. It can't be undone in Putio & Chill.")
             }
     }
 
@@ -291,7 +308,7 @@ private struct DownloadCard: View {
     }
 }
 
-/// "Updated 12 min ago" / "Updating from put.io…" under the Library title.
+/// "Updated 12 min ago" / "Updating your library…" under the Library title.
 struct LibraryFreshness: View {
     @Environment(AppModel.self) private var app
 
@@ -300,7 +317,7 @@ struct LibraryFreshness: View {
             HStack(spacing: 6) {
                 if app.library.isRefreshing {
                     ProgressView().controlSize(.mini).tint(.white)
-                    Text("Updating from put.io…")
+                    Text("Updating your library…")
                 } else if let updated = app.library.lastUpdated {
                     Image(systemName: "checkmark.icloud")
                     Text("Updated \(Self.relative(updated, now: context.date))")

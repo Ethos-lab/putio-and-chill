@@ -18,18 +18,34 @@ public enum OpenSubtitlesHash {
         return String(format: "%016llx", hash)
     }
 
-    /// Reads the two chunks with HTTP range requests (put.io's download URL supports them).
-    public static func compute(url: URL, size: Int64, transport: any HTTPTransport) async throws -> String? {
+    /// Reads the two chunks with HTTP range requests (put.io's download URL supports them; so do WebDAV servers),
+    /// sending `headers` with each (a WebDAV server's `Authorization`).
+    public static func compute(url: URL, size: Int64, transport: any HTTPTransport, headers: [String: String] = [:],
+                               service: String = "putio") async throws -> String? {
         guard size >= Int64(chunkSize * 2) else { return nil }
-        let http = HTTPRequester(service: "putio", transport: transport)
-        async let head = http.data(range(url, from: 0, to: Int64(chunkSize) - 1))
-        async let tail = http.data(range(url, from: size - Int64(chunkSize), to: size - 1))
+        let http = HTTPRequester(service: service, transport: transport)
+        async let head = http.data(range(url, from: 0, to: Int64(chunkSize) - 1, headers: headers))
+        async let tail = http.data(range(url, from: size - Int64(chunkSize), to: size - 1, headers: headers))
         return try await compute(size: size, head: head, tail: tail)
     }
 
-    private static func range(_ url: URL, from: Int64, to: Int64) -> URLRequest {
+    /// Reads the two chunks from a file on this device (its size from the file itself).
+    public static func compute(fileAt url: URL) throws -> String? {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let size = try handle.seekToEnd()
+        guard size >= UInt64(chunkSize * 2) else { return nil }
+        try handle.seek(toOffset: 0)
+        let head = try handle.read(upToCount: chunkSize) ?? Data()
+        try handle.seek(toOffset: size - UInt64(chunkSize))
+        let tail = try handle.read(upToCount: chunkSize) ?? Data()
+        return compute(size: Int64(size), head: head, tail: tail)
+    }
+
+    private static func range(_ url: URL, from: Int64, to: Int64, headers: [String: String]) -> URLRequest {
         var request = URLRequest(url: url)
         request.setValue("bytes=\(from)-\(to)", forHTTPHeaderField: "Range")
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         return request
     }
 }

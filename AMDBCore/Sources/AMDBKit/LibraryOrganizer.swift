@@ -34,6 +34,8 @@ public enum LibraryOrganizer {
     /// `tree` (from the last library walk) lets planning run without listing put.io again.
     public static func plan(entries: [LibraryEntry], layout: FolderLayout, putio: any PutioService,
                             store: LocalStore, tree: FolderTree? = nil) async throws -> OrganizePlan {
+        // Only put.io's files live in put.io's folders.
+        let entries = entries.filter(\.isPutio)
         var moves: [OrganizeMove] = []
         var inPlace = 0
         var unrecognized: [LibraryEntry] = []

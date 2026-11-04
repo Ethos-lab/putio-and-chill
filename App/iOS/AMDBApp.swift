@@ -66,9 +66,14 @@ struct AMDBApp: App {
                         Task {
                             await model.reloadSearchSources()
                             await model.transfers.restore()
-                            // Cached library is already on screen; fetch only when the update interval has passed.
+                            // Cached library is already on screen; fetch only when the update interval has passed
+                            // (videos copied into the Documents folder meanwhile are looked for first).
                             await model.refreshLibraryIfDue()
                         }
+                    case .active:
+                        // No source yet: a video copied into the Documents folder (Finder, the Files app) makes On This
+                        // iPhone the first one, without a relaunch.
+                        Task { await model.registry.checkDocuments() }
                     case .background:
                         model.appWillLeave()
                         BackgroundRefresh.schedule(every: model.settings.libraryUpdateMinutes)

@@ -132,7 +132,7 @@ struct MetaLine: View {
                 if let runtime = Format.runtime(detail?.runtimeMinutes) { Text("·"); Text(runtime) }
                 if app.library.matching(tmdbID: item.tmdbID).isEmpty == false {
                     if item.year != nil || detail?.runtimeMinutes != nil { Text("·") }
-                    Label("In put.io", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good)
+                    Label("In your library", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good)
                 }
             }
             if RatingsBadges.hasAny(ratings, tmdb: tmdb) {

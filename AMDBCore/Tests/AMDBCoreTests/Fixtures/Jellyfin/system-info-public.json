@@ -1,0 +1,9 @@
+{
+  "LocalAddress": "http://172.17.0.2:8096",
+  "ServerName": "7cf7117e9d3d",
+  "Version": "12.4.0",
+  "ProductName": "Jellyfin Server",
+  "OperatingSystem": "",
+  "Id": "SERVERID",
+  "StartupWizardCompleted": true
+}

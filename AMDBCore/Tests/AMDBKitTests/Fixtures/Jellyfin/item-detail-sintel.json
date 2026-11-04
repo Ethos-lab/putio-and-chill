@@ -1,0 +1,446 @@
+{
+  "Name": "Sintel",
+  "OriginalTitle": "Sintel",
+  "ServerId": "SERVERID",
+  "Id": "4d9bae7ba369f70422265cc2c7634e95",
+  "Etag": "3e2b727448c25c97a36c7b63b4b5e5b1",
+  "DateCreated": "2026-10-29T21:13:07.8637188Z",
+  "CanDelete": true,
+  "CanDownload": true,
+  "HasSubtitles": true,
+  "Container": "mkv",
+  "SortName": "sintel",
+  "PremiereDate": "2010-09-30T00:00:00.0000000Z",
+  "ExternalUrls": [
+    {
+      "Name": "IMDb",
+      "Url": "https://www.imdb.com/title/tt1727587"
+    },
+    {
+      "Name": "TMDB",
+      "Url": "https://www.themoviedb.org/movie/45745"
+    }
+  ],
+  "MediaSources": [
+    {
+      "Protocol": "File",
+      "Id": "4d9bae7ba369f70422265cc2c7634e95",
+      "Path": "/media/movies/Sintel (2010)/Sintel (2010).mkv",
+      "Type": "Default",
+      "Container": "mkv",
+      "Size": 14625077,
+      "Name": "Sintel (2010)",
+      "IsRemote": false,
+      "ETag": "fac89d8b3fb2f2bb9292677770ebef6c",
+      "RunTimeTicks": 522090000,
+      "ReadAtNativeFramerate": false,
+      "IgnoreDts": false,
+      "IgnoreIndex": false,
+      "GenPtsInput": false,
+      "SupportsTranscoding": true,
+      "SupportsDirectStream": true,
+      "SupportsDirectPlay": true,
+      "IsInfiniteStream": false,
+      "UseMostCompatibleTranscodingProfile": false,
+      "RequiresOpening": false,
+      "RequiresClosing": false,
+      "RequiresLooping": false,
+      "SupportsProbing": true,
+      "VideoType": "VideoFile",
+      "MediaStreams": [
+        {
+          "Codec": "h264",
+          "Language": "eng",
+          "TimeBase": "1/1000",
+          "Title": "Main title",
+          "VideoRange": "SDR",
+          "VideoRangeType": "SDR",
+          "AudioSpatialFormat": "None",
+          "DisplayTitle": "Main title - 720p - H264 - SDR",
+          "NalLengthSize": "4",
+          "IsInterlaced": false,
+          "IsAVC": true,
+          "BitRate": 2049004,
+          "BitDepth": 8,
+          "RefFrames": 1,
+          "IsDefault": true,
+          "IsForced": false,
+          "IsHearingImpaired": false,
+          "IsOriginal": false,
+          "Height": 544,
+          "Width": 1280,
+          "AverageFrameRate": 24,
+          "RealFrameRate": 24,
+          "ReferenceFrameRate": 24,
+          "Profile": "High",
+          "Type": "Video",
+          "AspectRatio": "2.35:1",
+          "Index": 0,
+          "IsExternal": false,
+          "IsTextSubtitleStream": false,
+          "SupportsExternalStream": false,
+          "PixelFormat": "yuv420p",
+          "Level": 40,
+          "IsAnamorphic": false
+        },
+        {
+          "Codec": "aac",
+          "Language": "eng",
+          "TimeBase": "1/1000",
+          "Title": "English Stereo",
+          "VideoRange": "Unknown",
+          "VideoRangeType": "Unknown",
+          "AudioSpatialFormat": "None",
+          "LocalizedDefault": "Default",
+          "LocalizedExternal": "External",
+          "LocalizedLanguage": "English",
+          "LocalizedOriginal": "Original",
+          "DisplayTitle": "English Stereo - AAC",
+          "IsInterlaced": false,
+          "ChannelLayout": "stereo",
+          "BitRate": 192000,
+          "Channels": 2,
+          "SampleRate": 48000,
+          "IsDefault": false,
+          "IsForced": false,
+          "IsHearingImpaired": false,
+          "IsOriginal": false,
+          "Profile": "LC",
+          "Type": "Audio",
+          "Index": 1,
+          "IsExternal": false,
+          "IsTextSubtitleStream": false,
+          "SupportsExternalStream": false
+        },
+        {
+          "Codec": "subrip",
+          "Language": "eng",
+          "TimeBase": "1/1000",
+          "Title": "English",
+          "VideoRange": "Unknown",
+          "VideoRangeType": "Unknown",
+          "AudioSpatialFormat": "None",
+          "LocalizedUndefined": "Undefined",
+          "LocalizedDefault": "Default",
+          "LocalizedForced": "Forced",
+          "LocalizedExternal": "External",
+          "LocalizedHearingImpaired": "Hearing Impaired",
+          "LocalizedLanguage": "English",
+          "DisplayTitle": "English - SUBRIP",
+          "IsInterlaced": false,
+          "IsDefault": false,
+          "IsForced": false,
+          "IsHearingImpaired": false,
+          "IsOriginal": false,
+          "Type": "Subtitle",
+          "Index": 2,
+          "IsExternal": false,
+          "IsTextSubtitleStream": true,
+          "SupportsExternalStream": true
+        },
+        {
+          "Codec": "subrip",
+          "Language": "fra",
+          "TimeBase": "1/1000",
+          "Title": "French",
+          "VideoRange": "Unknown",
+          "VideoRangeType": "Unknown",
+          "AudioSpatialFormat": "None",
+          "LocalizedUndefined": "Undefined",
+          "LocalizedDefault": "Default",
+          "LocalizedForced": "Forced",
+          "LocalizedExternal": "External",
+          "LocalizedHearingImpaired": "Hearing Impaired",
+          "LocalizedLanguage": "French",
+          "DisplayTitle": "French - SUBRIP",
+          "IsInterlaced": false,
+          "IsDefault": false,
+          "IsForced": false,
+          "IsHearingImpaired": false,
+          "IsOriginal": false,
+          "Type": "Subtitle",
+          "Index": 3,
+          "IsExternal": false,
+          "IsTextSubtitleStream": true,
+          "SupportsExternalStream": true
+        }
+      ],
+      "MediaAttachments": [],
+      "Formats": [],
+      "Bitrate": 2241004,
+      "RequiredHttpHeaders": {},
+      "TranscodingSubProtocol": "http",
+      "DefaultAudioStreamIndex": 1,
+      "HasSegments": false
+    }
+  ],
+  "ProductionLocations": [
+    "Netherlands"
+  ],
+  "Path": "/media/movies/Sintel (2010)/Sintel (2010).mkv",
+  "EnableMediaSourceDisplay": true,
+  "OfficialRating": "PG",
+  "ChannelId": null,
+  "Overview": "A wandering warrior finds an unlikely friend in the form of a young dragon. The two develop a close bond, until one day the dragon is snatched away. She then sets out on a relentless quest to reclaim her friend, finding in the end that her quest exacts a far greater price than she had ever imagined.",
+  "Taglines": [],
+  "Genres": [
+    "Animation",
+    "Fantasy"
+  ],
+  "CommunityRating": 7.3,
+  "RunTimeTicks": 522090000,
+  "PlayAccess": "Full",
+  "ProductionYear": 2010,
+  "RemoteTrailers": [
+    {
+      "Url": "https://www.youtube.com/watch?v=HOfdboHvshg",
+      "Name": "Trailer"
+    }
+  ],
+  "ProviderIds": {
+    "Imdb": "tt1727587",
+    "Tmdb": "45745"
+  },
+  "IsFolder": false,
+  "ParentId": "ba9c5cad4ccd875366bf54fd50e04928",
+  "Type": "Movie",
+  "People": [
+    {
+      "Name": "Halina Reijn",
+      "Id": "6f1570cd0ecf9891a5fdbe78e084d736",
+      "Role": "Sintel (voice)",
+      "Type": "Actor",
+      "PrimaryImageTag": "23fcce8cbf3b68e0a16d157f9ec13286",
+      "ImageBlurHashes": {
+        "Primary": {
+          "23fcce8cbf3b68e0a16d157f9ec13286": "dFJHO19F5,~WmP%2%#NFu5?b^QNxTKIT^k%ME0bw-;xZ"
+        }
+      }
+    },
+    {
+      "Name": "Thom Hoffman",
+      "Id": "b2390b0e5e0e4f10f39ef73112abbf2c",
+      "Role": "Shaman (voice)",
+      "Type": "Actor",
+      "PrimaryImageTag": "41e6f2eb2a574f6e9a98f7d61c8d0a98",
+      "ImageBlurHashes": {
+        "Primary": {
+          "41e6f2eb2a574f6e9a98f7d61c8d0a98": "dgKv,Fs90|WoacxtxZRjF1jZxubINFNGxujFbbWXoJWB"
+        }
+      }
+    },
+    {
+      "Name": "Colin Levy",
+      "Id": "e8e29948be2067b3c86dd2079133d4ab",
+      "Role": "Director",
+      "Type": "Director",
+      "PrimaryImageTag": "52c3bead67369d8415188104293c1394",
+      "ImageBlurHashes": {
+        "Primary": {
+          "52c3bead67369d8415188104293c1394": "dGF={%~qof4n%MIUxut79FM{Rj%M?bRj%MxuofM{%M%M"
+        }
+      }
+    },
+    {
+      "Name": "Esther Wouda",
+      "Id": "48aac8983750eb69b6b35e6485207413",
+      "Role": "Writer",
+      "Type": "Writer",
+      "ImageBlurHashes": {
+        "Primary": {}
+      }
+    },
+    {
+      "Name": "Ton Roosendaal",
+      "Id": "49f34ba9aaa3cc6004fbee058aea50b7",
+      "Role": "Producer",
+      "Type": "Producer",
+      "PrimaryImageTag": "2ea584042dd817e5d95a65ec736f2f81",
+      "ImageBlurHashes": {
+        "Primary": {
+          "2ea584042dd817e5d95a65ec736f2f81": "dJINUFIp~q=|-4In$eWVOtt7XAj?=_jExB%2bcWXt7xa"
+        }
+      }
+    }
+  ],
+  "Studios": [
+    {
+      "Name": "Blender Foundation",
+      "Id": "66ac02ba6812c3e031d36b31750e19e3"
+    }
+  ],
+  "GenreItems": [
+    {
+      "Name": "Animation",
+      "Id": "074229225b7254292f131f9f49f8dcd6"
+    },
+    {
+      "Name": "Fantasy",
+      "Id": "a30dcc65be22eb3c21c03f7c1c7a57d1"
+    }
+  ],
+  "LocalTrailerCount": 0,
+  "UserData": {
+    "PlaybackPositionTicks": 0,
+    "PlayCount": 0,
+    "IsFavorite": false,
+    "Played": false,
+    "Key": "45745",
+    "ItemId": "4d9bae7ba369f70422265cc2c7634e95"
+  },
+  "SpecialFeatureCount": 0,
+  "DisplayPreferencesId": "dbf7709c41faaa746463d67978eb863d",
+  "Tags": [
+    "pet",
+    "dragon",
+    "blender",
+    "short film"
+  ],
+  "PrimaryImageAspectRatio": 0.6666666666666666,
+  "MediaStreams": [
+    {
+      "Codec": "h264",
+      "Language": "eng",
+      "TimeBase": "1/1000",
+      "Title": "Main title",
+      "VideoRange": "SDR",
+      "VideoRangeType": "SDR",
+      "AudioSpatialFormat": "None",
+      "DisplayTitle": "Main title - 720p - H264 - SDR",
+      "NalLengthSize": "4",
+      "IsInterlaced": false,
+      "IsAVC": true,
+      "BitRate": 2049004,
+      "BitDepth": 8,
+      "RefFrames": 1,
+      "IsDefault": true,
+      "IsForced": false,
+      "IsHearingImpaired": false,
+      "IsOriginal": false,
+      "Height": 544,
+      "Width": 1280,
+      "AverageFrameRate": 24,
+      "RealFrameRate": 24,
+      "ReferenceFrameRate": 24,
+      "Profile": "High",
+      "Type": "Video",
+      "AspectRatio": "2.35:1",
+      "Index": 0,
+      "IsExternal": false,
+      "IsTextSubtitleStream": false,
+      "SupportsExternalStream": false,
+      "PixelFormat": "yuv420p",
+      "Level": 40,
+      "IsAnamorphic": false
+    },
+    {
+      "Codec": "aac",
+      "Language": "eng",
+      "TimeBase": "1/1000",
+      "Title": "English Stereo",
+      "VideoRange": "Unknown",
+      "VideoRangeType": "Unknown",
+      "AudioSpatialFormat": "None",
+      "LocalizedDefault": "Default",
+      "LocalizedExternal": "External",
+      "LocalizedLanguage": "English",
+      "LocalizedOriginal": "Original",
+      "DisplayTitle": "English Stereo - AAC",
+      "IsInterlaced": false,
+      "ChannelLayout": "stereo",
+      "BitRate": 192000,
+      "Channels": 2,
+      "SampleRate": 48000,
+      "IsDefault": false,
+      "IsForced": false,
+      "IsHearingImpaired": false,
+      "IsOriginal": false,
+      "Profile": "LC",
+      "Type": "Audio",
+      "Index": 1,
+      "IsExternal": false,
+      "IsTextSubtitleStream": false,
+      "SupportsExternalStream": false
+    },
+    {
+      "Codec": "subrip",
+      "Language": "eng",
+      "TimeBase": "1/1000",
+      "Title": "English",
+      "VideoRange": "Unknown",
+      "VideoRangeType": "Unknown",
+      "AudioSpatialFormat": "None",
+      "LocalizedUndefined": "Undefined",
+      "LocalizedDefault": "Default",
+      "LocalizedForced": "Forced",
+      "LocalizedExternal": "External",
+      "LocalizedHearingImpaired": "Hearing Impaired",
+      "LocalizedLanguage": "English",
+      "DisplayTitle": "English - SUBRIP",
+      "IsInterlaced": false,
+      "IsDefault": false,
+      "IsForced": false,
+      "IsHearingImpaired": false,
+      "IsOriginal": false,
+      "Type": "Subtitle",
+      "Index": 2,
+      "IsExternal": false,
+      "IsTextSubtitleStream": true,
+      "SupportsExternalStream": true
+    },
+    {
+      "Codec": "subrip",
+      "Language": "fra",
+      "TimeBase": "1/1000",
+      "Title": "French",
+      "VideoRange": "Unknown",
+      "VideoRangeType": "Unknown",
+      "AudioSpatialFormat": "None",
+      "LocalizedUndefined": "Undefined",
+      "LocalizedDefault": "Default",
+      "LocalizedForced": "Forced",
+      "LocalizedExternal": "External",
+      "LocalizedHearingImpaired": "Hearing Impaired",
+      "LocalizedLanguage": "French",
+      "DisplayTitle": "French - SUBRIP",
+      "IsInterlaced": false,
+      "IsDefault": false,
+      "IsForced": false,
+      "IsHearingImpaired": false,
+      "IsOriginal": false,
+      "Type": "Subtitle",
+      "Index": 3,
+      "IsExternal": false,
+      "IsTextSubtitleStream": true,
+      "SupportsExternalStream": true
+    }
+  ],
+  "VideoType": "VideoFile",
+  "ImageTags": {
+    "Logo": "254686805cf67b043ec8d58afb7a90ae",
+    "Primary": "d79799d7ee64820669991cd695cd3b51"
+  },
+  "BackdropImageTags": [
+    "e8cbe7fcb35baa67062148a892d6363f"
+  ],
+  "ImageBlurHashes": {
+    "Backdrop": {
+      "e8cbe7fcb35baa67062148a892d6363f": "WFC$J+%15U-oXR9vi_NybuxaWXS40gIp-na#xu%1xae-WBNet6%1"
+    },
+    "Logo": {
+      "254686805cf67b043ec8d58afb7a90ae": "PEAd7f~q_3-;RjD%D%D%j[RjRjj[ayoft7t74nt7t7WBfQWBWBRj"
+    },
+    "Primary": {
+      "d79799d7ee64820669991cd695cd3b51": "dUE.63WXI:s,~BNHNGi_t8kXR+jEo3xuWBNGRlxts:Rk"
+    }
+  },
+  "Chapters": [],
+  "Trickplay": {},
+  "LocationType": "FileSystem",
+  "MediaType": "Video",
+  "LockedFields": [],
+  "LockData": false,
+  "Width": 1280,
+  "Height": 544,
+  "OriginalLanguage": "en"
+}

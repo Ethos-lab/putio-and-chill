@@ -36,15 +36,55 @@ enum PlayerPresenter {
         // One video at a time: whatever still plays (in Picture in Picture, say) is closed and its position saved
         // first, instead of living on unseen next to the new one.
         PlayerCoordinator.current?.end()
+        guard request.entry.isPutio else {
+            presentFromSource(request, from: seconds, app: app, router: router)
+            return
+        }
         guard let putio = app.putio, let presenter = topViewController() else {
             router.player = nil
-            // Videos stream from put.io (and offline copies sync with it): nothing plays while signed out.
-            if app.putio == nil { router.toast = "Sign in with put.io in Settings to play videos" }
+            // Videos stream from put.io (and offline copies sync with it): nothing plays while no source is connected.
+            if !app.isSignedIn { router.toast = "Add a source in Settings → Sources to play your videos." }
             return
         }
         let coordinator = PlayerCoordinator(request: request, putio: putio, app: app, router: router, localURL: localURL)
         PlayerCoordinator.current = coordinator
         coordinator.start(from: seconds, on: presenter)
+    }
+
+    /// Another source's video (a Jellyfin server's): its stream is asked for first (the original file, or the
+    /// server's transcode where neither player here plays the original), then the player opens on it.
+    private static func presentFromSource(_ request: PlayerRequest, from seconds: Int, app: AppModel, router: Router) {
+        guard let source = app.library.source(for: request.entry) else {
+            router.player = nil
+            router.toast = app.isSignedIn ? "This video's server isn't connected. Check Settings → Sources."
+                : "Add a source in Settings → Sources to play your videos."
+            return
+        }
+        Task {
+            let resolved = await SourceStart.resolve(request.entry, source: source, app: app)
+            // Closed or replaced meanwhile.
+            guard router.player?.id == request.id, PlayerCoordinator.current == nil else { return }
+            let start: SourceStart
+            switch resolved {
+            case let .ready(ready):
+                start = ready
+            case let .cannotPlay(message):
+                router.player = nil
+                router.toast = message
+                return
+            case .unreachable:
+                router.player = nil
+                router.toast = "Couldn't reach \(source.displayName). Try again in a moment."
+                return
+            }
+            guard let presenter = topViewController() else {
+                router.player = nil
+                return
+            }
+            let coordinator = PlayerCoordinator(request: request, putio: app.putio, source: start, app: app, router: router)
+            PlayerCoordinator.current = coordinator
+            coordinator.start(from: seconds, on: presenter)
+        }
     }
 
     static func topViewController() -> UIViewController? {
@@ -56,7 +96,51 @@ enum PlayerPresenter {
     }
 }
 
-/// Runs one playback: the app's player screen, put.io progress sync, subtitles, next episode, Picture in Picture.
+/// How another source's video starts: the source, what's tried first (see `SourceRoute`), its stream, and the
+/// access to its files held while it plays (a folder's).
+struct SourceStart {
+    let source: any MediaSource
+    let step: SourceStep
+    let playback: SourcePlayback
+    let access: SourceAccess?
+
+    enum Resolved {
+        case ready(SourceStart)
+        /// Nothing here plays it (a file Apple's player can't play, on the Mac): the message says so.
+        case cannotPlay(String)
+        /// The source gave no stream.
+        case unreachable
+    }
+
+    /// The first step that the source gives a stream for (the transcode when the original can't be had, where the
+    /// source has one). A folder's access is taken first, away from the main actor (finding the folder may wait on
+    /// the system), and kept in the start for the player.
+    @MainActor
+    static func resolve(_ entry: LibraryEntry, source: any MediaSource, app: AppModel) async -> Resolved {
+        let builtIn = BuiltInPlayer.isAvailable
+        var step = SourceRoute.first(applePlays: SourceRoute.applePlays(entry.source), canTranscode: source.canTranscode,
+                                     preference: app.settings.unsupportedVideoPlayer, builtInAvailable: builtIn,
+                                     appleNeedsCredentials: source.applePlayerNeedsCredentials)
+        guard step != .fail else {
+            BuiltInPlayer.log.notice("file \(entry.id): nothing here plays it from \(source.displayName, privacy: .public)")
+            return .cannotPlay(SourceRoute.failureMessage(canTranscode: source.canTranscode, builtInAvailable: builtIn,
+                                                          formatIsApples: SourceRoute.applePlays(entry.source)))
+        }
+        let access = await Task.detached { await source.beginAccess() }.value
+        while let preference = step.preference {
+            if let playback = try? await source.playback(for: entry, prefer: preference) {
+                BuiltInPlayer.log.notice("file \(entry.id): first \(String(describing: step)) from \(source.displayName, privacy: .public)")
+                return .ready(SourceStart(source: source, step: step.served(as: playback.kind), playback: playback, access: access))
+            }
+            step = SourceRoute.after(failed: step, canTranscode: source.canTranscode, builtInAvailable: builtIn)
+        }
+        access?.end()
+        return .unreachable
+    }
+}
+
+/// Runs one playback: the app's player screen, progress sync (put.io, or the video's own source), subtitles, next
+/// episode, Picture in Picture.
 @MainActor
 final class PlayerCoordinator {
     static var current: PlayerCoordinator?
@@ -66,7 +150,14 @@ final class PlayerCoordinator {
     private let chrome: PlayerChrome
     private let controller: PlayerViewController
     private let session: PlaybackSession
-    private let putio: any PutioService
+    /// put.io (nil: signed out of it, playing another source's video).
+    private let putio: (any PutioService)?
+    /// Another source's video: where it streams from, and what plays it now (the original, or the transcode).
+    private let source: (any MediaSource)?
+    private var sourceStep: SourceStep?
+    /// The source heard playback started (once the player is ready); paused since (the next play is a resume).
+    private var begun = false
+    private var paused = false
     private let app: AppModel
     private let router: Router
     private var progressTask: Task<Void, Never>?
@@ -81,6 +172,8 @@ final class PlayerCoordinator {
     private var gaveUp = false
     /// Which player to try next when one fails (nil for a file on this device).
     private let plan: PlaybackPlan?
+    /// A folder's security-scoped access, held from before the player opens the file until it's torn down.
+    private var sourceAccess: SourceAccess?
     /// Deciding or switching players: no "can't play" handling meanwhile.
     private var routing = true
     private var rememberedSuccess = false
@@ -90,44 +183,69 @@ final class PlayerCoordinator {
     private var conversionTask: Task<Void, Never>?
     private var startSeconds = 0
     private var finished = false
-    /// Subtitles on the TV during AirPlay (the TV plays the stream itself and never sees the app's drawing).
-    private let airPlaySubtitles: AirPlaySubtitleSwitcher
+    /// Subtitles on the TV during AirPlay (the TV plays the stream itself and never sees the app's drawing). put.io's
+    /// streams only.
+    private var airPlaySubtitles: AirPlaySubtitleSwitcher?
     private var resignObserver: NSObjectProtocol?
 
-    init(request: PlayerRequest, putio: any PutioService, app: AppModel, router: Router, localURL: URL? = nil) {
+    /// put.io's video (`putio`), or another source's (`source`: its first stream already in hand).
+    init(request: PlayerRequest, putio: (any PutioService)?, source start: SourceStart? = nil, app: AppModel, router: Router,
+         localURL: URL? = nil) {
         self.request = request
         self.putio = putio
+        self.source = start?.source
         self.app = app
         self.router = router
         // With the entry, a file the library doesn't have yet (played from Files, a new transfer) still shows in
         // Continue Watching as soon as it's been watched a little.
-        let entry = app.library.entries.first { $0.id == request.file.id } ?? LibraryEntry(
+        let entry = app.library.entries.first { $0.id == request.file.id } ?? (request.entry.match != nil ? request.entry : LibraryEntry(
             file: request.file,
             match: request.played.map { LibraryMatch(tmdbID: $0.tmdbID, mediaType: $0.kind, season: request.season,
                                                      episode: request.episode, confidence: 1, title: $0.title) },
-            folderName: nil)
-        session = PlaybackSession(fileID: request.file.id, resumeFrom: request.resumeFrom, putio: putio,
-                                  library: app.library, store: app.store, entry: entry, watchLog: app.watchLog)
-        // Offline copy when downloaded; otherwise put.io's HLS stream in Apple's player, unless the routing picks the
-        // built-in player (see start). An original-file download (a video Apple's player can't play) is the built-in
-        // player's from the start.
-        if let localURL, OfflineDownloader.isOriginalFile(localURL),
-           let builtIn = BuiltInPlayer.backend(url: localURL, audioLanguage: app.settings.audioLanguage, refreshURL: nil) {
-            engine = PlayerEngine(backend: builtIn)
+            folderName: nil, source: request.entry.source))
+        if let start {
+            // A folder's file opens only while its access is held (taken in `SourceStart.resolve`).
+            sourceAccess = start.access
+            // Another source: the original file (Apple's player or the built-in one) or the server's transcode.
+            session = PlaybackSession(fileID: request.file.id, resumeFrom: request.resumeFrom, source: start.source, entry: entry,
+                                      library: app.library, store: app.store, watchLog: app.watchLog)
+            if start.step == .original(.builtIn),
+               let builtIn = BuiltInPlayer.backend(url: start.playback.url, audioLanguage: app.settings.audioLanguage,
+                                                   refreshURL: start.playback.refresh, headers: start.playback.builtInHeaders) {
+                engine = PlayerEngine(backend: builtIn)
+                sourceStep = start.step
+            } else {
+                engine = PlayerEngine(url: start.playback.url)
+                sourceStep = start.step == .hls ? .hls : .original(.apple)
+            }
+            plan = nil
         } else {
-            engine = PlayerEngine(url: localURL ?? session.streamURL)
+            guard let putio else { preconditionFailure("a put.io video needs put.io") }
+            session = PlaybackSession(fileID: request.file.id, resumeFrom: request.resumeFrom, putio: putio,
+                                      library: app.library, store: app.store, entry: entry, watchLog: app.watchLog)
+            // Offline copy when downloaded; otherwise put.io's HLS stream in Apple's player, unless the routing picks the
+            // built-in player (see start). An original-file download (a video Apple's player can't play) is the built-in
+            // player's from the start.
+            if let localURL, OfflineDownloader.isOriginalFile(localURL),
+               let builtIn = BuiltInPlayer.backend(url: localURL, audioLanguage: app.settings.audioLanguage, refreshURL: nil) {
+                engine = PlayerEngine(backend: builtIn)
+            } else {
+                engine = PlayerEngine(url: localURL ?? session.streamURL)
+            }
+            plan = localURL == nil ? BuiltInPlayer.plan(fileID: request.file.id, app: app) : nil
         }
-        plan = localURL == nil ? BuiltInPlayer.plan(fileID: request.file.id, app: app) : nil
         let episode = request.season.map { season in request.episode.map { "Season \(season) · Episode \($0)" } ?? "Season \(season)" }
         chrome = PlayerChrome(title: request.played?.title ?? request.title, subtitle: episode,
-                              subtitles: app.subtitleFinder(for: request.subtitleContext, fileSize: request.file.size))
+                              subtitles: app.subtitleFinder(for: request.subtitleContext, fileSize: request.file.size, entry: entry))
 
         chrome.playingFromDevice = localURL != nil
-        airPlaySubtitles = AirPlaySubtitleSwitcher(engine: engine, finder: chrome.subtitles, putio: putio, fileID: request.file.id,
-                                                   plainStream: localURL == nil ? session.streamURL : nil,
-                                                   fromDevice: localURL != nil)
+        if start == nil, let putio {
+            airPlaySubtitles = AirPlaySubtitleSwitcher(engine: engine, finder: chrome.subtitles, putio: putio, fileID: request.file.id,
+                                                       plainStream: localURL == nil ? session.streamURL : nil,
+                                                       fromDevice: localURL != nil)
+            chrome.failureLink = localURL == nil ? URL(string: "https://app.put.io/files/\(request.file.id)") : nil
+        }
         chrome.subtitleStyle = app.settings.subtitleStyle
-        chrome.failureLink = localURL == nil ? URL(string: "https://app.put.io/files/\(request.file.id)") : nil
         controller = PlayerViewController(engine: engine, chrome: chrome)
     }
 
@@ -162,8 +280,13 @@ final class PlayerCoordinator {
             presenter.present(controller, animated: true) { completion(true) }
         }
         engine.enableNowPlaying(title: chrome.title)
-        // Pausing (or reaching the end) saves the position, for put.io and the other devices.
-        engine.onPause = { [weak self] in self?.saveNow() }
+        // Pausing (or reaching the end) saves the position, for put.io and the other devices. Another source also
+        // hears when playback goes on again.
+        engine.onPause = { [weak self] in
+            self?.paused = true
+            self?.saveNow()
+        }
+        engine.onPlay = { [weak self] in self?.resumedNow() }
         startSeconds = seconds
         presenter.present(controller, animated: true)
         Task { [weak self] in await self?.begin() }
@@ -192,11 +315,15 @@ final class PlayerCoordinator {
             let status = engine.status
             chrome.preparing = status != .ready && !gaveUp
             if routing { continue }
-            airPlaySubtitles.update()
+            airPlaySubtitles?.update()
             // A stream switch for AirPlay subtitles handles its own failure (back to the plain stream).
-            if airPlaySubtitles.isSwitching { continue }
+            if airPlaySubtitles?.isSwitching == true { continue }
             if status == .ready {
                 waitedForReady = 0
+                if !begun {
+                    begun = true
+                    await session.begin(seconds: engine.position)
+                }
                 if !appliedLanguages, let apple = engine.backend as? AVPlayerBackend {
                     appliedLanguages = true
                     await apple.applyLanguagePreferences(audioLanguage: app.settings.audioLanguage)
@@ -206,7 +333,7 @@ final class PlayerCoordinator {
                     BuiltInPlayer.log.notice("file \(self.request.file.id): playing with \(self.engine.kind.rawValue)")
                     plan?.succeeded(engine.kind)
                 }
-            } else if !airPlaySubtitles.handlesFailures {
+            } else if airPlaySubtitles?.handlesFailures != true {
                 waitedForReady += 1
             }
             // Apple's player not playing after 20 s: if put.io says the format needs converting, that's why.
@@ -214,7 +341,7 @@ final class PlayerCoordinator {
             if engine.kind == .apple, waitedForReady == 20, plan != nil {
                 stuck = await app.conversions.needsConversion(fileID: request.file.id)
             }
-            if !airPlaySubtitles.handlesFailures, status.isFailed || stuck || (status != .ready && waitedForReady >= 60) {
+            if airPlaySubtitles?.handlesFailures != true, status.isFailed || stuck || (status != .ready && waitedForReady >= 60) {
                 waitedForReady = 0
                 await handleUnplayable()
             }
@@ -273,6 +400,10 @@ final class PlayerCoordinator {
             giveUp("This download couldn't be played. Remove it and download it again, or stream it from put.io.")
             return
         }
+        if let sourceStep {
+            await sourceFailed(sourceStep)
+            return
+        }
         guard let plan else { return }
         routing = true
         defer { routing = false }
@@ -296,9 +427,51 @@ final class PlayerCoordinator {
         }
     }
 
+    /// Another source's original file didn't play: once more as the server's transcode (H.264/AAC HLS, Apple's
+    /// player), or, for a source without one (WebDAV, folders), Apple's player failing goes to the built-in one; then
+    /// a message.
+    private func sourceFailed(_ failed: SourceStep) async {
+        routing = true
+        defer { routing = false }
+        guard let source else {
+            sourceStep = .fail
+            if !finished { giveUp(SourceRoute.failureMessage(canTranscode: false, builtInAvailable: true)) }
+            return
+        }
+        let builtInAvailable = BuiltInPlayer.isAvailable
+        let next = SourceRoute.after(failed: failed, canTranscode: source.canTranscode, builtInAvailable: builtInAvailable)
+        BuiltInPlayer.log.notice("file \(self.request.file.id): \(String(describing: failed)) failed (\(String(describing: self.engine.status))), next \(String(describing: next))")
+        let message = SourceRoute.failureMessage(canTranscode: source.canTranscode, builtInAvailable: builtInAvailable,
+                                                 formatIsApples: SourceRoute.applePlays(request.entry.source))
+        guard let preference = next.preference, let playback = try? await source.playback(for: request.entry, prefer: preference),
+              !finished else {
+            sourceStep = .fail
+            if !finished { giveUp(message) }
+            return
+        }
+        let step = next.served(as: playback.kind)
+        if step == .original(.builtIn) {
+            guard let builtIn = BuiltInPlayer.backend(url: playback.url, audioLanguage: app.settings.audioLanguage,
+                                                      refreshURL: playback.refresh, headers: playback.builtInHeaders) else {
+                sourceStep = .fail
+                giveUp(message)
+                return
+            }
+            sourceStep = step
+            engine.switchTo(builtIn, at: resumePoint)
+        } else {
+            sourceStep = step == .hls ? .hls : .original(.apple)
+            engine.switchTo(AVPlayerBackend(url: playback.url), at: resumePoint)
+            appliedLanguages = false
+        }
+        rememberedSuccess = false
+        chrome.failure = nil
+    }
+
     /// The built-in player on the original file (put.io's download link; refreshed when it expires).
     private func switchToBuiltIn() async -> Bool {
-        let putio = putio, fileID = request.file.id
+        guard let putio else { return false }
+        let fileID = request.file.id
         guard let original = try? await putio.originalURL(fileID: fileID), !finished,
               let builtIn = BuiltInPlayer.backend(url: original, audioLanguage: app.settings.audioLanguage,
                                                   refreshURL: { try? await putio.originalURL(fileID: fileID) }) else { return false }
@@ -309,7 +482,7 @@ final class PlayerCoordinator {
     }
 
     private func switchToApple() -> Bool {
-        airPlaySubtitles.plainStream = session.streamURL
+        airPlaySubtitles?.plainStream = session.streamURL
         engine.switchTo(AVPlayerBackend(url: session.streamURL), at: resumePoint)
         appliedLanguages = false
         rememberedSuccess = false
@@ -321,10 +494,11 @@ final class PlayerCoordinator {
 
     /// Nothing else to try. An MP4 put.io doesn't stream yet may still play from the original file in Apple's player.
     private func fallBackOrGiveUp() async {
-        if !triedOriginalMP4, request.file.contentType == "video/mp4", let original = try? await putio.originalURL(fileID: request.file.id) {
+        if !triedOriginalMP4, request.file.contentType == "video/mp4", let putio,
+           let original = try? await putio.originalURL(fileID: request.file.id) {
             triedOriginalMP4 = true
             // Not an HLS stream: AirPlay plays the file as it is, without subtitles.
-            airPlaySubtitles.plainStream = nil
+            airPlaySubtitles?.plainStream = nil
             engine.switchTo(AVPlayerBackend(url: original), at: resumePoint)
             return
         }
@@ -339,7 +513,7 @@ final class PlayerCoordinator {
 
     /// put.io converts the video for Apple devices (the player shows how far), then Apple's player plays it from where
     /// it was meant to start. The last resort: only after the built-in player couldn't play it either (or with
-    /// "Convert with put.io" in Settings). The wait runs on its own, so closing the player is never held up by it (the
+    /// "Convert" chosen as the player for unsupported videos in Settings). The wait runs on its own, so closing the player is never held up by it (the
     /// conversion carries on at put.io and shows again when the video is reopened).
     private func startConversion() {
         guard !converting, !finished else { return }
@@ -386,9 +560,12 @@ final class PlayerCoordinator {
         conversionTask?.cancel()
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         engine.onPause = nil
-        saveNow()
-        airPlaySubtitles.tearDown()
+        engine.onPlay = nil
+        closeNow()
+        airPlaySubtitles?.tearDown()
         engine.tearDown()
+        sourceAccess?.end()
+        sourceAccess = nil
         if router.player?.id == request.id { router.player = nil }
         if Self.current === self { Self.current = nil }
     }
@@ -400,6 +577,28 @@ final class PlayerCoordinator {
         guard position > 0 else { return }
         let session = session
         BackgroundSave.run("Save playback position") { await session.finish(seconds: position, duration: duration) }
+    }
+
+    /// The last save as the player closes (another source also hears playback stopped).
+    private func closeNow() {
+        let position = engine.position
+        let duration = engine.duration
+        // Another source always hears playback stopped once it started; put.io only saves a position that's been reached.
+        let sourceBegun = !request.entry.isPutio && begun
+        guard sourceBegun || position > 0 else { return }
+        let closeAt = sourceBegun ? max(position, Double(startSeconds)) : position
+        let session = session
+        BackgroundSave.run("Save playback position") { await session.close(seconds: closeAt, duration: duration) }
+    }
+
+    /// Playing again after a pause: another source hears it isn't paused anymore.
+    private func resumedNow() {
+        guard paused, begun, !finished else { return }
+        paused = false
+        let position = engine.position
+        let duration = engine.duration
+        let session = session
+        Task { await session.resumed(seconds: position, duration: duration) }
     }
 
     // MARK: Next episode

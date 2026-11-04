@@ -52,7 +52,7 @@ struct UpNextCardView: View {
                     .overlay(alignment: .bottomLeading) {
                         VStack(alignment: .leading, spacing: 4) {
                             badge("Up Next · \(card.episodeLabel)", symbol: card.isInPutio ? "play.fill" : "forward.end.fill")
-                            if !card.isInPutio { badge("Not in put.io", symbol: nil) }
+                            if !card.isInPutio { badge("Not in your library", symbol: nil) }
                         }
                         .padding(8)
                     }

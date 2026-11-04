@@ -74,6 +74,27 @@ import Testing
         #expect(try await transport.send(get).1.statusCode == 200)
     }
 
+    /// Without retries (a Jellyfin server): a GET that timed out fails at once, so its timeout isn't waited for twice;
+    /// the connection is still renewed for the next request.
+    @Test func withoutRetriesATimeoutFailsOnce() async throws {
+        let dead = Connection { _ in throw URLError(.timedOut) }
+        let fresh = Connection { _ in 200 }
+        let transport = RenewingTransport(retries: false, makeConnection: Connections([dead, fresh]).next)
+        await #expect(throws: URLError.self) { _ = try await transport.send(get) }
+        #expect(dead.requests == 1)
+        #expect(dead.retired)
+        #expect(fresh.requests == 0)
+        #expect(try await transport.send(get).1.statusCode == 200)
+    }
+
+    /// Requests carrying a token in their URL (Jellyfin's) go through sessions that keep nothing on disk.
+    @Test func uncachedSessionsHaveNoURLCache() {
+        #expect(UncachedSession.shared.configuration.urlCache == nil)
+        #expect(UncachedSession.make().configuration.urlCache == nil)
+        #expect(UncachedSession.configuration().requestCachePolicy == .reloadIgnoringLocalCacheData)
+        #expect(UncachedSession.make(timeout: 8).configuration.timeoutIntervalForRequest == 8)
+    }
+
     /// Answers (even errors) and being offline say nothing about the connection: it's kept.
     @Test func otherFailuresKeepTheConnection() async throws {
         let connection = Connection { request in

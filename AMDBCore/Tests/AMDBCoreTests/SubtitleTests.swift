@@ -56,6 +56,32 @@ import Testing
         let ranges = Set(stub.requests.compactMap { $0.value(forHTTPHeaderField: "Range") })
         #expect(ranges == ["bytes=0-65535", "bytes=934464-999999"])
     }
+
+    @Test func rangeRequestsCarryTheGivenHeaders() async throws {
+        let stub = StubTransport { _ in (206, Data(count: OpenSubtitlesHash.chunkSize)) }
+        _ = try await OpenSubtitlesHash.compute(url: URL(string: "https://dav.test/a.mkv")!, size: 1_000_000, transport: stub,
+                                                headers: ["Authorization": "Basic dTpw"])
+        #expect(stub.requests.count == 2)
+        #expect(stub.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Basic dTpw" })
+    }
+
+    @Test func aFileOnThisDeviceIsReadDirectly() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "hash-\(UUID().uuidString).mkv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let size = 200_000
+        var bytes = Data(count: size)
+        bytes[0] = 1                    // first word = 1
+        bytes[size - 8] = 2             // last word = 2
+        try bytes.write(to: url)
+        let head = bytes.prefix(OpenSubtitlesHash.chunkSize)
+        let tail = bytes.suffix(OpenSubtitlesHash.chunkSize)
+        let expected = OpenSubtitlesHash.compute(size: Int64(size), head: Data(head), tail: Data(tail))
+        #expect(try OpenSubtitlesHash.compute(fileAt: url) == expected)
+        #expect(expected == String(format: "%016llx", UInt64(size) + 3))
+        // Too small to hash.
+        try Data(count: 1000).write(to: url)
+        #expect(try OpenSubtitlesHash.compute(fileAt: url) == nil)
+    }
 }
 
 @Suite struct OpenSubtitlesClientTests {

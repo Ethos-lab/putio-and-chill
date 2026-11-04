@@ -3,12 +3,13 @@ import Foundation
 import Observation
 
 public enum AutoCleaner {
-    /// Movies finished in AMDB at least `olderThanDays` ago. Shows and unmatched files are never candidates.
+    /// Movies finished in AMDB at least `olderThanDays` ago. Shows, unmatched files and other sources' files (it
+    /// deletes from put.io) are never candidates.
     public static func candidates(entries: [LibraryEntry], finished: [FinishedFile], olderThanDays: Int?, now: Date) -> [LibraryEntry] {
         guard let days = olderThanDays else { return [] }
         let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
         let due = Set(finished.filter { $0.at <= cutoff }.map(\.fileID))
-        return entries.filter { due.contains($0.id) && $0.match?.mediaType == .movie }
+        return entries.filter { $0.isPutio && due.contains($0.id) && $0.match?.mediaType == .movie }
     }
 }
 
@@ -124,5 +125,16 @@ public enum SeasonDownloadStatus: Equatable, Sendable {
         if active > 0 { return .downloading(count: active) }
         if total > 0, downloaded >= total { return .seasonDownloaded }
         return .partial(downloaded: downloaded, total: total)
+    }
+}
+
+extension LibraryIndex {
+    /// The put.io copy of each of a season's episodes that put.io has, in `episodes` order: what "Download season"
+    /// saves (downloads are put.io's). An episode only on another source (a Jellyfin server) is left out; one in both
+    /// gives put.io's copy.
+    public func putioEpisodes(tmdbID: Int, season: Int, episodes: [Int]) -> [LibraryEntry] {
+        episodes.compactMap { episode in
+            matching(tmdbID: tmdbID, season: season, episode: episode).first(where: \.isPutio)
+        }
     }
 }

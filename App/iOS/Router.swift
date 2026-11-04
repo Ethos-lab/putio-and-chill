@@ -61,7 +61,8 @@ enum PlaybackSource {
 }
 
 struct PlayerRequest: Identifiable {
-    let file: PutioFile
+    /// What plays, from any source (put.io, a Jellyfin server).
+    let entry: LibraryEntry
     let title: String
     /// Where to start; put.io's newest position is looked up before playing unless `startOver`.
     var resumeFrom: Int
@@ -75,6 +76,8 @@ struct PlayerRequest: Identifiable {
     /// One per request, not the file's id: playing the same file again (Start Over, a widget tap while it's in
     /// Picture in Picture, a second tap just after closing) has to count as a new request to start at all.
     let id = UUID()
+
+    var file: PutioFile { entry.file }
 
     var subtitleContext: SubtitleContext {
         SubtitleContext(fileID: file.id, fileName: file.name, title: played?.title ?? title, tmdbID: played?.tmdbID,
@@ -101,6 +104,12 @@ enum Banner: Identifiable, Equatable {
         }
     }
     var id: Int64 { transfer.id }
+}
+
+/// A source added from a signed-out card (`Router.addSource`).
+enum AddSourceSheet: String, Identifiable {
+    case jellyfin, plex, webdav
+    var id: String { rawValue }
 }
 
 @Observable @MainActor
@@ -130,6 +139,11 @@ final class Router {
     var toast: String?
     /// TMDB id of the title page on screen; a ready transfer for it counts down instead of showing a banner.
     var activeTitle: Int?
+    /// Adding a source from a signed-out card in Home or Library. Presented by `MainView`, which stays when the first
+    /// source signs the app in and the card goes away (a sheet on the card would be torn down mid-save).
+    var addSource: AddSourceSheet?
+    /// The Files folder picker, from the same cards (see `addSource`).
+    var addingFolder = false
 
     func open(_ item: CatalogItem) { push(.title(item)) }
 
@@ -203,7 +217,7 @@ final class Router {
     func play(_ entry: LibraryEntry, resumeFrom: Int, next: NextEpisode? = nil, source: PlaybackSource = .automatic,
               exactStart: Bool = false) {
         let played = entry.match.map { PlayedTitle(tmdbID: $0.tmdbID, kind: $0.mediaType, title: $0.title) }
-        player = PlayerRequest(file: entry.file, title: entry.displayTitle, resumeFrom: resumeFrom, played: played, next: next,
+        player = PlayerRequest(entry: entry, title: entry.displayTitle, resumeFrom: resumeFrom, played: played, next: next,
                                season: entry.match?.season, episode: entry.match?.episode, source: source, exactStart: exactStart)
     }
 
@@ -220,7 +234,7 @@ final class Router {
         guard let file = transfer.playableFile else { return }
         let pending = transfer.pending
         let played = pending.tmdbID > 0 ? PlayedTitle(tmdbID: pending.tmdbID, kind: pending.kind, title: pending.title) : nil
-        player = PlayerRequest(file: file, title: pending.title, resumeFrom: 0, played: played, next: nil,
-                               season: pending.season, episode: pending.episode)
+        player = PlayerRequest(entry: LibraryEntry(file: file, match: nil, folderName: nil), title: pending.title,
+                               resumeFrom: 0, played: played, next: nil, season: pending.season, episode: pending.episode)
     }
 }

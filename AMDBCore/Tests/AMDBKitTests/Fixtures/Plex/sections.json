@@ -1,0 +1,5 @@
+{"MediaContainer":{"size":4,"allowSync":false,"title1":"Plex Library","Directory":[
+ {"allowSync":true,"art":"/:/resources/movie-fanart.jpg","composite":"/library/sections/1/composite/1","filters":true,"refreshing":false,"key":"1","type":"movie","title":"Movies","agent":"tv.plex.agents.movie","scanner":"Plex Movie","language":"en-US","uuid":"aaaa","Location":[{"id":1,"path":"/data/movies"}]},
+ {"allowSync":true,"key":"2","type":"show","title":"TV Shows","agent":"tv.plex.agents.series","language":"en-US","uuid":"bbbb"},
+ {"key":"3","type":"artist","title":"Music","agent":"tv.plex.agents.music"},
+ {"key":"4","type":"photo","title":"Photos"}]}}

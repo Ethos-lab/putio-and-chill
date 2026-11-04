@@ -27,8 +27,10 @@ final class SignedOutUITests: XCTestCase {
     /// The Library tab shows a sign-in card instead of files.
     func testLibraryAsksToSignIn() {
         let app = launch("library")
-        XCTAssertTrue(app.staticTexts["Your put.io library"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Your library"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Sign in with put.io"].exists)
+        XCTAssertTrue(app.buttons["add-jellyfin-server"].exists, "a Jellyfin server is offered next to put.io")
+        XCTAssertTrue(app.buttons["add-plex-account"].exists, "a Plex account is offered too")
         XCTAssertFalse(app.buttons["Files: browse and manage all of put.io"].exists, "no put.io file manager while signed out")
         shot("signed-out-library")
     }
@@ -38,7 +40,7 @@ final class SignedOutUITests: XCTestCase {
         let app = launch("title")
         let signIn = app.buttons["sign-in-to-play"]
         XCTAssertTrue(signIn.waitForExistence(timeout: 30), "where Play would be, the page offers sign-in")
-        XCTAssertFalse(app.descendants(matching: .any)["not-in-putio"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["not-in-library"].exists)
         // My List works without an account (and is kept between runs, so the title may already be on it).
         let add = app.buttons["Add to My List"], remove = app.buttons["Remove from My List"]
         XCTAssertTrue(add.exists || remove.exists, "My List works without an account")

@@ -4,9 +4,14 @@ import Foundation
 final class StubTransport: HTTPTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [URLRequest] = []
-    private let handler: @Sendable (URLRequest) throws -> (Int, Data)
+    private let handler: @Sendable (URLRequest) throws -> (Int, Data, [String: String])
 
     init(handler: @escaping @Sendable (URLRequest) throws -> (Int, Data)) {
+        self.handler = { request in let (status, data) = try handler(request); return (status, data, [:]) }
+    }
+
+    /// Answers with response headers too.
+    init(withHeaders handler: @escaping @Sendable (URLRequest) throws -> (Int, Data, [String: String])) {
         self.handler = handler
     }
 
@@ -20,8 +25,8 @@ final class StubTransport: HTTPTransport, @unchecked Sendable {
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         lock.withLock { recorded.append(request) }
-        let (status, data) = try handler(request)
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        let (status, data, headers) = try handler(request)
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
         return (data, response)
     }
 }

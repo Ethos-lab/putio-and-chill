@@ -26,9 +26,10 @@ public final class VideoConversions {
         self.putio = putio
     }
 
-    /// Whether put.io has to convert the file before Apple devices can play it (and the MP4 isn't ready yet).
+    /// Whether put.io has to convert the file before Apple devices can play it (and the MP4 isn't ready yet). Never
+    /// for another source's file (put.io doesn't have it).
     public func needsConversion(fileID: Int64) async -> Bool {
-        guard let putio, let file = try? await putio.fileStatus(id: fileID) else { return false }
+        guard SourceID.isPutio(fileID), let putio, let file = try? await putio.fileStatus(id: fileID) else { return false }
         return !file.isStreamable
     }
 
@@ -49,7 +50,7 @@ public final class VideoConversions {
     }
 
     private func convert(fileID: Int64) async -> Bool {
-        guard let putio else { return false }
+        guard SourceID.isPutio(fileID), let putio else { return false }
         if states[fileID] == nil || states[fileID] == .failed { states[fileID] = .queued }
         var status = try? await putio.mp4Status(fileID: fileID)
         if status == nil || status?.status == .notAvailable || status?.status == .error {

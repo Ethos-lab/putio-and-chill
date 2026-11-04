@@ -3,8 +3,8 @@ import AMDBKit
 import SwiftUI
 
 /// A show's main button, from where you are in it (its Continue Watching card): resume the episode you're watching,
-/// or play the one up next after a watched one ("Play S2 E5"), never resume a finished one. Up next but not in
-/// put.io: Get & Watch for that episode. Nothing watched yet: no button (the episodes are below).
+/// or play the one up next after a watched one ("Play S2 E5"), never resume a finished one. Up next but not in your
+/// library (no source has it): Get & Watch for that episode. Nothing watched yet: no button (the episodes are below).
 struct ShowPrimaryActions: View {
     let model: TitleModel
     @Environment(AppModel.self) private var app

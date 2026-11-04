@@ -6,10 +6,17 @@ public struct LibraryEntry: Identifiable, Sendable, Hashable, Codable {
     public let file: PutioFile
     public var match: LibraryMatch?
     public let folderName: String?
+    /// Where the item comes from when it isn't put.io; absent in files written before other sources existed.
+    public let source: EntrySource?
 
-    public init(file: PutioFile, match: LibraryMatch?, folderName: String?) {
-        self.file = file; self.match = match; self.folderName = folderName
+    public init(file: PutioFile, match: LibraryMatch?, folderName: String?, source: EntrySource? = nil) {
+        self.file = file; self.match = match; self.folderName = folderName; self.source = source
     }
+
+    /// True for put.io files (the only kind older builds knew): no other source, and a put.io id. A source-less entry
+    /// with a negative id is another source's item known only from the play log of another device; it is put.io's to
+    /// no one (see `sourceKey`).
+    public var isPutio: Bool { source == nil && SourceID.isPutio(file.id) }
 
     public var id: Int64 { file.id }
     public var startFrom: Int { file.startFrom ?? 0 }
@@ -43,13 +50,16 @@ public struct LibrarySnapshot: Codable, Sendable, Equatable {
     /// Files put.io said no longer exist (`LibraryIndex.goneFiles`), so the other devices' list can't bring a deleted
     /// file back as a resume card at the next launch. Absent in older caches.
     public var goneFiles: Set<Int64>?
+    /// Another source's items it says are played (`LibraryIndex.sourcePlayed`). Absent in older caches.
+    public var sourcePlayed: Set<Int64>?
 
     public init(entries: [LibraryEntry], updatedAt: Date, progress: [Int64: Int]? = nil, folders: [PutioFile]? = nil,
                 durations: [Int64: Int]? = nil, watched: [Int64: Date]? = nil, scope: String? = nil,
-                positions: [Int64: WatchProgress]? = nil, hiddenCards: [Int64: Int]? = nil, goneFiles: Set<Int64>? = nil) {
+                positions: [Int64: WatchProgress]? = nil, hiddenCards: [Int64: Int]? = nil, goneFiles: Set<Int64>? = nil,
+                sourcePlayed: Set<Int64>? = nil) {
         self.entries = entries; self.updatedAt = updatedAt; self.progress = progress; self.folders = folders
         self.durations = durations; self.watched = watched; self.scope = scope; self.positions = positions
-        self.hiddenCards = hiddenCards; self.goneFiles = goneFiles
+        self.hiddenCards = hiddenCards; self.goneFiles = goneFiles; self.sourcePlayed = sourcePlayed
     }
 
     /// Positions, including those an older build saved (as already sent to put.io: put.io's newer value may replace them).
@@ -133,7 +143,16 @@ public final class LibraryIndex {
     private let cache: LibraryCache
     private let maxFolders: Int
     private let parallelism: Int
+    /// Where the library comes from (put.io, Jellyfin servers), in Settings order.
+    public private(set) var sources: [any MediaSource] = []
+    /// What went wrong reading each source at the last update (a failed source keeps its last entries).
+    public private(set) var sourceErrors: [SourceKey: AppError] = [:]
+    /// put.io, for the put.io-only work (positions, deletes, organizing); also one of `sources` when connected.
     private var putio: (any PutioService)?
+    private var catalog: (any CatalogService)?
+    /// Sources other than put.io read at least once this session: their first read says nothing about when a position
+    /// was watched (put.io's first read is the first update ever, `lastUpdated`).
+    private var sourcesRead: Set<SourceKey> = []
     private(set) var matcher: LibraryMatcher?
     /// Fix Match choices (a copy of what `LocalState` keeps), applied before automatic matching.
     public internal(set) var overrides = MatchOverrides()
@@ -142,6 +161,11 @@ public final class LibraryIndex {
     /// Four lookups at a time keeps well under TMDB's rate limit (each file can take two searches).
     private let matchParallelism = 4
     @ObservationIgnored private var currentRefresh: Task<Void, Never>?
+    /// The `generation` the running update was started for: once the sources change, what it reads is thrown away.
+    @ObservationIgnored private var currentRefreshGeneration = 0
+    /// Another put.io account (or put.io again, after signing out) while other sources kept the library: put.io's
+    /// first read for it says nothing about when a position was watched, as on the very first update.
+    @ObservationIgnored private var putioUnread = false
     /// Counts the put.io accounts configured so far. Work started against one (an update, a position check) checks
     /// it before writing anything: after a sign-out, or another account signing in, what it read is not this account's.
     @ObservationIgnored private(set) var generation = 0
@@ -157,6 +181,9 @@ public final class LibraryIndex {
     private var playedOutside: [Int64: LibraryEntry] = [:]
     /// Files put.io says no longer exist (asked for their position): never brought back from another device's list.
     var goneFiles: Set<Int64> = []
+    /// Another source's items it says are played, with no position (a Jellyfin server's "played"): shown as watched
+    /// (a ✓) while nothing on this device says otherwise. Not a play here: no Up Next card comes of it alone.
+    var sourcePlayed: Set<Int64> = []
     /// What TMDB said comes after each show's watched episode (`ContinueWatching`); kept for this session.
     var upNextFound: [EpisodeKey: UpNextFound] = [:]
     /// Files whose Continue Watching card was removed, with what the card showed then (`ContinueWatching.swift`).
@@ -171,37 +198,135 @@ public final class LibraryIndex {
         self.parallelism = max(parallelism, 1)
     }
 
-    /// put.io is connected; without it the library is empty and nothing reads put.io.
-    public var isConnected: Bool { putio != nil }
+    /// A source is connected; without one the library is empty and nothing reads put.io.
+    public var isConnected: Bool { !sources.isEmpty }
 
+    /// The connected source an entry plays from (nil: its source isn't connected).
+    public func source(for entry: LibraryEntry) -> (any MediaSource)? {
+        guard let key = entry.sourceKey else { return nil }
+        return sources.first { $0.key == key }
+    }
+
+    /// put.io as the only source (or none).
     public func configure(putio: (any PutioService)?, catalog: (any CatalogService)?) {
-        let signedOut = self.putio != nil && putio == nil
+        configure(sources: putio.map { [PutioSource(putio: $0, maxFolders: maxFolders, parallelism: parallelism)] } ?? [],
+                  putio: putio, catalog: catalog)
+    }
+
+    /// Every source, in Settings order, and put.io (also among `sources` when connected) for its own features. A
+    /// source that's no longer there takes its entries and what was kept about them along.
+    /// - Parameter putioAccountChanged: put.io was signed in to, out of, or into another account (the app knows from
+    ///   the token): what was kept about the old account's files goes, and the new one's first read is a first read.
+    public func configure(sources: [any MediaSource], putio: (any PutioService)?, catalog: (any CatalogService)?,
+                          putioAccountChanged: Bool = false) {
+        let signedOut = !self.sources.isEmpty && sources.isEmpty
+        let before = Set(self.sources.map(\.key))
+        var dropped = before.subtracting(sources.map(\.key))
+        // Straight from one put.io account to another: the old one's files go as if it had signed out.
+        if putioAccountChanged, before.contains(.putio) { dropped.insert(.putio) }
+        self.sources = sources
         self.putio = putio
+        self.catalog = catalog
         generation += 1
         matcher = catalog.map { LibraryMatcher(catalog: $0) }
-        if putio == nil {
-            // An update still walking the old account must not write its files back over the empty library.
-            currentRefresh?.cancel()
-            currentRefresh = nil
-            entries = []
-            playedOutside = [:]
-            positions = [:]
-            upNextFound = [:]
-            touchedOrder = [:]
+        if sources.isEmpty {
+            clearAll(signedOut: signedOut)
+        } else {
+            if putioAccountChanged || dropped.contains(.putio) { putioUnread = true }
+            for key in dropped {
+                let ids = dropState(of: key)
+                Task { await self.dropStored(ids, of: key) }
+            }
+        }
+    }
+
+    /// Removes a source (a Jellyfin server signed out or removed): its entries, positions, lengths, hidden cards,
+    /// matches and subtitle choices go; every other source's stay.
+    public func removeSource(_ key: SourceKey) async {
+        guard sources.contains(where: { $0.key == key }) || entries.contains(where: { $0.sourceKey == key }) else { return }
+        sources.removeAll { $0.key == key }
+        if key == .putio { putio = nil }
+        // An update reading the removed source must not write its entries back.
+        generation += 1
+        if sources.isEmpty {
+            clearAll(signedOut: true)
+            return
+        }
+        let ids = dropState(of: key)
+        await dropStored(ids, of: key)
+    }
+
+    /// Signed out of everything: an update still reading the old accounts must not write their files back over the
+    /// empty library.
+    private func clearAll(signedOut: Bool) {
+        currentRefresh?.cancel()
+        currentRefresh = nil
+        entries = []
+        playedOutside = [:]
+        positions = [:]
+        upNextFound = [:]
+        touchedOrder = [:]
+        goneFiles = []
+        sourcePlayed = []
+        lastUpdated = nil
+        entriesScope = nil
+        needsRescan = false
+        putioUnread = false
+        sourceErrors = [:]
+        sourcesRead = []
+        // Signing out forgets the cached library so another account never sees it.
+        if signedOut { Task { [cache] in await cache.clear() } }
+    }
+
+    /// Forgets what's kept on screen and in memory for a source's entries; returns their ids. For put.io that's every
+    /// non-negative id (as signing out of put.io did before other sources existed).
+    private func dropState(of key: SourceKey) -> Set<Int64> {
+        let ids = Set(entries.filter { $0.sourceKey == key }.map(\.id))
+            .union(playedOutside.values.filter { $0.sourceKey == key }.map(\.id))
+        func belongs(_ id: Int64) -> Bool { key == .putio ? SourceID.isPutio(id) : ids.contains(id) }
+        if key == .putio {
+            folderTree = FolderTree(folders: [])
             goneFiles = []
-            lastUpdated = nil
             entriesScope = nil
             needsRescan = false
-            // Signing out forgets the cached library so another account never sees it.
-            if signedOut { Task { [cache] in await cache.clear() } }
         }
+        entries.removeAll { $0.sourceKey == key }
+        playedOutside = playedOutside.filter { !belongs($0.key) }
+        positions = positions.filter { !belongs($0.key) }
+        durations = durations.filter { !belongs($0.key) }
+        hiddenCards = hiddenCards.filter { !belongs($0.key) }
+        sourcePlayed = sourcePlayed.filter { !belongs($0) }
+        touchedOrder = touchedOrder.filter { !belongs($0.key) }
+        sourceErrors[key] = nil
+        sourcesRead.remove(key)
+        return ids
+    }
+
+    /// The saved part: matches, misses, subtitle choices and finished marks of another source's entries (put.io's stay,
+    /// as signing out of put.io always kept them), then the cached library.
+    private func dropStored(_ ids: Set<Int64>, of key: SourceKey) async {
+        if key != .putio, !ids.isEmpty {
+            await store.update { state in
+                for id in ids {
+                    state.matches[id] = nil
+                    state.unmatched.remove(id)
+                    state.unmatchedAt[id] = nil
+                    state.subtitleChoices[id] = nil
+                    state.matchOverrides.files[id] = nil
+                }
+                state.finished.removeAll { ids.contains($0.fileID) }
+            }
+            overrides = await store.snapshot.matchOverrides
+        }
+        await persist()
     }
 
     /// Shows the library saved last time, instantly, before any network request.
     public func loadCached() async {
         overrides = await store.snapshot.matchOverrides
-        guard entries.isEmpty, putio != nil, let snapshot = await cache.load() else { return }
-        entries = Self.sorted(snapshot.entries.map { entry in
+        guard entries.isEmpty, isConnected, let snapshot = await cache.load() else { return }
+        let connected = Set(sources.map(\.key))
+        entries = Self.sorted(snapshot.entries.filter { $0.sourceKey.map(connected.contains) ?? false }.map { entry in
             var entry = entry
             if let fixed = EpisodeNumbering.repaired(entry.match, fileName: entry.file.name) { entry.match = fixed }
             return entry
@@ -215,6 +340,8 @@ public final class LibraryIndex {
         for (id, seconds) in snapshot.durations ?? [:] where durations[id] == nil { durations[id] = seconds }
         for (id, mark) in snapshot.hiddenCards ?? [:] where hiddenCards[id] == nil { hiddenCards[id] = mark }
         goneFiles.formUnion(snapshot.goneFiles ?? [])
+        let shown = Set(entries.map(\.id))
+        sourcePlayed.formUnion((snapshot.sourcePlayed ?? []).filter(shown.contains))
     }
 
     /// Whether the library is older than `maxAge` (or was never fetched).
@@ -232,44 +359,122 @@ public final class LibraryIndex {
     public func refresh(retryUnmatched: Bool = false, afterChanges: Bool = false, now: Date = Date()) async {
         // An update is already running (e.g. the one at launch): wait for it. If this one was asked for by the user
         // (pull to refresh, Update Now) or follows changes, run again afterwards rather than doing nothing.
+        // One started before the sources changed (a server added or removed, put.io signed in) would only be thrown
+        // away: it stops, and a fresh one reads the sources as they are now.
         if let running = currentRefresh {
-            await running.value
-            guard retryUnmatched || afterChanges else { return }
+            if currentRefreshGeneration != generation {
+                running.cancel()
+                await running.value
+            } else {
+                await running.value
+                guard retryUnmatched || afterChanges else { return }
+            }
             // Someone else already started a newer one meanwhile: that one will do.
             if let another = currentRefresh, another != running { await another.value; return }
         }
         let task = Task { await self.performRefresh(retryUnmatched: retryUnmatched, now: now) }
         currentRefresh = task
+        currentRefreshGeneration = generation
         await task.value
         if currentRefresh == task { currentRefresh = nil }
     }
 
+    /// What reading one source gave.
+    private enum SourceRead: Sendable {
+        case items([SourceItem], folders: [PutioFile]?)
+        case failed(any Error)
+    }
+
     private func performRefresh(retryUnmatched: Bool, now: Date) async {
-        guard let putio else { return }
+        let sources = sources
+        guard !sources.isEmpty else { return }
         isRefreshing = true
         defer { isRefreshing = false }
         // Every wait below can end after a sign-out: nothing read from the old account is written then.
         let account = generation
         func stillSignedIn() -> Bool { account == generation }
-        // put.io is the truth for files played before this walk; ones played during it are kept (see withPlayed).
+        // The sources are the truth for files played before this walk; ones played during it are kept (see withPlayed).
         playedOutside = [:]
         let before = Set(entries.map(\.id))
         let scope = scope
         let rescoped = needsRescan
-        // put.io's positions in the list are as of when the walk began (a save during it is newer).
+        // Positions in the lists are as of when the reads began (a save during them is newer).
         let walkStarted = Date()
-        let updatedBefore = lastUpdated != nil
-        do {
-            var folders: [PutioFile] = []
-            let found = try await Self.walk(putio, scope: scope, maxFolders: maxFolders, parallelism: parallelism) { folders.append($0) }
-            guard stillSignedIn() else { return }
-            folderTree = FolderTree(folders: folders)
-            entriesScope = scope.signature
-            if self.scope.signature == scope.signature { needsRescan = false }
-            notePutioList(found.map(\.file), readAt: walkStarted, firstRead: !updatedBefore)
+        let updatedBefore = lastUpdated != nil && !putioUnread
+        var reads: [SourceRead?] = Array(repeating: nil, count: sources.count)
+        // Sources whose positions were already noted (each once per update, however often it's shown).
+        var noted: Set<Int> = []
+        // Files matched (or found to have no match, or not looked up because TMDB failed) by an earlier showing in
+        // this update: never looked up twice.
+        var decided: [Int64: LibraryMatch?] = [:]
+        let putioIndex = sources.firstIndex { $0.key == .putio }
+
+        /// Shows what the sources read so far found (`final`: all of them have answered), matching what's new. A source
+        /// still being read shows its entries as they were. Returns false once the sources changed (nothing more is
+        /// written then).
+        func show(final: Bool) async -> Bool {
+            var found: [SourceItem] = []
+            // Entries of sources that couldn't be read (or haven't answered yet): shown as they were (already matched),
+            // until a read works.
+            var stale: [LibraryEntry] = []
+            var errors: [SourceKey: AppError] = [:]
+            var answered = 0
+            for (index, source) in sources.enumerated() {
+                switch reads[index] {
+                case let .items(items, folders)?:
+                    answered += 1
+                    found += items
+                    if let folders, stillSignedIn() { folderTree = FolderTree(folders: folders) }
+                case let .failed(error)?:
+                    answered += 1
+                    errors[source.key] = (error as? AppError) ?? .transport(error.localizedDescription)
+                    stale += entries.filter { $0.sourceKey == source.key }
+                case nil:
+                    stale += entries.filter { $0.sourceKey == source.key }
+                }
+            }
+            guard stillSignedIn() else { return false }
+            if final {
+                sourceErrors = errors
+            } else {
+                for (index, source) in sources.enumerated() where reads[index] != nil { sourceErrors[source.key] = errors[source.key] }
+            }
+            // Nothing could be read (so far): the library stays as it was.
+            if errors.count == answered {
+                if final { lastError = errors[.putio] ?? sources.first.flatMap { errors[$0.key] } }
+                return true
+            }
+            for (index, source) in sources.enumerated() where !noted.contains(index) {
+                guard case let .items(items, _)? = reads[index] else { continue }
+                noted.insert(index)
+                if source.key == .putio {
+                    notePutioList(items.map(\.entry.file), readAt: walkStarted, firstRead: !updatedBefore)
+                    putioUnread = false
+                    entriesScope = scope.signature
+                    if self.scope.signature == scope.signature { needsRescan = false }
+                } else {
+                    // Another server's own watch state: positions, played, and when (`noteSourceProgress`).
+                    var values: [Int64: SourceProgress] = [:]
+                    for item in items {
+                        values[item.entry.id] = item.progress ?? SourceProgress(seconds: item.entry.startFrom, played: false)
+                    }
+                    noteSourceProgress(values, readAt: walkStarted, firstRead: !sourcesRead.contains(source.key))
+                    sourcesRead.insert(source.key)
+                }
+            }
             let state = await store.snapshot
-            guard stillSignedIn() else { return }
-            var result = found.map { LibraryEntry(file: $0.file, match: state.matches[$0.file.id], folderName: $0.folder) }
+            guard stillSignedIn() else { return false }
+            var result = found.map { item in
+                LibraryEntry(file: item.entry.file, match: state.matches[item.entry.id], folderName: item.entry.folderName,
+                             source: item.entry.source)
+            }
+            // What a source identified itself is trusted; a match kept from before is used only while it's still that.
+            var known: [Int: KnownMatch] = [:]
+            for (index, item) in found.enumerated() {
+                guard let match = item.known else { continue }
+                known[index] = match
+                if let kept = result[index].match, !Self.agrees(kept, with: match) { result[index].match = nil }
+            }
             // Earlier builds saved one file of each finished season pack as "season N" with no episode: complete
             // those from the file name (nothing else saved about them changes).
             var repaired: [Int64: LibraryMatch] = [:]
@@ -282,7 +487,7 @@ public final class LibraryIndex {
             if !repaired.isEmpty {
                 let fixes = repaired
                 await store.update { state in for (id, match) in fixes { state.matches[id] = match } }
-                guard stillSignedIn() else { return }
+                guard stillSignedIn() else { return false }
             }
             // Fix Match choices come first: those files are never looked up.
             overrides = state.matchOverrides
@@ -291,77 +496,121 @@ public final class LibraryIndex {
                     result[index].match = chosen.match(fileName: result[index].file.name)
                 }
             }
-            lastError = nil
+            lastError = errors[.putio]
+            func show(_ list: [LibraryEntry]) { entries = withPlayed(list + stale) }
+            // No TMDB: shown as found, and nothing more (as before other sources existed).
             guard let matcher else {
-                entries = withPlayed(result)
-                return
+                show(result)
+                return true
             }
-            // A file shows once it's matched (or known not to match), never as a raw file name while it waits.
-            // "No match" is trusted for three days (and never when it has no date: older builds also recorded
-            // network errors as no match).
-            func knownMiss(_ id: Int64) -> Bool {
-                guard !retryUnmatched, state.unmatched.contains(id), let at = state.unmatchedAt[id] else { return false }
-                return now.timeIntervalSince(at) < Self.unmatchedRetry
-            }
-            var settled = result.map { $0.match != nil || knownMiss($0.id) }
-            let pending = result.indices.filter { !settled[$0] }
-            pendingMatches = pending.count
-            entries = withPlayed(result.indices.filter { settled[$0] }.map { result[$0] })
-            await withTaskGroup(of: (Int, MatchOutcome).self) { group in
-                var next = 0
-                var done = 0
-                func add() {
-                    let index = pending[next]
-                    let entry = result[index]
-                    group.addTask { (index, await Self.matchOutcome(entry, matcher)) }
-                    next += 1
+            do {
+                let catalog = catalog
+                // A file shows once it's matched (or known not to match), never as a raw file name while it waits.
+                // "No match" is trusted for three days (and never when it has no date: older builds also recorded
+                // network errors as no match).
+                func knownMiss(_ id: Int64) -> Bool {
+                    guard !retryUnmatched, state.unmatched.contains(id), let at = state.unmatchedAt[id] else { return false }
+                    return now.timeIntervalSince(at) < Self.unmatchedRetry
                 }
-                while next < min(matchParallelism, pending.count) { add() }
-                while let (index, outcome) = await group.next() {
-                    guard stillSignedIn() else { group.cancelAll(); return }
-                    let id = result[index].id
-                    switch outcome {
-                    case let .matched(match):
-                        result[index].match = match
-                        await store.update { state in
-                            state.matches[id] = match
-                            state.unmatched.remove(id)
-                            state.unmatchedAt[id] = nil
+                for index in result.indices where result[index].match == nil {
+                    if case let match?? = decided[result[index].id] { result[index].match = match }
+                }
+                // A source's own identification (`known`) is never skipped for an old miss by name.
+                var settled = result.indices.map {
+                    result[$0].match != nil || decided[result[$0].id] != nil || (known[$0] == nil && knownMiss(result[$0].id))
+                }
+                let pending = result.indices.filter { !settled[$0] }
+                pendingMatches = pending.count
+                show(result.indices.filter { settled[$0] }.map { result[$0] })
+                let completed = await withTaskGroup(of: (Int, MatchOutcome).self) { group -> Bool in
+                    var next = 0
+                    var done = 0
+                    func add() {
+                        let index = pending[next]
+                        let entry = result[index]
+                        if let match = known[index], let catalog {
+                            group.addTask { (index, await Self.knownOutcome(match, catalog)) }
+                        } else {
+                            group.addTask { (index, await Self.matchOutcome(entry, matcher)) }
                         }
-                    case .noMatch:
-                        await store.update { state in
-                            state.unmatched.insert(id)
-                            state.unmatchedAt[id] = now
-                        }
-                    case .failed:
-                        // TMDB couldn't be reached: not a verdict; the next refresh tries again.
-                        break
+                        next += 1
                     }
-                    guard stillSignedIn() else { group.cancelAll(); return }
-                    settled[index] = true
-                    done += 1
-                    pendingMatches -= 1
-                    if done % 6 == 0 { entries = withPlayed(result.indices.filter { settled[$0] }.map { result[$0] }) }
-                    if next < pending.count { add() }
+                    while next < min(matchParallelism, pending.count) { add() }
+                    while let (index, outcome) = await group.next() {
+                        guard stillSignedIn() else { group.cancelAll(); return false }
+                        let id = result[index].id
+                        switch outcome {
+                        case let .matched(match):
+                            result[index].match = match
+                            decided[id] = .some(match)
+                            await store.update { state in
+                                state.matches[id] = match
+                                state.unmatched.remove(id)
+                                state.unmatchedAt[id] = nil
+                            }
+                        case .noMatch:
+                            decided[id] = .some(nil)
+                            await store.update { state in
+                                state.unmatched.insert(id)
+                                state.unmatchedAt[id] = now
+                            }
+                        case .failed:
+                            // TMDB couldn't be reached: not a verdict; the next update tries again.
+                            decided[id] = .some(nil)
+                        }
+                        guard stillSignedIn() else { group.cancelAll(); return false }
+                        settled[index] = true
+                        done += 1
+                        pendingMatches -= 1
+                        if done % 6 == 0 { show(result.indices.filter { settled[$0] }.map { result[$0] }) }
+                        if next < pending.count { add() }
+                    }
+                    return true
                 }
+                guard completed, stillSignedIn() else { pendingMatches = 0; return false }
+                pendingMatches = 0
             }
-            guard stillSignedIn() else { pendingMatches = 0; return }
-            pendingMatches = 0
-            entries = withPlayed(result)
+            show(result)
+            guard final else { return true }
             let now = Date()
-            lastUpdated = now
+            // put.io unread (another source answered): its freshness doesn't advance, so the next due check retries it.
+            if errors[.putio] == nil { lastUpdated = now }
             prunePositions(now: now)
             await persist()
             let after = Set(entries.map(\.id))
             onUpdated?(LibraryChange(added: after.subtracting(before).count, removed: before.subtracting(after).count,
                                      rescoped: rescoped))
-        } catch is CancellationError {
-            return
-        } catch let error as AppError {
-            lastError = error
-        } catch {
-            lastError = .transport(error.localizedDescription)
+            return true
         }
+
+        // Every source at once; a failure is that source's own. While others are still being read, what has come in is
+        // shown (put.io's first), so a slow or unreachable server never holds up the rest.
+        let complete = await withTaskGroup(of: (Int, SourceRead).self) { group -> Bool in
+            for (index, source) in sources.enumerated() {
+                group.addTask {
+                    do {
+                        if let putio = source as? PutioSource {
+                            let walked = try await putio.walk(scope: scope)
+                            return (index, .items(walked.items, folders: walked.folders))
+                        }
+                        return (index, .items(try await source.library(), folders: nil))
+                    } catch {
+                        return (index, .failed(error))
+                    }
+                }
+            }
+            var waiting = sources.count
+            for await (index, read) in group {
+                if case let .failed(error) = read, error is CancellationError { group.cancelAll(); return false }
+                reads[index] = read
+                waiting -= 1
+                guard waiting > 0, putioIndex.map({ reads[$0] != nil }) ?? true else { continue }
+                if await !show(final: false) { group.cancelAll(); return false }
+            }
+            return true
+        }
+        guard complete else { return }
+        _ = await show(final: true)
     }
 
     /// In-progress files of Continue Watching (`continueWatchingCards` without its Up Next cards), most recently
@@ -376,6 +625,11 @@ public final class LibraryIndex {
         let ta = touchedOrder[a.id], tb = touchedOrder[b.id]
         if ta != nil || tb != nil { return (ta ?? -1) > (tb ?? -1) }
         return (a.file.updatedAt ?? "") > (b.file.updatedAt ?? "")
+    }
+
+    /// Whether the user has played this entry (on any device) since the library remembers; `watchedLater` orders those.
+    func hasBeenPlayed(_ entry: LibraryEntry) -> Bool {
+        positions[entry.id]?.watchedAt != nil || touchedOrder[entry.id] != nil
     }
 
     /// Newest files, each movie or show once, at its newest file (another version of a movie, a show's next episode).
@@ -437,10 +691,12 @@ public final class LibraryIndex {
     }
 
     /// A position saved on this device: the newest there is, waiting to reach put.io (`markSent`). `watched`: it
-    /// reached the end (`Watched`; `seconds` is 0 then).
+    /// reached the end (`Watched`; `seconds` is 0 then). Other sources' positions never wait: the player reports them
+    /// to their source itself (`PlaybackSession`).
     public func noteProgress(fileID: Int64, seconds: Int, now: Date = Date(), watched: Bool = false) {
         positions[fileID] = WatchProgress.merged(positions[fileID], WatchProgress(seconds: seconds, at: now, source: .device,
-                                                                                  watchedAt: now, pending: true,
+                                                                                  watchedAt: now,
+                                                                                  pending: SourceID.isPutio(fileID),
                                                                                   finishedAt: watched ? now : nil))
         touchCount += 1
         touchedOrder[fileID] = touchCount
@@ -470,9 +726,10 @@ public final class LibraryIndex {
     }
 
     /// Deletes files from put.io and forgets them locally.
+    /// Other sources' entries are left alone (deleting from them isn't something the app does).
     public func delete(_ doomed: [LibraryEntry]) async throws {
-        guard let putio, !doomed.isEmpty else { return }
-        let ids = doomed.map(\.id)
+        let ids = doomed.filter(\.isPutio).map(\.id)
+        guard let putio, !ids.isEmpty else { return }
         try await putio.deleteFiles(ids: ids)
         await forget(Set(ids))
     }
@@ -527,8 +784,8 @@ public final class LibraryIndex {
     /// Breadth-first walk of what `scope` covers, listing up to `parallelism` folders at a time: the top of put.io
     /// (its loose videos, and the in-scope folders there), everything below those, and the folders picked in Settings.
     /// Every top-level folder is still reported to `onFolder`, so the folder tree can find Movies and TV Series.
-    static func walk(_ putio: any PutioService, scope: LibraryScope = .standard, maxFolders: Int, parallelism: Int = 6,
-                     onFolder: (PutioFile) -> Void = { _ in }) async throws -> [FoundVideo] {
+    nonisolated static func walk(_ putio: any PutioService, scope: LibraryScope = .standard, maxFolders: Int, parallelism: Int = 6,
+                                 onFolder: (PutioFile) -> Void = { _ in }) async throws -> [FoundVideo] {
         struct Pending { let id: Int64; let name: String?; let optional: Bool }
         // A picked folder that no longer exists is skipped rather than failing the whole update.
         var queue = [Pending(id: 0, name: nil, optional: false)]
@@ -574,7 +831,8 @@ public final class LibraryIndex {
         await cache.save(LibrarySnapshot(entries: entries, updatedAt: lastUpdated, folders: Array(folderTree.folders.values),
                                          durations: durations, scope: entriesScope, positions: positions,
                                          hiddenCards: hiddenCards.isEmpty ? nil : hiddenCards,
-                                         goneFiles: goneFiles.isEmpty ? nil : goneFiles))
+                                         goneFiles: goneFiles.isEmpty ? nil : goneFiles,
+                                         sourcePlayed: sourcePlayed.isEmpty ? nil : sourcePlayed))
     }
 
     /// Folders that only hold subtitles, samples or artwork: not read (a season pack's "Subs" folder alone can hold
@@ -592,6 +850,27 @@ public final class LibraryIndex {
         case matched(LibraryMatch)
         case noMatch
         case failed
+    }
+
+    /// A match the source supplied, completed with TMDB's title and artwork (same retries as `matchOutcome`).
+    static func knownOutcome(_ known: KnownMatch, _ catalog: any CatalogService) async -> MatchOutcome {
+        for attempt in 0..<3 {
+            do {
+                let item = try await catalog.item(known.kind, id: known.tmdbID)
+                return .matched(LibraryMatch(tmdbID: known.tmdbID, mediaType: known.kind, season: known.season,
+                                             episode: known.episode, confidence: 1, title: item.title, year: item.year,
+                                             posterPath: item.posterPath, backdropPath: item.backdropPath))
+            } catch {
+                if attempt < 2 { try? await Task.sleep(for: .milliseconds(1500 * (attempt + 1))) }
+            }
+        }
+        return .failed
+    }
+
+    /// Whether a saved match still says what the source knows (else it's looked up again).
+    static func agrees(_ match: LibraryMatch, with known: KnownMatch) -> Bool {
+        match.tmdbID == known.tmdbID && match.mediaType == known.kind && match.season == known.season
+            && match.episode == known.episode
     }
 
     /// Matches with up to two retries (after 1.5 s and 3 s) when TMDB fails or rate-limits.

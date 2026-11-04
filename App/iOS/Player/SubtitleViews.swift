@@ -89,7 +89,7 @@ struct SubtitleSheet: View {
                     Section("Showing") {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(choice.release).font(.subheadline.weight(.semibold)).lineLimit(2)
-                            Text("\(languageName(choice.language)) · \(choice.putioKey == nil ? "OpenSubtitles" : "put.io")")
+                            Text("\(languageName(choice.language)) · \(choice.putioKey == nil ? "OpenSubtitles" : finder.sourceName)")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         HStack {
@@ -173,9 +173,12 @@ struct SubtitleSheet: View {
                             .disabled(finder.loadingPutioKey != nil)
                     }
                 } header: {
-                    Text("On put.io")
+                    Text("On \(finder.sourceName)")
                 } footer: {
-                    if finder.putioTracks.isEmpty { Text("put.io has no subtitles for this video. Search OpenSubtitles below.") }
+                    if finder.putioTracks.isEmpty {
+                        Text(finder.canSearch ? "\(finder.sourceName) has no subtitles for this video. Search OpenSubtitles below."
+                             : "\(finder.sourceName) has no subtitles for this video.")
+                    }
                 }
 
                 if finder.canSearch {
@@ -267,6 +270,7 @@ struct SubtitleSheet: View {
                     switch track.source {
                     case "mkv": tag("In the file", color: Theme.good)
                     case "folder": tag("Next to the file", color: .blue)
+                    case "source": tag("From \(finder.sourceName)", color: .blue)
                     default: tag("Fetched by put.io", color: .gray)
                     }
                     if let name = track.name, name != track.language {

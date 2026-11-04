@@ -1,0 +1,54 @@
+{
+  "Items": [
+    {
+      "Name": "Flash Gordon",
+      "ServerId": "SERVERID",
+      "Id": "54119ad70728f661a31b74b212c2375d",
+      "PremiereDate": "1954-10-15T00:00:00.0000000Z",
+      "OfficialRating": "B",
+      "ChannelId": null,
+      "CommunityRating": 6.2,
+      "RunTimeTicks": 15000000000,
+      "ProductionYear": 1954,
+      "ProviderIds": {
+        "Imdb": "tt0140738",
+        "Tmdb": "15116",
+        "TvRage": "3557",
+        "Tvdb": "70331"
+      },
+      "IsFolder": true,
+      "Type": "Series",
+      "UserData": {
+        "PlayedPercentage": 0,
+        "UnplayedItemCount": 3,
+        "PlaybackPositionTicks": 0,
+        "PlayCount": 0,
+        "IsFavorite": false,
+        "Played": false,
+        "Key": "70331",
+        "ItemId": "54119ad70728f661a31b74b212c2375d"
+      },
+      "Status": "Ended",
+      "AirDays": [],
+      "ImageTags": {
+        "Primary": "d9636ebfec9972ae89aebe2532aa74a0",
+        "Thumb": "8d583706fb65c71732cbeb4c8b660bb5"
+      },
+      "BackdropImageTags": [],
+      "ImageBlurHashes": {
+        "Primary": {
+          "d9636ebfec9972ae89aebe2532aa74a0": "dFFOTB?00:Xo^ftlrza01DELr^%1t.Mho{-;8{-q?EMw"
+        },
+        "Thumb": {
+          "8d583706fb65c71732cbeb4c8b660bb5": "WGGu8?Mx53.9mn-rF{wGMxJCACEM01Rjv#i_X4M_;9%4KfNF=yxb"
+        }
+      },
+      "LocationType": "FileSystem",
+      "MediaType": "Unknown",
+      "EndDate": "1955-07-15T00:00:00.0000000Z",
+      "OriginalLanguage": "en"
+    }
+  ],
+  "TotalRecordCount": 1,
+  "StartIndex": 0
+}

@@ -61,7 +61,7 @@ struct ComingUpView: View {
 
     @ViewBuilder private func shows(_ model: ComingUpModel) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            header("Your Upcoming Episodes", note: "Shows in put.io and My List")
+            header("Your Upcoming Episodes", note: "Shows in your library and My List")
             if model.yourEpisodes.isEmpty, !model.isLoading {
                 Text("Nothing scheduled in the next 30 days for your shows.").font(.subheadline).foregroundStyle(.secondary)
             }

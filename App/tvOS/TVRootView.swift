@@ -2,7 +2,8 @@ import AMDBCore
 import AMDBKit
 import SwiftUI
 
-/// Signed out: the put.io code screen. Signed in: tabs across the top, each with its own navigation.
+/// Signed out: the put.io code screen (or add a Jellyfin, Plex or WebDAV server). Signed in to any source: tabs across the
+/// top, each with its own navigation.
 struct TVRootView: View {
     /// Height of the collapsed sidebar (the pill at the top left).
     static let sidebarInset: CGFloat = 90
@@ -12,13 +13,17 @@ struct TVRootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var username: String?
-    /// The put.io account name for the top of the sidebar ("Account" until it's known).
-    private var accountName: String { username ?? "Account" }
+    /// Who's at the top of the sidebar: the put.io account, or the first other source (Jellyfin, Plex) without put.io.
+    private var accountName: String {
+        if app.putio == nil { return app.registry.servers.first?.userName ?? app.registry.plexAccount?.username ?? "Sources" }
+        return username ?? "Account"
+    }
 
     var body: some View {
         @Bindable var router = router
         Group {
-            if app.putio == nil {
+            // Signed in to put.io or any other source (Jellyfin, Plex, WebDAV, folders): the app; else the sign-in screen.
+            if !app.isSignedIn {
                 TVSignInView()
             } else {
                 // A sidebar on the left, as in Apple's TV app: it slides away while you browse.
@@ -45,14 +50,14 @@ struct TVRootView: View {
         .preferredColorScheme(.dark)
         // Leaving the app: make sure the Top Shelf shows what you were just watching.
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active, app.putio != nil {
+            if phase != .active, app.isSignedIn {
                 TVTopShelfPublisher.publish(app.library, force: true)
                 app.appWillLeave()
             }
             // Saved to or removed from My List on another device.
             if phase == .active { Task { await app.myList.sync() } }
             // Back in the app: Latest Movies / Shows are fetched every time it opens, and the library is checked.
-            if phase == .active, app.putio != nil {
+            if phase == .active, app.isSignedIn {
                 Task {
                     // Connections made on the iPhone (IMDb, ratings) reach the TV through iCloud Keychain.
                     if app.reloadSyncedTokens() { await app.imdbWatchlist.load(force: true) }
@@ -76,6 +81,10 @@ struct TVRootView: View {
                 TVPlayerView(request: request).id(request.id).ignoresSafeArea()
             }
         }
+        .fullScreenCover(isPresented: $router.showSignIn) { TVSignInView() }
+        // Signed in to any source (put.io, Jellyfin or Plex) from the sign-in screen: it closes by itself.
+        .onChange(of: app.isSignedIn) { _, signedIn in if signedIn { router.showSignIn = false } }
+        .onChange(of: app.putio != nil) { _, signedIn in if signedIn { router.showSignIn = false } }
     }
 
     // MARK: Sidebar
@@ -119,8 +128,11 @@ struct TVRootView: View {
             Tab("IMDb Watchlist", systemImage: "bookmark", value: TVTab.imdb) {
                 stack($router.listsPath) { TVIMDbWatchlistView() }
             }
-            Tab("Files", systemImage: "folder", value: TVTab.files) {
-                stack($router.listsPath) { TVFilesView(folder: .root) }
+            // Files is put.io's: not listed for someone with only a Jellyfin server (demo mode has a sample put.io).
+            if app.putio != nil {
+                Tab("Files", systemImage: "folder", value: TVTab.files) {
+                    stack($router.listsPath) { TVFilesView(folder: .root) }
+                }
             }
             // How many are on their way, in the title (tvOS sidebars have no badges).
             Tab(activeTransfers > 0 ? "Downloading · \(activeTransfers)" : "Downloading", systemImage: "arrow.down.circle",
@@ -174,6 +186,9 @@ struct TVRootView: View {
                 case let .collection(id): TVCollectionView(collectionID: id)
                 case .surprise: TVSurpriseView()
                 case .blast: TVSurpriseView(mode: .blast)
+                // put.io pages: the sign-in card instead without put.io (only a Jellyfin, Plex or WebDAV server).
+                case .organize where app.putio == nil, .files where app.putio == nil, .trash where app.putio == nil:
+                    TVSignInPage(title: "Files", message: "Sign in with put.io to browse and manage your files and its Trash.")
                 case .organize: TVOrganizeView()
                 case let .files(folder): TVFilesView(folder: folder)
                 case .trash: TVTrashView()
@@ -227,7 +242,7 @@ struct TVRootView: View {
     }
 
     private func open(_ link: DeepLink?) async {
-        guard let link, app.putio != nil else { return }
+        guard let link, app.isSignedIn else { return }
         if app.library.entries.isEmpty { await app.library.loadCached() }
         switch link {
         case let .play(fileID):

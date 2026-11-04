@@ -17,7 +17,8 @@ struct EpisodeList: View {
             if sizeClass == .compact {
                 VStack(alignment: .leading, spacing: 12) {
                     seasonMenu(seasons)
-                    if app.isSignedIn, let season = model.selectedSeason {
+                    // Both buttons are put.io's (its downloads, Get for the season).
+                    if app.putio != nil, let season = model.selectedSeason {
                         HStack(spacing: 10) {
                             downloadSeasonButton(season)
                             seasonButton(season)
@@ -29,7 +30,7 @@ struct EpisodeList: View {
                 HStack {
                     seasonMenu(seasons)
                     Spacer()
-                    if app.isSignedIn, let season = model.selectedSeason {
+                    if app.putio != nil, let season = model.selectedSeason {
                         downloadSeasonButton(season)
                         seasonButton(season)
                     }
@@ -122,10 +123,11 @@ struct EpisodeList: View {
         return text
     }
 
-    /// Saves every episode of the season that's already in put.io to this device. Says "Season downloaded" only when
-    /// every episode of the season is on the device.
+    /// Saves every episode of the season that's already in put.io to this device (downloads are put.io's: an episode
+    /// that's only on a Jellyfin server doesn't count, and one in both downloads put.io's copy). Says "Season
+    /// downloaded" only when every episode of the season is on the device; hidden when put.io has none of them.
     @ViewBuilder private func downloadSeasonButton(_ season: Int) -> some View {
-        let inPutio = model.episodes.compactMap { app.library.matching(tmdbID: model.item.tmdbID, season: season, episode: $0.number).first }
+        let inPutio = app.library.putioEpisodes(tmdbID: model.item.tmdbID, season: season, episodes: model.episodes.map(\.number))
         let states = inPutio.map { app.downloads.record(fileID: $0.id)?.state }
         let downloaded = states.filter { if case .done? = $0 { true } else { false } }.count
         let active = states.filter { if case .downloading? = $0 { true } else if case .queued? = $0 { true } else { false } }.count
