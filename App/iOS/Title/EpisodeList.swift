@@ -233,7 +233,8 @@ private struct EpisodeRow: View {
                 Text("\(episode.number). \(episode.name)").font(regular ? .headline : .subheadline.weight(.semibold))
                     .lineLimit(regular ? 1 : 2)
                 HStack(spacing: 10) {
-                    if let mark = putioMark { DownloadMark(status: mark, size: 12).fixedSize() }
+                    // iPhone: just the clock (the ring beside the row shows how far it is).
+                    if let mark = putioMark { DownloadMark(status: regular ? mark : mark.iconOnly, size: 12).fixedSize() }
                     if let score = model.episodeRatings[episode.number] {
                         IMDbScore(rating: score.rating).font(.caption.weight(.semibold)).fixedSize()
                     }

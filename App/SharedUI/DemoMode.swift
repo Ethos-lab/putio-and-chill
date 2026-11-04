@@ -12,6 +12,11 @@ enum DemoMode {
     /// `-demoFull`: put.io has only 1.5 GB free and a Movies folder with two movies, so Get & Watch offers to make room.
     static var isFull: Bool { ProcessInfo.processInfo.arguments.contains("-demoFull") }
 
+    /// `-demoSeasonGet [N]`: Severance's Season N (2 by default) is downloading as one pack (slowly), so the season
+    /// line and the episodes' clocks show.
+    static var getsSeason: Bool { ProcessInfo.processInfo.arguments.contains("-demoSeasonGet") }
+    static var seasonGot: Int { value(after: "-demoSeasonGet").flatMap(Int.init) ?? 2 }
+
     /// `-demoNoEpisodes`: sources have whole seasons but no single episodes, so Get asks about the season.
     static var hasNoEpisodes: Bool { ProcessInfo.processInfo.arguments.contains("-demoNoEpisodes") }
 
@@ -63,6 +68,19 @@ enum DemoMode {
                                                         season: 2, episode: 4, state: .done(relativePath: "Library/demo.movpkg")))
             await model.downloads.upsert(DownloadRecord(fileID: 3, title: "Heat", posterPath: nil, tmdbID: 949, kind: .movie,
                                                         season: nil, episode: nil, state: .downloading(progress: 0.42)))
+        }
+        if getsSeason {
+            Task {
+                let target = TransferTarget(tmdbID: DemoCatalog.shows[0].tmdbID, kind: .tv, title: "Severance", posterPath: nil, backdropPath: nil,
+                                            season: seasonGot, episode: nil)
+                let pack = Release(name: "Severance.S0\(seasonGot).1080p.WEB.H264-NTb", link: "magnet:?xt=urn:btih:" + String(repeating: "5", count: 40),
+                                   seeders: 120, sources: [SourceTag(.direct, "Sample Source A")])
+                // Once put.io is connected (the app connects it while starting up).
+                for _ in 0..<30 {
+                    try? await Task.sleep(for: .seconds(1))
+                    if (try? await model.transfers.send(pack, target: target, checkingSpace: false)) != nil { break }
+                }
+            }
         }
         // Lengths the player would have learned, so watched bars show (Interstellar, Severance S2 E4, Heat).
         for (fileID, seconds) in [(Int64(1), 10_140), (2, 3_300), (4, 10_200)] { model.library.noteDuration(fileID: fileID, seconds: seconds) }
@@ -447,10 +465,12 @@ final class DemoPutio: PutioService, @unchecked Sendable {
     func transfer(id: Int64) async throws -> PutioTransfer {
         guard let started = lock.withLock({ transfersStarted[id] }) else { throw AppError.http(service: "putio", status: 404) }
         let elapsed = Date().timeIntervalSince(started)
-        if elapsed < 8 {
-            let percent = Int(elapsed / 8 * 100)
+        // `-demoSeasonGet`: ten minutes, long enough to look at.
+        let length: TimeInterval = DemoMode.getsSeason ? 600 : 8
+        if elapsed < length {
+            let percent = Int(elapsed / length * 100)
             return PutioTransfer(id: id, name: "Demo", status: "DOWNLOADING", percentDone: percent, downSpeed: 48_000_000,
-                                 peersConnected: 112, estimatedTime: Int64(8 - elapsed), downloaded: Int64(percent) * 30_000_000)
+                                 peersConnected: 112, estimatedTime: Int64(length - elapsed), downloaded: Int64(percent) * 30_000_000)
         }
         let fileID = id + 100_000
         lock.withLock {

@@ -39,6 +39,12 @@ struct DownloadMark: View {
 }
 
 extension DownloadMark.Status {
+    /// The same mark without its text (where the progress already shows beside it).
+    var iconOnly: Self {
+        if case .downloading = self { return .downloading(nil) }
+        return self
+    }
+
     init(_ mark: SeasonMark) {
         switch mark {
         case .inPutio: self = .ready
