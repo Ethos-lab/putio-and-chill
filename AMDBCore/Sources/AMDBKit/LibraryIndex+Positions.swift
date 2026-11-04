@@ -10,6 +10,17 @@ extension LibraryIndex {
     /// When the file was last watched anywhere, if known.
     public func watchedAt(fileID: Int64) -> Date? { positions[fileID]?.watchedAt }
 
+    /// When each file was last watched, as far as anything here knows: positions, watched marks and the plays shared
+    /// with the user's other devices. Files never watched aren't in it.
+    public func lastSeen(fileIDs: [Int64], log: [WatchLogEntry]) -> [Int64: Date] {
+        var seen: [Int64: Date] = [:]
+        func note(_ id: Int64, _ date: Date?) { if let date, date > (seen[id] ?? .distantPast) { seen[id] = date } }
+        for id in fileIDs { note(id, positions[id]?.watchedAt); note(id, positions[id]?.finishedAt) }
+        let wanted = Set(fileIDs)
+        for entry in log where wanted.contains(entry.fileID) { note(entry.fileID, entry.at) }
+        return seen
+    }
+
     /// Watched to the end (`Watched`) on any device, and not rewatched since. A position saved elsewhere (another
     /// device, put.io's site) that's already in the last minutes (`Watched.threshold`) counts too, when the video's
     /// real length is known (the player's, or put.io's). Both forms answer the same for a file the library has:

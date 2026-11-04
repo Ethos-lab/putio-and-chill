@@ -76,6 +76,8 @@ public final class RoomKeeper {
     /// "Make room on put.io when a download doesn't fit" (Settings). Off: only the not-enough-space message.
     @ObservationIgnored public var isEnabled = true
 
+    /// The plays shared with the user's other devices (when each file was last watched there).
+    @ObservationIgnored public var watchLog: (@MainActor () -> [WatchLogEntry])?
     @ObservationIgnored private var putio: (any PutioService)?
     @ObservationIgnored private weak var library: LibraryIndex?
     @ObservationIgnored private let store: LocalStore
@@ -161,7 +163,8 @@ public final class RoomKeeper {
         for entry in entries { positions[entry.id] = library.resumeSeconds(for: entry) }
         let rules = RoomPlanner.Rules(watched: Set(entries.filter { library.isWatched($0) }.map(\.id)),
                                       positions: positions, myList: Set(state.myList.map(\.id)), target: target,
-                                      busyFolders: busyFolders())
+                                      busyFolders: busyFolders(),
+                                      lastSeen: library.lastSeen(fileIDs: entries.map(\.id), log: watchLog?() ?? []))
         return RoomPlanner.plan(needed: needed, entries: entries, folders: Array(library.folderTree.folders.values), rules: rules)
     }
 

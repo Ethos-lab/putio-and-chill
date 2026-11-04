@@ -62,21 +62,40 @@ public struct RoomCandidate: Identifiable, Sendable, Hashable {
     public let addedAt: Date?
     /// The library's videos inside (the ones a folder may hold; checked again before deleting).
     public let fileIDs: [Int64]
+    /// When any video in it was last watched; nil when none ever was (as far as the app knows).
+    public let seenAt: Date?
+    /// The seasons a show's download holds, sorted (one for a season, several for a whole-series download).
+    public let seasons: [Int]
 
     public init(id: Int64, isFolder: Bool, name: String, title: String, posterPath: String?, kind: Kind, season: Int?,
-                episode: Int?, size: Int64, watched: Bool, addedAt: Date?, fileIDs: [Int64]) {
+                episode: Int?, size: Int64, watched: Bool, addedAt: Date?, fileIDs: [Int64], seenAt: Date? = nil,
+                seasons: [Int] = []) {
         self.id = id; self.isFolder = isFolder; self.name = name; self.title = title; self.posterPath = posterPath
         self.kind = kind; self.season = season; self.episode = episode; self.size = size; self.watched = watched
-        self.addedAt = addedAt; self.fileIDs = fileIDs
+        self.addedAt = addedAt; self.fileIDs = fileIDs; self.seenAt = seenAt; self.seasons = seasons
     }
 
-    /// "Season 2", "S2 E4", nil for a movie.
+    /// What the order goes by: when it was last watched, or when put.io got it if it never was.
+    public var lastSeen: Date? { seenAt ?? addedAt }
+
+    /// "Season 2", "Seasons 1–10", "3 seasons", "S2 E4", nil for a movie.
     public var detail: String? {
-        switch (season, episode) {
-        case let (season?, episode?): "S\(season) E\(episode)"
-        case let (season?, nil): "Season \(season)"
-        default: nil
+        if seasons.count > 1 {
+            let consecutive = zip(seasons, seasons.dropFirst()).allSatisfy { $1 == $0 + 1 }
+            return consecutive ? "Seasons \(seasons[0])–\(seasons[seasons.count - 1])" : "\(seasons.count) seasons"
         }
+        switch (season, episode) {
+        case let (season?, episode?): return "S\(season) E\(episode)"
+        case let (season?, nil): return "Season \(season)"
+        default: return nil
+        }
+    }
+
+    /// "Last watched 3 months ago", "Never watched · added 3 Oct 2026".
+    public func seenText(now: Date = Date()) -> String {
+        if let seenAt { return "Last watched " + RelativeDateTimeFormatter().localizedString(for: seenAt, relativeTo: now) }
+        guard let addedAt else { return "Never watched" }
+        return "Never watched · added \(addedAt.formatted(date: .abbreviated, time: .omitted))"
     }
 }
 
@@ -84,7 +103,7 @@ public struct RoomCandidate: Identifiable, Sendable, Hashable {
 public struct RoomPlan: Sendable, Hashable {
     /// Bytes to free.
     public let needed: Int64
-    /// Everything allowed to go, in order: watched first, then unwatched; oldest added first within each.
+    /// Everything allowed to go, in order: the one unseen longest first.
     public let candidates: [RoomCandidate]
     /// The suggestion: the fewest candidates from the front that free `needed`. Empty when even all of them can't.
     public let suggested: Set<Int64>
@@ -114,10 +133,14 @@ public struct RoomPlan: Sendable, Hashable {
 
 /// Builds the make-room plan from the library. Pure, so every rule is tested without put.io.
 ///
-/// Rules: only what's inside the top-level Movies and TV Series folders; never a title being watched (a position of
-/// 30 s or more and not watched to the end), on My List, or the one being got (for a show, the season being got);
-/// never a folder a download is saving into. A folder goes whole only when all the library's videos in it are one
-/// movie or one season (and it holds no folder the library knows nothing about); otherwise each video goes alone.
+/// Rules: only what's inside the top-level Movies and TV Series folders; never a download with a video being watched
+/// in it (a position of 30 s or more and not watched to the end), on My List, or the one being got (for a show, the
+/// season being got); never a folder a download is saving into.
+///
+/// What goes is a download: the folder a Get made (below Movies, or below TV Series/<show>/[Season N]), whatever it
+/// holds. A video outside such a folder goes with the highest folder that is all one movie or one season (holding no
+/// folder the library knows nothing about), or alone. The one unseen longest goes first: last watched, or when put.io
+/// got it if it never was.
 public enum RoomPlanner {
     public struct Rules: Sendable {
         /// Files watched to the end.
@@ -131,12 +154,14 @@ public enum RoomPlanner {
         /// Folders downloads are saving into: they, and the folders holding them, are kept.
         public var busyFolders: Set<Int64>
         public var topLevelFolders: [String]
+        /// When each file was last watched (`LibraryIndex.lastSeen`).
+        public var lastSeen: [Int64: Date]
 
         public init(watched: Set<Int64> = [], positions: [Int64: Int] = [:], myList: Set<String> = [],
                     target: TransferTarget? = nil, busyFolders: Set<Int64> = [],
-                    topLevelFolders: [String] = [DefaultFolders.movies, DefaultFolders.tv]) {
+                    topLevelFolders: [String] = [DefaultFolders.movies, DefaultFolders.tv], lastSeen: [Int64: Date] = [:]) {
             self.watched = watched; self.positions = positions; self.myList = myList; self.target = target
-            self.busyFolders = busyFolders; self.topLevelFolders = topLevelFolders
+            self.busyFolders = busyFolders; self.topLevelFolders = topLevelFolders; self.lastSeen = lastSeen
         }
     }
 
@@ -150,9 +175,11 @@ public enum RoomPlanner {
     public static func candidates(entries: [LibraryEntry], folders: [PutioFile], rules: Rules) -> [RoomCandidate] {
         let byID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let childFolders = Dictionary(grouping: folders.filter { $0.parentId != nil }) { $0.parentId ?? 0 }
-        let roots = Set(folders.filter { folder in
+        let rootFolders = folders.filter { folder in
             (folder.parentId ?? 0) == 0 && rules.topLevelFolders.contains { DefaultFolders.sameName($0, folder.name) }
-        }.map(\.id))
+        }
+        let roots = Set(rootFolders.map(\.id))
+        let tvRoots = Set(rootFolders.filter { DefaultFolders.sameName(DefaultFolders.tv, $0.name) }.map(\.id))
 
         // Each video's folders below Movies / TV Series, nearest first; nil when it isn't inside one of them.
         func chain(_ entry: LibraryEntry) -> [Int64]? {
@@ -194,12 +221,18 @@ public enum RoomPlanner {
             keysUnder[id]?.count == 1 && !busy.contains(id) && onlyKnownFolders(id)
         }
 
-        // Group: the highest folder that is wholly this one movie or season, else the video itself.
+        // A download's folder goes whole unless a download is saving into it or it holds a folder the library
+        // doesn't know.
+        func wholeDownload(_ id: Int64) -> Bool { !busy.contains(id) && onlyKnownFolders(id) }
+
+        // Group: the download the video came in, else the highest folder that is wholly this one movie or season,
+        // else the video itself.
         var groups: [Int64: (isFolder: Bool, entries: [LibraryEntry])] = [:]
         var order: [Int64] = []
         for entry in entries {
             guard let path = chains[entry.id] else { continue }
-            let folder = path.reversed().first(where: wholeFolder)
+            let download = downloadFolder(chain: path, byID: byID, tvRoots: tvRoots).flatMap { wholeDownload($0) ? $0 : nil }
+            let folder = download ?? path.reversed().first(where: wholeFolder)
             let id = folder ?? entry.id
             if groups[id] == nil { order.append(id); groups[id] = (folder != nil, []) }
             groups[id]?.entries.append(entry)
@@ -216,28 +249,49 @@ public enum RoomPlanner {
             let size = group.isFolder ? max(file.size ?? 0, videosSize) : (file.size ?? 0)
             // Unknown size: deleting it can't be promised to help.
             guard size > 0 else { return nil }
-            let match = items.first { $0.match != nil }?.match
+            let matches = items.compactMap(\.match)
+            let match = matches.first
+            // One title (a movie, or one show) or several (a collection: named by its folder).
+            let titles = Set(matches.map { "\($0.mediaType.rawValue)-\($0.tmdbID)" })
+            let oneTitle = titles.count == 1 && matches.count == items.count
             let kind: RoomCandidate.Kind
-            switch match?.mediaType {
+            switch oneTitle ? match?.mediaType : nil {
             case .movie?: kind = .movie
             case .tv?: kind = group.isFolder ? .season : .episode
             default: kind = .other
             }
+            let seasons = kind == .season ? Array(Set(matches.compactMap(\.season))).sorted() : []
             let fallbackTitle = group.isFolder ? file.name : (file.name as NSString).deletingPathExtension
             return RoomCandidate(
-                id: id, isFolder: group.isFolder, name: file.name, title: match?.title ?? fallbackTitle,
-                posterPath: match?.posterPath, kind: kind, season: kind == .season || kind == .episode ? match?.season : nil,
+                id: id, isFolder: group.isFolder, name: file.name, title: oneTitle ? (match?.title ?? fallbackTitle) : fallbackTitle,
+                posterPath: oneTitle ? match?.posterPath : nil, kind: kind,
+                season: kind == .episode || seasons.count == 1 ? match?.season : nil,
                 episode: kind == .episode ? match?.episode : nil, size: size,
                 watched: items.allSatisfy { rules.watched.contains($0.id) }, addedAt: PutioDate.parse(file.createdAt),
-                fileIDs: items.map(\.id))
+                fileIDs: items.map(\.id), seenAt: items.compactMap { rules.lastSeen[$0.id] }.max(), seasons: seasons)
         }
         return candidates.sorted(by: deletedFirst)
     }
 
-    /// Watched before unwatched; within each, oldest added first (no date: last); then by id, so the order is stable.
+    /// The download a video came in: below a TV root, the first folder after the show's folder and an optional
+    /// "Season N" folder; below Movies, the first folder. `chain` is the video's folders nearest first, ending just
+    /// below the root (as `candidates` builds it). nil when the video sits loose in those folders.
+    static func downloadFolder(chain: [Int64], byID: [Int64: PutioFile], tvRoots: Set<Int64>) -> Int64? {
+        let top = Array(chain.reversed())
+        guard let first = top.first else { return nil }
+        guard tvRoots.contains(byID[first]?.parentId ?? -1) else { return first }
+        var index = 1
+        if index < top.count, let name = byID[top[index]]?.name, isSeasonFolder(name) { index += 1 }
+        return index < top.count ? top[index] : nil
+    }
+
+    static func isSeasonFolder(_ name: String) -> Bool {
+        name.trimmingCharacters(in: .whitespaces).range(of: #"^season\s*\d+$"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// The one unseen longest first: last watched, or when put.io got it if never (no date: last); then by id.
     static func deletedFirst(_ a: RoomCandidate, _ b: RoomCandidate) -> Bool {
-        if a.watched != b.watched { return a.watched }
-        switch (a.addedAt, b.addedAt) {
+        switch (a.lastSeen, b.lastSeen) {
         case let (x?, y?) where x != y: return x < y
         case (_?, nil): return true
         case (nil, _?): return false

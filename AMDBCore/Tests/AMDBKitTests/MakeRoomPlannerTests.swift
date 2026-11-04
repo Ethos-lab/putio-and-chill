@@ -96,11 +96,53 @@ enum RoomFixture {
         }
     }
 
-    @Test func watchedFirstThenUnwatchedOldestAddedFirst() {
-        let ids = RoomPlanner.candidates(entries: RoomFixture.entries, folders: RoomFixture.folders, rules: RoomFixture.rules).map(\.id)
-        // Watched: Season 1 (Jun), Season 2 (Jul), Old Movie (Jan '26). Unwatched: S3 episodes (Aug), the two
-        // movies sharing a folder (Oct), the loose movie (Feb '26).
-        #expect(ids == [22, 23, 11, 211, 212, 151, 152, 12])
+    @Test func longestUnseenFirstWithAddedDateWhenNeverWatched() {
+        // No watch dates: everything orders by when put.io got it. The Collection folder is one download.
+        var ids = RoomPlanner.candidates(entries: RoomFixture.entries, folders: RoomFixture.folders, rules: RoomFixture.rules).map(\.id)
+        #expect(ids == [22, 23, 211, 212, 15, 11, 12])
+        // Season 1 watched recently goes last; the never-watched loose movie (Feb '26) is now before it.
+        var rules = RoomFixture.rules
+        rules.lastSeen = [222: Date(timeIntervalSince1970: 1_793_000_000)]
+        let candidates = RoomPlanner.candidates(entries: RoomFixture.entries, folders: RoomFixture.folders, rules: rules)
+        ids = candidates.map(\.id)
+        #expect(ids == [23, 211, 212, 15, 11, 12, 22])
+        #expect(candidates.first { $0.id == 22 }?.seenAt == Date(timeIntervalSince1970: 1_793_000_000))
+        #expect(candidates.first { $0.id == 22 }?.seenText(now: Date(timeIntervalSince1970: 1_793_000_000 + 2 * 86_400))
+            .hasPrefix("Last watched") == true)
+        #expect(candidates.first { $0.id == 12 }?.seenText().hasPrefix("Never watched · added") == true)
+    }
+
+    @Test func aWholeSeriesDownloadIsOneCandidateKeptWhileAnyEpisodeIsInProgress() {
+        // TV Series/Friends/Friends.Complete/ S01E01, S02E01 (one download, two seasons).
+        var folders = RoomFixture.folders
+        folders += [RoomFixture.folder(40, "Friends", parent: 20), RoomFixture.folder(41, "Friends.Complete", parent: 40, size: 5000)]
+        func friends(_ id: Int64, _ s: Int) -> LibraryEntry {
+            LibraryEntry(file: RoomFixture.video(id, "Friends.S0\(s)E01.mkv", parent: 41, size: 2000, added: "2025-05-01T00:00:00"),
+                         match: LibraryMatch(tmdbID: 1668, mediaType: .tv, season: s, episode: 1, confidence: 1, title: "Friends",
+                                             posterPath: nil, backdropPath: nil), folderName: nil)
+        }
+        let entries = RoomFixture.entries + [friends(411, 1), friends(412, 2)]
+        let pack = RoomPlanner.candidates(entries: entries, folders: folders, rules: RoomFixture.rules).first { $0.id == 41 }
+        #expect(pack?.fileIDs.sorted() == [411, 412] && pack?.kind == .season && pack?.seasons == [1, 2])
+        #expect(pack?.detail == "Seasons 1–2" && pack?.size == 5000 && pack?.title == "Friends")
+        var rules = RoomFixture.rules
+        rules.positions[412] = 600
+        let ids = RoomPlanner.candidates(entries: entries, folders: folders, rules: rules).flatMap { [$0.id] + $0.fileIDs }
+        #expect(!ids.contains(41) && !ids.contains(411) && !ids.contains(412))
+    }
+
+    @Test func aDownloadInsideASeasonFolderGoesWhole() {
+        // TV Series/Show/Season 4/Show.S04.Pack/ e1, e2.
+        var folders = RoomFixture.folders
+        folders += [RoomFixture.folder(26, "Season 4", parent: 21), RoomFixture.folder(27, "Show.S04.Pack", parent: 26, size: 2100)]
+        let entries = RoomFixture.entries + [
+            LibraryEntry(file: RoomFixture.video(271, "S04E01.mkv", parent: 27, size: 1000, added: "2025-09-01T00:00:00"),
+                         match: RoomFixture.episode(4, 1), folderName: nil),
+            LibraryEntry(file: RoomFixture.video(272, "S04E02.mkv", parent: 27, size: 1000, added: "2025-09-01T00:00:00"),
+                         match: RoomFixture.episode(4, 2), folderName: nil),
+        ]
+        let pack = RoomPlanner.candidates(entries: entries, folders: folders, rules: RoomFixture.rules).first { $0.id == 27 }
+        #expect(pack?.fileIDs.sorted() == [271, 272] && pack?.detail == "Season 4" && pack?.size == 2100)
     }
 
     @Test func keepsWhatsBeingWatchedOnMyListAndOutsideMoviesAndTV() {
@@ -138,7 +180,7 @@ enum RoomFixture {
         #expect(candidates.first { $0.id == 11 }?.kind == .movie)
         #expect(candidates.first { $0.id == 11 }?.size == 4100)   // put.io's folder size (artwork, subtitles…)
         #expect(candidates.first { $0.id == 12 }?.isFolder == false)
-        #expect(!candidates.contains { $0.id == 15 })
+        #expect(candidates.first { $0.id == 15 }?.fileIDs.sorted() == [151, 152] && candidates.first { $0.id == 15 }?.kind == .other)
     }
 
     @Test func aSeasonFolderInsideAMixedSeasonIsntWholeWhenItHoldsAnUnknownFolder() {
@@ -163,10 +205,10 @@ enum RoomFixture {
         var rules = RoomFixture.rules
         rules.target = TransferTarget(tmdbID: 100, kind: .tv, title: "Show", posterPath: nil, backdropPath: nil, season: 3, episode: 3)
         let ids = RoomPlanner.candidates(entries: RoomFixture.entries, folders: RoomFixture.folders, rules: rules).map(\.id)
-        #expect(ids == [22, 23, 11, 151, 152, 12])
+        #expect(ids == [22, 23, 15, 11, 12])
         // A whole show being got keeps every season of it.
         rules.target = TransferTarget(tmdbID: 100, kind: .tv, title: "Show", posterPath: nil, backdropPath: nil, season: nil, episode: nil)
-        #expect(RoomPlanner.candidates(entries: RoomFixture.entries, folders: RoomFixture.folders, rules: rules).map(\.id) == [11, 151, 152, 12])
+        #expect(RoomPlanner.candidates(entries: RoomFixture.entries, folders: RoomFixture.folders, rules: rules).map(\.id) == [15, 11, 12])
         // Another version of a movie keeps the copy there is.
         rules.target = TransferTarget(tmdbID: 1, kind: .movie, title: "Movie 1", posterPath: nil, backdropPath: nil, season: nil, episode: nil)
         #expect(!RoomPlanner.candidates(entries: RoomFixture.entries, folders: RoomFixture.folders, rules: rules).contains { $0.id == 11 })
@@ -188,7 +230,7 @@ enum RoomFixture {
         let plan = RoomPlanner.plan(needed: 1_000_000, entries: RoomFixture.entries, folders: RoomFixture.folders, rules: RoomFixture.rules)
         #expect(!plan.isEnough)
         #expect(plan.suggested.isEmpty)
-        #expect(plan.available == 6000 + 2500 + 4100 + 1000 + 1000 + 1000 + 1000 + 1500)
+        #expect(plan.available == 6000 + 2500 + 4100 + 1000 + 1000 + 2000 + 1500)
         let offer = RoomOffer(title: "Dune", size: 2_000_000, avail: 1000, plan: plan, action: .retry(transferID: 1), target: nil)
         #expect(!offer.canMakeRoom)
         #expect(offer.explanation?.contains("would free only") == true)
@@ -214,5 +256,16 @@ enum RoomFixture {
         #expect(offer.explanation?.contains("Settings") == true)
         let target = TransferTarget(tmdbID: 1, kind: .tv, title: "Severance", posterPath: nil, backdropPath: nil, season: 2, episode: nil)
         #expect(RoomOffer.title(for: target) == "Severance · Season 2")
+    }
+}
+
+@MainActor @Suite struct LastSeenTests {
+    @Test func theLatestWatchDateFromThePlaysLog() {
+        let library = LibraryIndex(store: LocalStore(fileURL: nil))
+        let old = Date(timeIntervalSince1970: 1_700_000_000), new = Date(timeIntervalSince1970: 1_790_000_000)
+        let log = [WatchLogEntry(fileID: 1, seconds: 60, at: old), WatchLogEntry(fileID: 1, seconds: 90, at: new),
+                   WatchLogEntry(fileID: 3, seconds: 5, at: old)]
+        let seen = library.lastSeen(fileIDs: [1, 2], log: log)
+        #expect(seen == [1: new])
     }
 }

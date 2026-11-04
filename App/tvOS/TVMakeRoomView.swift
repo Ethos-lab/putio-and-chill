@@ -111,9 +111,7 @@ struct TVMakeRoomView: View {
     }
 
     private func status(_ candidate: RoomCandidate) -> String {
-        let watched = candidate.watched ? "Watched" : "Not watched yet"
-        guard let added = candidate.addedAt else { return watched }
-        return "\(watched) · Added \(added.formatted(date: .abbreviated, time: .omitted))"
+        candidate.seenText()
     }
 }
 
