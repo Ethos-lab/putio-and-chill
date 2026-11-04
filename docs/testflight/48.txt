@@ -1,0 +1,9 @@
+Build 48
+
+Important: search sources now come from your put.io
+• The app no longer has any search sites built in. Get and Versions search the sources listed in a file named search-sources.json in the top folder of your put.io (Your Files, not inside a folder).
+• Without that file, Get and Versions say "No search sources are set up". Ask Amir for the file and upload it to your put.io's top folder on put.io's website.
+• Settings → Sources shows the file, when it was read, and each source with an on/off switch. After changing the file on put.io, tap Reload from put.io.
+• With the file in place, searching works as before: the same sources, the same results, and your on/off choices are kept.
+
+Please try: Settings → Sources (it should say "6 sources from search-sources.json"), then Versions on a movie and on an episode, and Get & Watch.
