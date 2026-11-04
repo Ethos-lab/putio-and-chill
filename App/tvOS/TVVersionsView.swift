@@ -37,7 +37,7 @@ struct TVVersionsView: View {
                 if let model {
                     if model.rows.isEmpty, model.seasonRows.isEmpty, !model.isLoading {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("No versions found.").font(.system(size: 26, weight: .semibold))
+                            Text(model.hasSources ? "No versions found." : "No search sources.").font(.system(size: 26, weight: .semibold))
                             Text([model.failureSummary, model.emptyHint].compactMap { $0 }.joined(separator: " "))
                                 .font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText)
                             Button("Search Again") { model.start() }.tvPill().padding(.top, 8)
@@ -69,7 +69,8 @@ struct TVVersionsView: View {
             let hashes = await app.completedHashes()
             let versions = VersionsModel(query: request.query, searcher: app.releaseSearcher, playNow: request.playNow,
                                          completedHashes: hashes,
-                                         defaultResolution: app.settings.defaultResolution.flatMap(Resolution.init(rawValue:)))
+                                         defaultResolution: app.settings.defaultResolution.flatMap(Resolution.init(rawValue:)),
+                                         hasSources: app.hasSearchSources)
             model = versions
             versions.start()
         }

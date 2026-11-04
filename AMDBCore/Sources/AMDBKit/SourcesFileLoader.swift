@@ -103,6 +103,32 @@ public final class SourcesFileLoader {
         return changed
     }
 
+    /// One line for Settings: what was read and when, or what went wrong.
+    public func statusText(now: Date = Date()) -> String {
+        let name = SourcesFile.fileName
+        switch status {
+        case .notLoaded:
+            return file == nil ? "\(name) hasn't been read from put.io yet." : Self.count(file?.sources.count ?? 0, from: name, readAt: readAt, now: now)
+        case .noFile:
+            return "There's no \(name) in the top folder of your put.io, so there's nothing to search."
+        case let .loaded(count, readAt):
+            return Self.count(count, from: name, readAt: readAt, now: now)
+        case let .failed(message):
+            guard let readAt, file != nil else { return message }
+            return "\(message) Still using the copy read \(Self.relative(readAt, now: now))."
+        }
+    }
+
+    private static func count(_ count: Int, from name: String, readAt: Date?, now: Date) -> String {
+        let sources = count == 1 ? "1 source" : "\(count) sources"
+        guard let readAt, readAt != .distantPast else { return "\(sources) from \(name)." }
+        return "\(sources) from \(name), read \(relative(readAt, now: now))."
+    }
+
+    private static func relative(_ date: Date, now: Date) -> String {
+        now.timeIntervalSince(date) < 60 ? "just now" : RelativeDateTimeFormatter().localizedString(for: date, relativeTo: now)
+    }
+
     /// Drops the sources in use (another put.io account signed in); the next `load` reads that account's file.
     public func forgetFile() {
         forget()
@@ -120,4 +146,33 @@ public final class SourcesFileLoader {
     private static func describe(_ error: any Error) -> String {
         (error as? AppError)?.message ?? error.localizedDescription
     }
+}
+
+extension SourcesFileLoader {
+    /// The status is something to fix (no file, or the file couldn't be read).
+    public var statusIsProblem: Bool {
+        switch status {
+        case .noFile, .failed: true
+        case .notLoaded, .loaded: false
+        }
+    }
+}
+
+extension SourceRecipe {
+    /// "Movies and episodes · JSON", for Settings.
+    public var summary: String {
+        let order: [(QueryKind, String)] = [(.movie, "movies"), (.episode, "episodes"), (.season, "seasons"), (.text, "text")]
+        let names = order.filter { kinds.contains($0.0) }.map(\.1)
+        let what = names.count == order.count ? "Everything" : names.joined(separator: ", ").capitalizedFirst
+        let how = switch type {
+        case .json: "JSON"
+        case .html: "web page"
+        case .torznab: "Torznab server"
+        }
+        return "\(what) · \(how)"
+    }
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

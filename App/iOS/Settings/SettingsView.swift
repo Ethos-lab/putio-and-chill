@@ -104,8 +104,7 @@ struct SettingsView: View {
                 }
                 Section {
                     link("Smart Get", "bolt.fill", .yellow, value: draft.oneTapGet ? smartGetSummary : "Off") { smartGetPage }
-                    link("Sources", "antenna.radiowaves.left.and.right", .purple,
-                         value: "\(draft.sources.filter(\.enabled).count) on") { sourcesPage }
+                    link("Sources", "antenna.radiowaves.left.and.right", .purple, value: sourcesSummary) { sourcesPage }
                 }
                 Section {
                     link("Library", "square.stack.fill", .teal, value: draft.libraryAutoUpdate ? "Updates automatically" : "Manual") { libraryPage }
@@ -368,21 +367,52 @@ struct SettingsView: View {
         }
     }
 
+    /// "4 on", or "None" without a sources file.
+    private var sourcesSummary: String {
+        guard let sources = app.searchSources.file?.sources, !sources.isEmpty else { return "None" }
+        return "\(sources.filter { draft.isSourceEnabled($0.id) }.count) on"
+    }
+
     private var sourcesPage: some View {
         Form {
             Section {
-                ForEach($draft.sources) { $source in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Toggle(source.name, isOn: $source.enabled)
-                        TextField("Base URL", text: $source.baseURL)
-                            .font(.caption.monospaced())
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .foregroundStyle(.secondary)
+                Text(app.searchSources.statusText())
+                    .font(.callout)
+                    .foregroundStyle(app.searchSources.statusIsProblem ? Theme.poor : .primary)
+                Button {
+                    Task { await app.reloadSearchSources(force: true) }
+                } label: {
+                    if app.searchSources.isLoading {
+                        HStack(spacing: 8) { ProgressView(); Text("Reading put.io…") }
+                    } else {
+                        Label("Reload from put.io", systemImage: "arrow.clockwise")
                     }
                 }
+                .disabled(app.searchSources.isLoading)
+                .accessibilityIdentifier("settings.sources.reload")
             } footer: {
-                Text("Sites move. If one stops answering, update its address here.")
+                Text("Search sources come from a file named \(SourcesFile.fileName) in the top folder of your put.io. "
+                     + "The app doesn't include any. After you change the file on put.io, reload it here.")
+            }
+            if let sources = app.searchSources.file?.sources, !sources.isEmpty {
+                Section("Sources") {
+                    ForEach(sources) { recipe in
+                        Toggle(isOn: Binding(get: { draft.isSourceEnabled(recipe.id) },
+                                             set: { draft.setSource(recipe.id, name: recipe.name, enabled: $0) })) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(recipe.name)
+                                Text(recipe.summary).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            if let problems = app.searchSources.file?.problems, !problems.isEmpty {
+                Section("Not used") {
+                    ForEach(problems.indices, id: \.self) { index in
+                        Text(problems[index].message).font(.footnote).foregroundStyle(Theme.poor)
+                    }
+                }
             }
         }
     }

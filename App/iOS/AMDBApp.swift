@@ -58,10 +58,13 @@ struct AMDBApp: App {
                 #if targetEnvironment(macCatalyst)
                 .onAppear { MacWindow.configure() }
                 #endif
+                // Search sources: read from put.io at launch and after signing in (and on coming back, below).
+                .task(id: model.isReady) { if model.isReady { await model.reloadSearchSources() } }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active where model.isReady:
                         Task {
+                            await model.reloadSearchSources()
                             await model.transfers.restore()
                             // Cached library is already on screen; fetch only when the update interval has passed.
                             await model.refreshLibraryIfDue()

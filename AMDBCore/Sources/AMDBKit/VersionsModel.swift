@@ -20,9 +20,13 @@ public final class VersionsModel {
     @ObservationIgnored private var seasonTask: Task<Void, Never>?
     @ObservationIgnored private var searching = 0
 
+    /// false: no search source is set up, so nothing can be found.
+    public let hasSources: Bool
+
     public init(query: MediaQuery, searcher: any ReleaseSearching, playNow: [LibraryEntry],
-                completedHashes: Set<String>, defaultResolution: Resolution?) {
+                completedHashes: Set<String>, defaultResolution: Resolution?, hasSources: Bool = true) {
         self.query = query
+        self.hasSources = hasSources
         if case let .episode(imdbID, title, season, _) = query {
             seasonQuery = .season(imdbID: imdbID, title: title, season: season)
         } else {
@@ -41,6 +45,7 @@ public final class VersionsModel {
 
     /// What to say when nothing was found.
     public var emptyHint: String {
+        guard hasSources else { return NoMatchReason.noSourcesMessage }
         let advice = "Try again, turn on more sources in Settings, or use a VPN if some sites are blocked where you are."
         guard query.imdbID == nil, query.title != nil else { return advice }
         return "This title has no IMDb id yet, so sources were searched by name (\u{201C}\(query.searchText)\u{201D}). \(advice)"

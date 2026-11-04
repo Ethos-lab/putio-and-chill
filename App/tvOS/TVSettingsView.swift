@@ -38,7 +38,7 @@ struct TVSettingsView: View {
                 }
                 Section {
                     link("Smart Get", "bolt.fill", .yellow, value: draft.oneTapGet ? smartGetSummary : "Off") { smartGetPage }
-                    link("Sources", "antenna.radiowaves.left.and.right", .purple, value: "\(draft.sources.filter(\.enabled).count) on") { sourcesPage }
+                    link("Sources", "antenna.radiowaves.left.and.right", .purple, value: sourcesSummary) { sourcesPage }
                 }
                 Section {
                     link("Library", "square.stack.fill", .teal, value: draft.libraryAutoUpdate ? "Updates automatically" : "Manual") { libraryPage }
@@ -212,12 +212,38 @@ struct TVSettingsView: View {
         }
     }
 
+    /// "4 on", or "None" without a sources file.
+    private var sourcesSummary: String {
+        guard let sources = app.searchSources.file?.sources, !sources.isEmpty else { return "None" }
+        return "\(sources.filter { draft.isSourceEnabled($0.id) }.count) on"
+    }
+
     private var sourcesPage: some View {
         Form {
             Section {
-                ForEach($draft.sources) { $source in Toggle(source.name, isOn: $source.enabled) }
+                Text(app.searchSources.statusText())
+                    .foregroundStyle(app.searchSources.statusIsProblem ? Theme.poor : .primary)
+                Button(app.searchSources.isLoading ? "Reading put.io…" : "Reload from put.io") {
+                    Task { await app.reloadSearchSources(force: true) }
+                }
+                .disabled(app.searchSources.isLoading)
             } footer: {
-                Text("Addresses can be changed on your iPhone or iPad.")
+                Text("Search sources come from \(SourcesFile.fileName) in the top folder of your put.io.")
+            }
+            if let sources = app.searchSources.file?.sources, !sources.isEmpty {
+                Section {
+                    ForEach(sources) { recipe in
+                        Toggle(recipe.name, isOn: Binding(get: { draft.isSourceEnabled(recipe.id) },
+                                                          set: { draft.setSource(recipe.id, name: recipe.name, enabled: $0) }))
+                    }
+                }
+            }
+            if let problems = app.searchSources.file?.problems, !problems.isEmpty {
+                Section("Not used") {
+                    ForEach(problems.indices, id: \.self) { index in
+                        Text(problems[index].message).foregroundStyle(Theme.poor)
+                    }
+                }
             }
         }
     }

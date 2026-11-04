@@ -90,7 +90,7 @@ struct VersionsSheet: View {
                             .frame(maxWidth: .infinity).padding(.vertical, 16)
                         } else if model.rows.isEmpty, model.seasonRows.isEmpty {
                             VStack(spacing: 8) {
-                                Text("No versions found").font(.headline)
+                                Text(model.hasSources ? "No versions found" : "No search sources").font(.headline)
                                 Text(model.emptyHint)
                                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                                 Button("Search again") { model.start() }.buttonStyle(.glassPill)
@@ -130,7 +130,8 @@ struct VersionsSheet: View {
             let hashes = await app.completedHashes()
             let versions = VersionsModel(query: request.query, searcher: app.releaseSearcher, playNow: request.playNow,
                                          completedHashes: hashes,
-                                         defaultResolution: app.settings.defaultResolution.flatMap(Resolution.init(rawValue:)))
+                                         defaultResolution: app.settings.defaultResolution.flatMap(Resolution.init(rawValue:)),
+                                         hasSources: app.hasSearchSources)
             model = versions
             versions.start()
         }
