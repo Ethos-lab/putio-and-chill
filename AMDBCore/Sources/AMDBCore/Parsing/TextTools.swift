@@ -15,6 +15,12 @@ public enum TextTools {
         return Int64(value * pow(1024, power))
     }
 
+    /// A size written out ("3.1 GB", "584 bytes"), or nil when the text isn't one.
+    public static func size(_ text: String) -> Int64? {
+        guard let parts = captures(#"^\s*([\d.,]+)\s*([KMGT]i?B|bytes?|B)\s*$"#, in: text).first else { return nil }
+        return bytes(parts[1], unit: parts[2])
+    }
+
     /// The words to search with. Apostrophes dropped ("Grey's" → "Greys") and other punctuation turned into spaces.
     public static func keywords(_ text: String) -> String {
         text.replacingOccurrences(of: #"['’]"#, with: "", options: .regularExpression)

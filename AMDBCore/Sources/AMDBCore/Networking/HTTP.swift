@@ -108,6 +108,8 @@ public enum AppError: Error, Equatable, Sendable {
     case decoding(service: String, detail: String)
     case transport(String)
     case timeout(service: String)
+    /// The answer was bigger than a search answer can be (5 MB).
+    case tooLarge(service: String)
 
     /// A sentence for people: "put.io answered with error 400."
     public var message: String {
@@ -117,6 +119,7 @@ public enum AppError: Error, Equatable, Sendable {
         case let .decoding(service, _): "\(Self.name(service)) sent something the app couldn't read."
         case let .transport(detail): detail
         case let .timeout(service): "\(Self.name(service)) took too long to answer."
+        case let .tooLarge(service): "\(Self.name(service)) sent an answer over 5 MB, so it wasn't read."
         }
     }
 
