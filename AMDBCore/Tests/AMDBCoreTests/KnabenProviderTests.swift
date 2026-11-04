@@ -13,7 +13,7 @@ import Testing
 
     @Test func postsQueryAndFiltersEpisode() async throws {
         let stub = StubTransport(json: Self.json)
-        let releases = try await KnabenProvider(transport: stub)
+        let releases = try await Recipes.provider("knaben", transport: stub)
             .releases(for: .episode(imdbID: "tt11280740", title: "Severance", season: 2, episode: 4))
         #expect(releases.count == 1)
         #expect(releases[0].infoHash == String(repeating: "c", count: 40))

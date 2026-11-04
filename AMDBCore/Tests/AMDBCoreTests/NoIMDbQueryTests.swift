@@ -65,7 +65,7 @@ import Testing
 
     @Test func eztvSkipsWithoutIMDbID() async throws {
         let stub = StubTransport(json: #"{"torrents":[]}"#)
-        let releases = try await EZTVProvider(transport: stub)
+        let releases = try await Recipes.provider("eztv", transport: stub)
             .releases(for: .season(imdbID: nil, title: Self.edGein, season: 1))
         #expect(releases.isEmpty)
         #expect(stub.requests.isEmpty)
@@ -78,7 +78,7 @@ import Testing
           {"title":"Heat","year":2013,"torrents":[{"hash":"89ABCDEF0123456789ABCDEF0123456789ABCDEF","quality":"1080p","seeds":5,"size_bytes":1}]},
           {"title":"Heat Wave","year":1995,"torrents":[{"hash":"FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF","quality":"720p","seeds":1,"size_bytes":1}]}]}}
         """#)
-        let releases = try await YTSProvider(transport: stub).releases(for: .movie(imdbID: nil, title: "Heat", year: 1995))
+        let releases = try await Recipes.provider("yts", transport: stub).releases(for: .movie(imdbID: nil, title: "Heat", year: 1995))
         #expect(releases.map(\.infoHash) == ["0123456789abcdef0123456789abcdef01234567"])
         #expect(stub.requests.first?.queryItems["query_term"] == "Heat")
     }
@@ -89,7 +89,7 @@ import Testing
          {"id":"2","name":"Monster S01E01 Herr Dr Tenma","info_hash":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB","leechers":"1","seeders":"20","num_files":"1","size":"900000000","imdb":""}]
         """#
         let stub = StubTransport(json: json)
-        let releases = try await ApibayProvider(transport: stub)
+        let releases = try await Recipes.provider("apibay", transport: stub)
             .releases(for: .episode(imdbID: nil, title: Self.edGein, season: 1, episode: 1))
         #expect(releases.map(\.seeders) == [900])
         #expect(stub.requests.first?.queryItems["q"] == "Monster The Ed Gein Story S01E01")

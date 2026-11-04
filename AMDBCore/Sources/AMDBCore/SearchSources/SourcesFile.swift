@@ -88,7 +88,7 @@ public struct SourceRecipe: Sendable, Equatable, Identifiable {
     public var id: String
     /// Shown in Settings.
     public var name: String
-    /// The short tag shown on each version ("TPB").
+    /// The short tag shown on each version.
     public var tag: String
     public var type: Kind
     /// Which searches it answers.

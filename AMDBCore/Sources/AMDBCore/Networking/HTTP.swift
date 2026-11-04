@@ -231,7 +231,7 @@ func formEncode(_ value: String) -> String {
     value.addingPercentEncoding(withAllowedCharacters: unreservedCharacters) ?? value
 }
 
-/// Decodes an integer sent either as a JSON number or a numeric string (proto3 int64, EZTV, apibay).
+/// Decodes an integer sent either as a JSON number or a numeric string (proto3 int64, some search APIs).
 public struct LossyInt64: Decodable, Sendable, Hashable {
     public let value: Int64?
     public init(_ value: Int64?) { self.value = value }

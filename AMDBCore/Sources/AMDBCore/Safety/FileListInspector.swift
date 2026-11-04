@@ -1,7 +1,7 @@
 import Foundation
 
 /// Reads what's inside the releases worth checking, to catch a fake whose name looks right: a file list that holds a
-/// program, or whose biggest file isn't a video. Lists come with the release (TorrentGalaxy) or are fetched from its
+/// program, or whose biggest file isn't a video. Lists come with the release (a detail page) or are fetched from its
 /// `fileList` (read the way the source's recipe says), a few at a time with a short timeout, and remembered for the session. A list that can't be
 /// read counts as fine: only a list that shows a fake rejects.
 public struct FileListInspector: Sendable {
@@ -71,7 +71,7 @@ public struct FileListInspector: Sendable {
     }
 
     /// The rows of a file-list answer, read with the source's paths. A list with no named file reads as unknown
-    /// (apibay answers "no list" with a row that isn't a list of names).
+    /// (a site may answer "no list" with a row that isn't a list of names).
     static func files(_ data: Data, _ source: FileListSource) -> [TorrentFile]? {
         guard let root = try? JSONSerialization.jsonObject(with: data) else { return nil }
         let files = JSONPicker.items(root, path: source.files).compactMap { row -> TorrentFile? in

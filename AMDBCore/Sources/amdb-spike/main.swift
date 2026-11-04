@@ -67,10 +67,14 @@ await attempt("TMDB search/multi 'dune'") { "\(try await tmdb.searchMulti("dune"
 // 5. Providers
 let furiosa = MediaQuery.movie(imdbID: "tt12037194", title: "Furiosa A Mad Max Saga", year: 2024)
 let severance = MediaQuery.episode(imdbID: "tt11280740", title: "Severance", season: 2, episode: 4)
-let directProviders: [any SourceProvider] = [
-    YTSProvider(transport: transport), EZTVProvider(transport: transport),
-    ApibayProvider(transport: transport), KnabenProvider(transport: transport),
-]
+// The repo's sources file (sources/search-sources.json), as users keep it in their put.io.
+let sourcesFile = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent().appending(path: "sources/search-sources.json")
+let recipes = (try? SourcesFile.decode(Data(contentsOf: sourcesFile)))?.sources ?? []
+let directProviders: [any SourceProvider] = recipes.map { recipe -> any SourceProvider in
+    recipe.type == .torznab ? TorznabProvider(recipe: recipe, transport: transport)
+        : RecipeProvider(recipe: recipe, transport: transport, noRedirects: URLSessionTransport(session: .noRedirects))
+}
 for provider in directProviders {
     await attempt("\(provider.id) movie") { "\(try await provider.releases(for: furiosa).count) releases" }
     await attempt("\(provider.id) episode") { "\(try await provider.releases(for: severance).count) releases" }

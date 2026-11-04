@@ -12,7 +12,7 @@ import Testing
 
     @Test func searchesAndFiltersByYear() async throws {
         let stub = StubTransport(json: Self.json)
-        let releases = try await TorrentsCSVProvider(transport: stub)
+        let releases = try await Recipes.provider("torrentscsv", transport: stub)
             .releases(for: .movie(imdbID: "tt0816692", title: "Interstellar", year: 2014))
         #expect(releases.count == 1)
         #expect(releases[0].infoHash == "89599bf4dc369a3a8eca26411c5ccf922d78b486")
@@ -27,7 +27,7 @@ import Testing
     }
 
     @Test func emptyResults() async throws {
-        let releases = try await TorrentsCSVProvider(transport: StubTransport(json: #"{"torrents":[],"next":null}"#))
+        let releases = try await Recipes.provider("torrentscsv", transport: StubTransport(json: #"{"torrents":[],"next":null}"#))
             .releases(for: .text("nothing"))
         #expect(releases.isEmpty)
     }

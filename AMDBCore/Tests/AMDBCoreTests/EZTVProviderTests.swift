@@ -13,7 +13,7 @@ import Testing
 
     @Test func filtersEpisode() async throws {
         let stub = StubTransport(json: Self.json)
-        let releases = try await EZTVProvider(transport: stub)
+        let releases = try await Recipes.provider("eztv", transport: stub)
             .releases(for: .episode(imdbID: "tt11280740", title: "Severance", season: 2, episode: 4))
         #expect(releases.map(\.infoHash) == ["1111111111111111111111111111111111111111"])
         #expect(releases[0].seeders == 150)
@@ -23,7 +23,7 @@ import Testing
     }
 
     @Test func filtersSeasonPackAndBuildsMissingMagnet() async throws {
-        let releases = try await EZTVProvider(transport: StubTransport(json: Self.json))
+        let releases = try await Recipes.provider("eztv", transport: StubTransport(json: Self.json))
             .releases(for: .season(imdbID: "tt11280740", title: "Severance", season: 2))
         #expect(releases.count == 1)
         #expect(releases[0].seeders == 40)
@@ -32,7 +32,7 @@ import Testing
 
     @Test func ignoresMovies() async throws {
         let stub = StubTransport(json: Self.json)
-        #expect(try await EZTVProvider(transport: stub).releases(for: .movie(imdbID: "tt1", title: "x", year: nil)).isEmpty)
+        #expect(try await Recipes.provider("eztv", transport: stub).releases(for: .movie(imdbID: "tt1", title: "x", year: nil)).isEmpty)
         #expect(stub.requests.isEmpty)
     }
 }

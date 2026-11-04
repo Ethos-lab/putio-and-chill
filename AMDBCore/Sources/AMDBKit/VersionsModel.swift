@@ -51,7 +51,7 @@ public final class VersionsModel {
         return "This title has no IMDb id yet, so sources were searched by name (\u{201C}\(query.searchText)\u{201D}). \(advice)"
     }
 
-    /// "knaben and eztv didn't answer." when some sources failed, for screens that don't list each one.
+    /// "a and b didn't answer." when some sources failed, for screens that don't list each one.
     public var failureSummary: String? {
         let names = failures.map(\.providerID)
         guard !names.isEmpty else { return nil }

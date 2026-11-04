@@ -108,7 +108,7 @@ public struct Release: Sendable, Hashable, Identifiable {
     public var seeders: Int?
     public var sources: Set<SourceTag>
     public var parsed: ParsedRelease
-    /// The files inside, when the source listed them with the result (TorrentGalaxy's detail page).
+    /// The files inside, when the source listed them with the result (a detail page).
     public var files: [TorrentFile]?
     /// Where the file list can be read on request, for the few releases worth checking.
     public var fileList: FileListSource?

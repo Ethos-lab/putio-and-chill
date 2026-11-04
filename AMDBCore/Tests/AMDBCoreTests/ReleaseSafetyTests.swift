@@ -223,27 +223,8 @@ private func check(_ name: String, _ size: Int64?, _ query: MediaQuery? = nil) -
         [{"id":"75005578","name":"Dune Part Two (2024) [1080p] [WEBRip]","info_hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","leechers":"1","seeders":"9","num_files":"3","size":"2968337547","category":"207"},
          {"id":"75005579","name":"Dune Part Two 2024 1080p","info_hash":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB","leechers":"1","seeders":"9","num_files":"1","size":"2968337547","category":"301"}]
         """#
-        let releases = try await ApibayProvider(transport: StubTransport(json: json)).releases(for: .text("Dune Part Two 2024"))
+        let releases = try await Recipes.provider("apibay", transport: StubTransport(json: json)).releases(for: .text("Dune Part Two 2024"))
         #expect(releases.count == 1)
         #expect(releases[0].fileList?.url.absoluteString == "https://apibay.org/f.php?id=75005578")
-    }
-
-    @Test func torrentGalaxyDetailFileTable() {
-        let html = #"""
-        <table><tbody><tr><th class="table_head">File</th><th class="table_head">Size</th></tr>
-        <tr>
-            <td class="table_col1">Dune.Part.Two.2024.1080p.BluRay.x264.AAC5.1-[YTS.MX].mp4</td>
-            <td class="table_col2">3.1 GB</td>
-        </tr>
-        <tr><td class="table_col1">YTSProxies.com.txt</td><td class="table_col2">584 bytes</td></tr>
-        <tr><td class="table_col1">www.YTS.MX.jpg</td><td class="table_col2">52.0 KB</td></tr>
-        </tbody></table>
-        <td class="table_col1" style="max-width:240px;">${tracker.tracker}</td>
-        <td class="table_col2" align="center"><span>${tracker.seeders}</span></td>
-        """#
-        let files = TorrentGalaxyPage.files(inDetail: html)
-        #expect(files.map(\.name) == ["Dune.Part.Two.2024.1080p.BluRay.x264.AAC5.1-[YTS.MX].mp4", "YTSProxies.com.txt", "www.YTS.MX.jpg"])
-        #expect(files.map(\.sizeBytes) == [Int64(3.1 * 1_073_741_824), 584, 53_248])
-        #expect(ReleaseSafety.rejection(files: files) == nil)
     }
 }

@@ -43,16 +43,16 @@ final class BrowseRowsUITests: XCTestCase {
         shot("tv")
     }
 
-    /// Settings: the sources are the six sites, and nothing asks for a chill account.
+    /// Settings: the sources come from the sources file in put.io, and nothing asks for a chill account.
     func testSettingsHaveNoChillAccount() {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-demoScreen", "settings"]
         app.launch()
         let sources = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sources'")).firstMatch
         XCTAssertTrue(sources.waitForExistence(timeout: 20))
-        XCTAssertTrue(sources.label.contains("6 on"), sources.label)
+        XCTAssertTrue(sources.label.contains("3 on"), sources.label)
         sources.tap()
-        XCTAssertTrue(app.switches["YTS"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Sample Source A'")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(noLabel(app, containing: "chill"))
         shot("sources")
         app.navigationBars.buttons.firstMatch.tap()

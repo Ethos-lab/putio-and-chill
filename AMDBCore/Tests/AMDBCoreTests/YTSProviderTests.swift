@@ -13,7 +13,7 @@ import Testing
 
     @Test func mapsTorrentsToReleases() async throws {
         let stub = StubTransport(json: Self.json)
-        let provider = YTSProvider(transport: stub)
+        let provider = try Recipes.provider("yts", transport: stub)
         let releases = try await provider.releases(for: .movie(imdbID: "tt12037194", title: "Furiosa", year: 2024))
 
         #expect(releases.count == 2)
@@ -36,14 +36,14 @@ import Testing
 
     @Test func ignoresNonMovieQueries() async throws {
         let stub = StubTransport(json: Self.json)
-        let releases = try await YTSProvider(transport: stub).releases(for: .text("furiosa"))
+        let releases = try await Recipes.provider("yts", transport: stub).releases(for: .text("furiosa"))
         #expect(releases.isEmpty)
         #expect(stub.requests.isEmpty)
     }
 
     @Test func emptyDataIsEmpty() async throws {
         let stub = StubTransport(json: #"{"status":"ok","data":{"movie_count":0}}"#)
-        let releases = try await YTSProvider(transport: stub).releases(for: .movie(imdbID: "tt0", title: "X", year: nil))
+        let releases = try await Recipes.provider("yts", transport: stub).releases(for: .movie(imdbID: "tt0", title: "X", year: nil))
         #expect(releases.isEmpty)
     }
 

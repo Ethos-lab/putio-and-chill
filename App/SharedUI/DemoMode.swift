@@ -41,7 +41,7 @@ enum DemoMode {
         let factory = ServiceFactory(
             makePutio: { _ in putio },
             makeCatalog: { _ in DemoCatalog() },
-            makeProvider: { config in DemoProvider(id: config.id) },
+            makeProvider: { recipe in DemoProvider(id: recipe.id, tag: recipe.tag) },
             makeCharts: { _ in DemoCharts() },
             episodeRatings: DemoEpisodeRatings(),
             makeSubtitles: { _ in DemoSubtitles() },
@@ -54,7 +54,7 @@ enum DemoMode {
         let model = AppModel(tokens: InMemoryTokenStore(tokens),
                              defaults: UserDefaults(suiteName: "amdb.demo") ?? .standard,
                              store: LocalStore(fileURL: nil), factory: factory, bundledTraktClientID: "demo",
-                             bundledOpenSubtitlesKey: "demo")
+                             bundledOpenSubtitlesKey: "demo", searchSourcesTransport: DemoSourcesFile())
         // The demo put.io has no AMDB folder anyway; never move anything in it.
         model.mergesOldFolders = false
         // One finished and one running download, so the Downloads screens have something to show.
@@ -287,7 +287,9 @@ final class DemoPutio: PutioService, @unchecked Sendable {
 
     /// The rest of the demo put.io: a couple of folders with non-video files, for the file manager.
     private lazy var tree: [Int64: [PutioFile]] = [
-        0: rootFiles + DemoPutio.fullRoot + [PutioFile(id: 50, name: "Downloads", fileType: "FOLDER", size: 52_000_000, parentId: 0,
+        0: rootFiles + DemoPutio.fullRoot + [PutioFile(id: 60, name: SourcesFile.fileName, fileType: "TEXT", size: 900, parentId: 0,
+                                                       createdAt: "2026-11-03T10:00:00"),
+                                             PutioFile(id: 50, name: "Downloads", fileType: "FOLDER", size: 52_000_000, parentId: 0,
                                   createdAt: "2026-09-12T10:00:00"),
                         PutioFile(id: 51, name: "Archive", fileType: "FOLDER", size: 0, parentId: 0, createdAt: "2026-06-02T10:00:00")],
         50: [PutioFile(id: 52, name: "Severance.Poster.jpg", fileType: "IMAGE", size: 2_400_000, parentId: 50,
@@ -517,14 +519,30 @@ final class DemoPutio: PutioService, @unchecked Sendable {
     }
 }
 
+/// The demo's search-sources.json: three made-up sources (the provider below answers for them).
+struct DemoSourcesFile: HTTPTransport {
+    static let json = #"""
+    {"version": 1, "sources": [
+      {"id": "sample-a", "name": "Sample Source A", "tag": "Sample A", "type": "json", "request": {"url": "https://example.com/a?q={query}"}, "fields": {"name": "name"}},
+      {"id": "sample-b", "name": "Sample Source B", "tag": "Sample B", "type": "json", "request": {"url": "https://example.com/b?q={query}"}, "fields": {"name": "name"}},
+      {"id": "sample-c", "name": "Sample Source C", "tag": "Sample C", "type": "json", "request": {"url": "https://example.com/c?q={query}"}, "fields": {"name": "name"}}
+    ]}
+    """#
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        (Data(Self.json.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
 struct DemoProvider: SourceProvider {
     let id: String
+    let tag: String
 
     func releases(for query: MediaQuery) async throws -> [Release] {
         try await Task.sleep(for: .milliseconds(300 + abs(stableHash(id)) % 900))
         if case .episode = query, DemoMode.hasNoEpisodes { return [] }
         let title = query.searchText.replacingOccurrences(of: " ", with: ".")
-        let tag = SourceTag(.direct, id.uppercased())
+        let tag = SourceTag(.direct, self.tag)
         let variants: [(String, Int64, Int)] = [
             ("2160p.WEB-DL.DDP5.1.DV.HDR.H.265-FLUX", 18_200_000_000, 412),
             ("1080p.WEBRip.x264.AAC5.1", 2_900_000_000, 1200),
@@ -532,8 +550,8 @@ struct DemoProvider: SourceProvider {
             ("720p.WEBRip.x264", 1_100_000_000, 6),
         ]
         return variants.enumerated().compactMap { index, variant in
-            // The Pirate Bay always has every version, so the demo list is never missing one.
-            guard (stableHash(id) + index) % 3 != 0 || id == "apibay" else { return nil }
+            // The first source always has every version, so the demo list is never missing one.
+            guard (stableHash(id) + index) % 3 != 0 || id == "sample-a" else { return nil }
             let hash = String(repeating: String(index), count: 40)
             return Release(name: "\(title).\(variant.0)", link: "magnet:?xt=urn:btih:\(hash)", sizeBytes: variant.1,
                            seeders: variant.2, sources: [tag])

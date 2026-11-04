@@ -143,7 +143,9 @@ into the recipe unchanged.
   - movies use `t=movie&imdbid=`;
   - episodes and seasons use `t=tvsearch&imdbid=&season=&ep=`;
   - everything else uses `t=search&q=`;
-  - if the server doesn't support IMDb ids, the title is sent instead.
+  - a title without an IMDb id is searched by name (`q=`, and `year=` for movies).
+- Results need a magnet link or an info-hash. A plain download link points at the user's own server, which put.io
+  can't reach, so those results are left out.
 - Results come from the RSS answer (`title`, `size`, and the `torznab:attr` values `seeders`, `infohash` and
   `magneturl`), with the `name` match.
 - This lets the user add a Prowlarr behind a VPN later as one more entry.

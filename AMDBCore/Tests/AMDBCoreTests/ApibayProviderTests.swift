@@ -10,7 +10,7 @@ import Testing
 
     @Test func mapsAndFiltersByYear() async throws {
         let stub = StubTransport(json: Self.json)
-        let releases = try await ApibayProvider(transport: stub)
+        let releases = try await Recipes.provider("apibay", transport: stub)
             .releases(for: .movie(imdbID: "tt15239678", title: "Dune Part Two", year: 2024))
         #expect(releases.count == 1)
         #expect(releases[0].infoHash == String(repeating: "a", count: 40))
@@ -23,7 +23,7 @@ import Testing
 
     @Test func noResultsSentinelIsEmpty() async throws {
         let json = #"[{"id":"0","name":"No results returned","info_hash":"0000000000000000000000000000000000000000","leechers":"0","seeders":"0","num_files":"0","size":"0","imdb":""}]"#
-        let releases = try await ApibayProvider(transport: StubTransport(json: json)).releases(for: .text("zzz"))
+        let releases = try await Recipes.provider("apibay", transport: StubTransport(json: json)).releases(for: .text("zzz"))
         #expect(releases.isEmpty)
     }
 }
