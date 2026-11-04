@@ -29,6 +29,14 @@ public struct TrackedTransfer: Identifiable, Sendable, Equatable {
 
     public var id: Int64 { pending.transferID }
     public var percent: Int { transfer?.percentDone ?? 0 }
+    /// Bytes a second, as put.io last said.
+    public var speed: Int64? { transfer?.downSpeed }
+    /// "42% · 5.1 MB/s" (no speed when put.io doesn't say or it's 0), or "Stalled: no peers".
+    public var statusText: String {
+        if isStalled { return "Stalled: no peers" }
+        guard let speed, speed > 0 else { return "\(percent)%" }
+        return "\(percent)% · \(ByteCountFormatter.string(fromByteCount: speed, countStyle: .decimal))/s"
+    }
 }
 
 public enum TransferEvent: Sendable, Equatable {
@@ -203,8 +211,19 @@ public final class TransferMonitor {
         await store.update { $0.pending.removeAll { $0.transferID == id } }
     }
 
+    /// The latest download of exactly this; for an episode with none of its own, the season download running for it.
     public func latest(tmdbID: Int, season: Int? = nil, episode: Int? = nil) -> TrackedTransfer? {
-        tracked.last { $0.pending.tmdbID == tmdbID && $0.pending.season == season && $0.pending.episode == episode }
+        if let own = tracked.last(where: { $0.pending.tmdbID == tmdbID && $0.pending.season == season && $0.pending.episode == episode }) {
+            return own
+        }
+        guard episode != nil, let season else { return nil }
+        return self.season(tmdbID: tmdbID, season: season)
+    }
+
+    /// The download of a whole `season` that is still running (a finished or failed one doesn't count: an episode the
+    /// pack lacked is simply not in put.io).
+    public func season(tmdbID: Int, season: Int) -> TrackedTransfer? {
+        tracked.last { $0.pending.tmdbID == tmdbID && $0.pending.season == season && $0.pending.episode == nil && !$0.notified }
     }
 
     public func stop() {

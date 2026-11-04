@@ -219,4 +219,32 @@ import Testing
         #expect(rig.monitor.tracked.first?.playableFile?.id == 700)
         #expect(rig.library.matching(tmdbID: 0).isEmpty)
     }
+
+    @Test func aSeasonDownloadShowsForEachOfItsEpisodes() async throws {
+        let rig = Rig()
+        let season = TransferTarget(tmdbID: 1, kind: .tv, title: "Severance", posterPath: nil, backdropPath: nil, season: 2, episode: nil)
+        let tracked = try await rig.monitor.send(makeRelease("s", seeders: 5, name: "Severance.S02.1080p"), target: season)
+        rig.monitor.stop()
+        #expect(rig.monitor.latest(tmdbID: 1, season: 2, episode: 4)?.id == tracked.id)
+        #expect(rig.monitor.latest(tmdbID: 1, season: 3, episode: 1) == nil)
+        #expect(rig.monitor.season(tmdbID: 1, season: 2)?.id == tracked.id)
+        // An episode's own download wins over the season's.
+        let one = TransferTarget(tmdbID: 1, kind: .tv, title: "Severance", posterPath: nil, backdropPath: nil, season: 2, episode: 4)
+        let own = try await rig.monitor.send(makeRelease("e", seeders: 5, name: "Severance.S02E04"), target: one)
+        rig.monitor.stop()
+        #expect(rig.monitor.latest(tmdbID: 1, season: 2, episode: 4)?.id == own.id)
+        #expect(rig.monitor.latest(tmdbID: 1, season: 2, episode: 5)?.id == tracked.id)
+    }
+
+    @Test func statusTextShowsPercentAndSpeed() {
+        let pending = PendingTransfer(transferID: 1, tmdbID: 1, kind: .movie, title: "X", posterPath: nil, backdropPath: nil,
+                                      season: nil, episode: nil, createdAt: Date(), link: "magnet:")
+        var item = TrackedTransfer(pending: pending, transfer: PutioTransfer(id: 1, status: "DOWNLOADING", percentDone: 42,
+                                                                             downSpeed: 5_100_000), phase: .downloading)
+        #expect(item.statusText == "42% · 5.1 MB/s")
+        item.transfer = PutioTransfer(id: 1, status: "DOWNLOADING", percentDone: 42, downSpeed: 0)
+        #expect(item.statusText == "42%")
+        item.isStalled = true
+        #expect(item.statusText == "Stalled: no peers")
+    }
 }
