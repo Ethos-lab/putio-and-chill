@@ -1,0 +1,13 @@
+Build 49
+
+What's new
+• Get a whole season and you now see it working: every episode in it shows an orange clock with the percent and speed, and so does the season button. On Apple TV a line says "Getting Season 3 · 42% · 5.1 MB/s".
+• Green check = in your put.io. Orange clock = downloading. You'll see them on episodes, season buttons and in the Versions list.
+• Asking for something put.io already has now says "Already downloading: 42%." or "Already in your put.io." instead of an error code.
+• One version per title (Settings → Smart Get → Keep one version, on by default): pick another version and the one still downloading stops. Once the new one is ready, the old copy goes to put.io's Trash and your place in it carries over.
+• Making room when put.io is full now offers what you haven't watched for the longest first, one whole download at a time. A complete-series download stays together and is kept while you're watching any episode of it. It still always asks before deleting.
+
+Please try
+• Get a whole season (hold an episode, Get Whole Season) and watch the clocks.
+• Get the same season again: it should say it's already downloading.
+• Get a different version of a movie you have, then check put.io's Trash once it's ready.
