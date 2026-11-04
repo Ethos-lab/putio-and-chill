@@ -175,7 +175,10 @@ public final class TitleModel {
         let day = CuratedList.day(today, plus: 0)
         let aired = episodes.filter { episode in episode.airDate.map { $0.isEmpty || $0 <= day } ?? true }
         guard !aired.isEmpty else { return false }
-        return aired.allSatisfy { !library.matching(tmdbID: item.tmdbID, season: season, episode: $0.number).isEmpty }
+        // put.io's copies only: a season that's on a media server can still be got into put.io.
+        return aired.allSatisfy { episode in
+            library.matching(tmdbID: item.tmdbID, season: season, episode: episode.number).contains(where: \.isPutio)
+        }
     }
 
     /// A season's mark: downloading (a season download's progress, or nil text when only some of its episodes are),
@@ -187,7 +190,7 @@ public final class TitleModel {
         }
         if selectedSeason == season { return isSeasonInPutio(season) ? .inPutio : nil }
         guard let count = episodeCount(season: season) else { return nil }
-        let have = Set(library.matching(tmdbID: item.tmdbID, season: season).compactMap { $0.match?.episode })
+        let have = Set(library.matching(tmdbID: item.tmdbID, season: season).filter(\.isPutio).compactMap { $0.match?.episode })
         return have.count >= count ? .inPutio : nil
     }
 

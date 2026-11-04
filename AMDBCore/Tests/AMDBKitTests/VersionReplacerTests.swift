@@ -43,6 +43,18 @@ import Testing
         #expect(Set(removals.first?.carries ?? []) == [.init(from: 281, to: 291), .init(from: 282, to: 292)])
     }
 
+    /// A copy on Plex, Jellyfin, WebDAV or a folder (negative id) is never deleted, even where put.io's would be.
+    @Test func copiesOnOtherLibrariesAreNeverReplaced() {
+        let folders = RoomFixture.folders + [RoomFixture.folder(90, "Old Movie 2160p", parent: 10)]
+        let new = entry(901, parent: 90, RoomFixture.movie(1))
+        let server = entry(-111, parent: 11, RoomFixture.movie(1))
+        let removals = VersionReplacer.removals(newEntries: [new], library: RoomFixture.entries + [server, new], folders: folders)
+        #expect(removals == [.init(deleteID: 11, isFolder: true, oldFileIDs: [111], carries: [.init(from: 111, to: 901)])])
+        // Only a server copy: nothing goes.
+        let onlyServer = VersionReplacer.removals(newEntries: [new], library: [server, new], folders: folders)
+        #expect(onlyServer.isEmpty)
+    }
+
     @Test func nothingElseIsTouched() {
         let new = entry(904, parent: 10, RoomFixture.movie(999))
         #expect(VersionReplacer.removals(newEntries: [new], library: RoomFixture.entries + [new], folders: RoomFixture.folders).isEmpty)

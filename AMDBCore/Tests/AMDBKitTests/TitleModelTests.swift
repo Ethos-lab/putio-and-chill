@@ -166,4 +166,19 @@ import Testing
         transfers.stop()
         #expect(model.seasonMark(2) == .downloading(nil))
     }
+
+    /// "In put.io" counts put.io's copies only: a season that's all on a media server isn't in put.io.
+    @Test func aSeasonOnAnotherLibraryIsntInPutio() async throws {
+        let store = LocalStore(fileURL: nil)
+        let library = LibraryIndex(store: store)
+        library.configure(putio: FakePutio(), catalog: Self.catalog)
+        let model = TitleModel(item: Self.severance, catalog: Self.catalog, library: library,
+                               transfers: TransferMonitor(store: store, pollInterval: .seconds(3600)))
+        await model.load()
+        await library.record(file: PutioFile(id: -9, name: "Severance.S01E01.mkv", fileType: "VIDEO", size: 1),
+                             match: LibraryMatch(tmdbID: 95396, mediaType: .tv, season: 1, episode: 1, confidence: 1, title: "Severance",
+                                                 posterPath: nil, backdropPath: nil))
+        #expect(!model.isSeasonInPutio(1))
+        #expect(model.seasonMark(1) == nil)
+    }
 }

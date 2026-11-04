@@ -173,6 +173,8 @@ public enum RoomPlanner {
     }
 
     public static func candidates(entries: [LibraryEntry], folders: [PutioFile], rules: Rules) -> [RoomCandidate] {
+        // Only put.io's files can make room on put.io.
+        let entries = entries.filter(\.isPutio)
         let byID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let childFolders = Dictionary(grouping: folders.filter { $0.parentId != nil }) { $0.parentId ?? 0 }
         let rootFolders = folders.filter { folder in

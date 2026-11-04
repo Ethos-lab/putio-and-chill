@@ -131,6 +131,15 @@ enum RoomFixture {
         #expect(!ids.contains(41) && !ids.contains(411) && !ids.contains(412))
     }
 
+    /// Only put.io's files can make room: a media server's video never is a candidate.
+    @Test func otherLibrariesNeverMakeRoom() {
+        let server = LibraryEntry(file: RoomFixture.video(-999, "server.mkv", parent: 10, size: 9000, added: "2020-01-01T00:00:00"),
+                                  match: RoomFixture.movie(9), folderName: nil)
+        let ids = RoomPlanner.candidates(entries: RoomFixture.entries + [server], folders: RoomFixture.folders, rules: RoomFixture.rules)
+            .flatMap { [$0.id] + $0.fileIDs }
+        #expect(!ids.contains(-999))
+    }
+
     @Test func aDownloadInsideASeasonFolderGoesWhole() {
         // TV Series/Show/Season 4/Show.S04.Pack/ e1, e2.
         var folders = RoomFixture.folders

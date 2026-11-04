@@ -40,6 +40,8 @@ public enum VersionReplacer {
     /// copies go.
     public static func removals(newEntries: [LibraryEntry], library: [LibraryEntry], folders: [PutioFile],
                                 topLevelFolders: [String] = [DefaultFolders.movies, DefaultFolders.tv]) -> [Removal] {
+        // Only put.io's copies: nothing on Plex, Jellyfin, WebDAV or in a folder is ever deleted from here.
+        let library = library.filter(\.isPutio)
         let newIDs = Set(newEntries.map(\.id))
         var newByKey: [String: Int64] = [:]
         for entry in newEntries { if let key = key(entry) { newByKey[key] = newByKey[key] ?? entry.id } }
