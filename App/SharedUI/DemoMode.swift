@@ -23,6 +23,10 @@ enum DemoMode {
     /// `-demoNoEpisodes`: sources have whole seasons but no single episodes, so Get asks about the season.
     static var hasNoEpisodes: Bool { ProcessInfo.processInfo.arguments.contains("-demoNoEpisodes") }
 
+    /// `-demoUpNextGet`: Severance S2 E4 is watched to the end and S2 E5 isn't in put.io, so the show's page offers
+    /// "Get S2 E5" (and the whole season beside it).
+    static var upNextGet: Bool { ProcessInfo.processInfo.arguments.contains("-demoUpNextGet") }
+
     /// `-demoOnboarding`: the first-launch setup screen, though the demo accounts are connected (iPhone and iPad).
     static var showsOnboarding: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoOnboarding") }
 
@@ -305,7 +309,7 @@ final class DemoPutio: PutioService, @unchecked Sendable {
         PutioFile(id: 1, name: "Interstellar.2014.1080p.BluRay.x264.mkv", fileType: "VIDEO", size: 9_000_000_000,
                   createdAt: "2026-10-10T10:00:00", updatedAt: "2026-10-12T21:00:00", startFrom: 4360),
         PutioFile(id: 2, name: "Severance.S02E04.1080p.WEB.H264-NTb.mkv", fileType: "VIDEO", size: 2_000_000_000,
-                  createdAt: "2026-10-11T10:00:00", updatedAt: "2026-10-12T22:00:00", startFrom: 1250),
+                  createdAt: "2026-10-11T10:00:00", updatedAt: "2026-10-12T22:00:00", startFrom: DemoMode.upNextGet ? 3290 : 1250),
         PutioFile(id: 3, name: "Past.Lives.2023.1080p.WEB.mkv", fileType: "VIDEO", size: 3_000_000_000,
                   createdAt: "2026-10-09T10:00:00", startFrom: 0),
         PutioFile(id: 4, name: "Heat.1995.REMASTERED.1080p.BluRay.mkv", fileType: "VIDEO", size: 11_000_000_000,
@@ -313,7 +317,7 @@ final class DemoPutio: PutioService, @unchecked Sendable {
         PutioFile(id: 5, name: "Home.Video.2019.mov", fileType: "VIDEO", size: 300_000_000, createdAt: "2026-09-01T10:00:00"),
         PutioFile(id: 6, name: "Severance.S02E05.1080p.WEB.H264-NTb.mkv", fileType: "VIDEO", size: 2_000_000_000,
                   createdAt: "2026-08-20T10:00:00"),
-    ]
+    ].filter { !(DemoMode.upNextGet && $0.id == 6) }
 
     /// search-sources.json at the top of the demo put.io (`-demoNoSourcesFile`: none, so there's no Get).
     static var sourcesFile: [PutioFile] {

@@ -173,6 +173,7 @@ struct TVTitleActions: View {
                     }
                 }
                 .tvPill().disabled(working).focused($primaryFocused)
+                getSeasonButton(next.season)
             }
         } else if let first = app.library.matching(tmdbID: item.tmdbID).min(by: Self.episodeOrder) {
             Button { router.play(first, from: 0) } label: { Label("Play \(Self.episodeLabel(first))", systemImage: "play.fill") }
@@ -180,6 +181,19 @@ struct TVTitleActions: View {
         } else if !showsDetails, !app.canGet {
             // Nothing to get episodes with: say so (or offer sign-in) where Play would be.
             notInLibrary
+        }
+    }
+
+    /// Beside "Get S1 E2": the whole season as one download (Versions, to pick the pack). Not on Home's hero, not
+    /// while that season is already downloading as a pack, and not once every episode of it is in put.io.
+    @ViewBuilder private func getSeasonButton(_ season: Int) -> some View {
+        if !showsDetails, app.transfers.season(tmdbID: item.tmdbID, season: season) == nil,
+           model.seasonMark(season) != .inPutio {
+            Button { openVersions(season: season) } label: {
+                Label("Get Season \(season)", systemImage: "square.stack.3d.down.right")
+            }
+            .tvPill()
+            .accessibilityIdentifier("get-season")
         }
     }
 
