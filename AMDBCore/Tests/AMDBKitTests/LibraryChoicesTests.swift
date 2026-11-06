@@ -12,7 +12,7 @@ import Testing
         let choices = LibraryChoices.make(putio: "amir", plex: "amir_plex", jellyfin: ["Home", "Cabin"], webdav: ["NAS"],
                                           folders: ["Movies", "Shows", "Kids"], includeFolders: true)
         #expect(choices.map(\.detail) == ["amir", "amir_plex", "2 servers", "NAS", "3 folders"])
-        #expect(choices.allSatisfy(\.isAdded))
+        #expect(choices.allSatisfy { $0.isAdded })
     }
 
     @Test func putioWithoutANameYet() {
