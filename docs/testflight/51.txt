@@ -1,0 +1,11 @@
+Build 51
+
+What's new: a new welcome
+• First launch now opens on a welcome screen over drifting posters, then "Where are your movies?" with a card for each kind of library: put.io, Plex, Jellyfin, WebDAV and (on iPhone, iPad and Mac) a folder from the Files app. Add as many as you like; added ones turn green and show the account or server. Start watching when you're done, or just browse.
+• Same on Apple TV, sized for the remote (put.io signs in with a code or QR).
+• If you already use the app you won't see it. To try it, delete and reinstall the app (your put.io files and servers aren't touched).
+
+Also in this build (from build 50): Media Servers (Plex, Jellyfin, WebDAV, folders), put.io optional, Get & Watch only with search-sources.json in your put.io.
+
+Please try
+• A fresh install: go through the welcome and add your Plex or Jellyfin. Tell Amir what happens, especially with Plex (not tested on a real server yet).
