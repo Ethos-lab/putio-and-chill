@@ -171,14 +171,33 @@ public final class TitleModel {
     /// Whether every aired episode of the selected season is in put.io (Get season is pointless then). Any one
     /// missing, or deleted later, makes it false again.
     public func isSeasonInPutio(_ season: Int, today: Date = Date()) -> Bool {
-        guard selectedSeason == season, !episodes.isEmpty else { return false }
-        let day = CuratedList.day(today, plus: 0)
-        let aired = episodes.filter { episode in episode.airDate.map { $0.isEmpty || $0 <= day } ?? true }
+        guard selectedSeason == season else { return false }
+        let aired = airedEpisodes(today: today)
         guard !aired.isEmpty else { return false }
         // put.io's copies only: a season that's on a media server can still be got into put.io.
         return aired.allSatisfy { episode in
             library.matching(tmdbID: item.tmdbID, season: season, episode: episode.number).contains(where: \.isPutio)
         }
+    }
+
+    /// Whether every episode of `season` has been watched (any source's copy). The selected season counts its aired
+    /// episodes; another season, TMDB's episode count.
+    public func isSeasonWatched(_ season: Int, today: Date = Date()) -> Bool {
+        let watched = Set(library.matching(tmdbID: item.tmdbID, season: season)
+            .filter { library.isWatched($0) }.compactMap { $0.match?.episode })
+        guard !watched.isEmpty else { return false }
+        if selectedSeason == season, !episodes.isEmpty {
+            let aired = airedEpisodes(today: today)
+            return !aired.isEmpty && aired.allSatisfy { watched.contains($0.number) }
+        }
+        guard let count = episodeCount(season: season) else { return false }
+        return watched.count >= count
+    }
+
+    /// The selected season's episodes that have aired by `today` (no date counts as aired).
+    private func airedEpisodes(today: Date) -> [Episode] {
+        let day = CuratedList.day(today, plus: 0)
+        return episodes.filter { episode in episode.airDate.map { $0.isEmpty || $0 <= day } ?? true }
     }
 
     /// A season's mark: downloading (a season download's progress, or nil text when only some of its episodes are),

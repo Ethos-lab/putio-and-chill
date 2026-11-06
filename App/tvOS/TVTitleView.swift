@@ -382,7 +382,13 @@ struct TVEpisodes: View {
                             Button { Task { await model.selectSeason(season.number) } } label: {
                                 HStack(spacing: 10) {
                                     Text(season.name)
-                                    if let mark = model.seasonMark(season.number) { DownloadMark(status: .init(mark), size: 20) }
+                                    // Downloading: the clock. Every episode watched: the tick. Being in put.io needs
+                                    // no mark (a tick reads as watched on a TV).
+                                    if case let .downloading(text)? = model.seasonMark(season.number) {
+                                        DownloadMark(status: .downloading(text), size: 20)
+                                    } else if model.isSeasonWatched(season.number) {
+                                        TVWatchedMark(size: 20)
+                                    }
                                 }
                             }
                             .tvChip(selected: model.selectedSeason == season.number)
@@ -418,7 +424,7 @@ struct TVEpisodes: View {
                         TVEpisodeCard(title: "\(episode.number). \(episode.name)",
                                       subtitle: subtitle(episode, action: action, resume: resume, finished: finished),
                                       imagePath: episode.stillPath ?? item.backdropPath,
-                                      state: cardState(action, searching: searching.contains(episode.number)),
+                                      state: cardState(action, searching: searching.contains(episode.number), finished: finished),
                                       watched: finished ? 1 : episode.runtimeMinutes.map { Double(resume) / Double($0 * 60) }) {
                             tap(action, season: season, episode: episode.number)
                         } menu: {
@@ -464,10 +470,10 @@ struct TVEpisodes: View {
         return scores.values.allSatisfy { $0.rating <= mine } && scores.values.filter { $0.rating == mine }.count == 1
     }
 
-    private func cardState(_ action: TitleAction, searching: Bool) -> TVEpisodeState {
+    private func cardState(_ action: TitleAction, searching: Bool, finished: Bool) -> TVEpisodeState {
         if searching { return .searching }
         switch action {
-        case .play, .resume: return .ready
+        case .play, .resume: return finished ? .watched : .ready
         case let .downloading(transfer): return .downloading(Double(transfer.percent) / 100, transfer.statusText)
         case .failed: return .failed
         case .get: return .notInPutio
@@ -553,10 +559,11 @@ struct TVEpisodes: View {
     }
 }
 
-/// An episode: its still with what state it's in (a ring while it downloads to put.io, a check once it's there,
-/// how much was watched); select does the obvious thing, hold Select shows the rest.
+/// An episode: its still with what state it's in (a cloud when it isn't in the library, a ring while it downloads
+/// to put.io, a bar for how much was watched, a white tick once it's watched); select does the obvious thing, hold
+/// Select shows the rest.
 enum TVEpisodeState: Equatable {
-    case notInPutio, searching, downloading(Double, String), ready, failed
+    case notInPutio, searching, downloading(Double, String), ready, watched, failed
 }
 
 struct TVEpisodeCard<Menu: View>: View {
@@ -617,7 +624,10 @@ struct TVEpisodeCard<Menu: View>: View {
                     .padding(14)
             }
         case .ready:
-            DownloadMark(status: .ready, size: 32)
+            // In the library: no mark (only what isn't, or is downloading, has one).
+            EmptyView()
+        case .watched:
+            TVWatchedMark(size: 32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .padding(14)
         case .failed:
@@ -632,6 +642,18 @@ struct TVEpisodeCard<Menu: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .padding(14)
         }
+    }
+}
+
+/// Watched: a white tick (put.io's green check would read as watched too, so being in put.io has no mark here).
+struct TVWatchedMark: View {
+    var size: CGFloat = 20
+
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(.black, .white)
+            .accessibilityLabel("Watched")
     }
 }
 

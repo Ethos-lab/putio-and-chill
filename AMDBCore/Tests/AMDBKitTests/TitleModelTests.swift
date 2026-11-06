@@ -181,4 +181,22 @@ import Testing
         #expect(!model.isSeasonInPutio(1))
         #expect(model.seasonMark(1) == nil)
     }
+
+    /// A season is watched once every episode is (any source's copy); in put.io and unwatched isn't.
+    @Test func aSeasonIsWatchedOnceEveryEpisodeIs() async throws {
+        let store = LocalStore(fileURL: nil)
+        let library = LibraryIndex(store: store)
+        library.configure(putio: FakePutio(), catalog: Self.catalog)
+        let model = TitleModel(item: Self.severance, catalog: Self.catalog, library: library,
+                               transfers: TransferMonitor(store: store, pollInterval: .seconds(3600)))
+        await model.load()
+        #expect(!model.isSeasonWatched(1))
+        await library.record(file: PutioFile(id: 9, name: "Severance.S01E01.mkv", fileType: "VIDEO", size: 1),
+                             match: LibraryMatch(tmdbID: 95396, mediaType: .tv, season: 1, episode: 1, confidence: 1, title: "Severance",
+                                                 posterPath: nil, backdropPath: nil))
+        #expect(!model.isSeasonWatched(1))
+        library.noteProgress(fileID: 9, seconds: 3000, watched: true)
+        #expect(model.isSeasonWatched(1))
+        #expect(!model.isSeasonWatched(2))
+    }
 }
