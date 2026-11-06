@@ -2,9 +2,16 @@ import AMDBCore
 import AMDBKit
 import SwiftUI
 
-/// Sign in to put.io without typing a password on the TV: enter the code at put.io/link on a phone or computer,
-/// or scan the QR code.
+/// Sign in to put.io from inside the app (a put.io feature asked for it): the code screen, with the media servers as
+/// other ways in.
 struct TVSignInView: View {
+    var body: some View { TVPutioCodeView(showsOtherWays: true) }
+}
+
+/// Sign in to put.io without typing a password on the TV: enter the code at put.io/link on a phone or computer,
+/// or scan the QR code. `showsOtherWays`: Add Jellyfin / Plex / WebDAV buttons under it (the welcome flow has cards).
+struct TVPutioCodeView: View {
+    var showsOtherWays = false
     @Environment(AppModel.self) private var app
     @State private var signIn: DeviceSignIn?
     @State private var addingJellyfin = false
@@ -37,6 +44,7 @@ struct TVSignInView: View {
                     ProgressView()
                 }
                 // No put.io account (or not only put.io): a media server is another way in.
+                if showsOtherWays {
                 HStack(spacing: 24) {
                     Button { addingJellyfin = true } label: { Label("Add Jellyfin Server", systemImage: "plus.circle") }
                         .tvPill()
@@ -50,6 +58,7 @@ struct TVSignInView: View {
                 Button { addingWebDAV = true } label: { Label("Add WebDAV Server", systemImage: "plus.circle") }
                     .tvPill()
                     .accessibilityIdentifier("add-webdav-server")
+                }
             }
             .frame(maxWidth: 900, alignment: .leading)
 

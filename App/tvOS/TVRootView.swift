@@ -19,12 +19,29 @@ struct TVRootView: View {
         return username ?? "Account"
     }
 
+    /// The welcome flow was finished on this TV.
+    @AppStorage("amdb.tv.welcomed") private var welcomed = false
+    /// The demo's welcome (`-demoOnboarding`) was finished in this launch.
+    @State private var demoWelcomeDone = false
+    /// Whether a library was there when the app started: a TV that had one before this version never sees the welcome.
+    @MainActor private static var signedInAtLaunch: Bool?
+
+    private var showsWelcome: Bool {
+        if Self.signedInAtLaunch == nil { Self.signedInAtLaunch = app.isSignedIn }
+        if DemoMode.showsOnboarding { return !demoWelcomeDone }
+        if !app.isSignedIn { return true }
+        return !welcomed && Self.signedInAtLaunch == false
+    }
+
     var body: some View {
         @Bindable var router = router
         Group {
-            // Signed in to put.io or any other source (Jellyfin, Plex, WebDAV, folders): the app; else the sign-in screen.
-            if !app.isSignedIn {
-                TVSignInView()
+            // First launch (or no library): the welcome flow; then the app.
+            if showsWelcome {
+                TVWelcomeFlow(finish: {
+                    welcomed = true
+                    demoWelcomeDone = true
+                })
             } else {
                 // A sidebar on the left, as in Apple's TV app: it slides away while you browse.
                 TabView(selection: Binding(get: { router.tab }, set: { router.select($0) })) {
