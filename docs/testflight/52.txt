@@ -1,0 +1,9 @@
+Build 52
+
+What's new on Apple TV
+• Get the whole season: when a show's next episode isn't in your library, "Get Season N" now sits beside "Get S1 E2". It opens Versions so you can pick a season pack. It hides while that season downloads, and once every episode is in put.io.
+• The tick now means watched. A watched episode shows a white tick and no progress bar. An episode that's only in your library has no mark (the cloud still shows what isn't there, and the orange clock what's downloading). A season chip gets the tick when you've watched every episode.
+
+Please try
+• A show where you've watched an episode and the next isn't in put.io: try Get Season.
+• Check that the ticks match what you've actually watched.
