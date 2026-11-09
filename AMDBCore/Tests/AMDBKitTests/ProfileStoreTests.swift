@@ -1,0 +1,69 @@
+import Foundation
+import Testing
+@testable import AMDBKit
+
+struct ProfileStoreTests {
+    static func profile(_ name: String) -> Profile {
+        Profile(name: name, icon: .popcorn, isMain: false, settings: AppSettings.defaults.personal,
+                now: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    static func folderID(_ putio: FakePutio) async throws -> Int64 {
+        let folder = try await putio.listFiles(parentID: 0).files.first { $0.name == ProfileStore.folderName }
+        return try #require(folder).id
+    }
+
+    @Test func savesListsAndReplacesTheOldFile() async throws {
+        let putio = FakePutio()
+        let store = ProfileStore(putio: putio)
+        #expect(try await store.list().isEmpty)
+        var sara = Self.profile("Sara")
+        try await store.save(sara)
+        sara.name = "Sara K"
+        try await store.save(sara)
+        let listed = try await store.list()
+        #expect(listed.map(\.name) == ["Sara K"])
+        let files = try await putio.listFiles(parentID: try await Self.folderID(putio)).files
+        #expect(files.filter { $0.name.hasSuffix(".json") }.count == 1)
+    }
+
+    @Test func photoAndDelete() async throws {
+        let putio = FakePutio()
+        let store = ProfileStore(putio: putio)
+        let kid = Self.profile("Kid")
+        try await store.save(kid)
+        try await store.savePhoto(Data([1, 2, 3]), profileID: kid.id)
+        #expect(try await store.photo(profileID: kid.id) == Data([1, 2, 3]))
+        try await store.delete(profileID: kid.id)
+        #expect(try await store.list().isEmpty)
+        #expect(try await store.photo(profileID: kid.id) == nil)
+    }
+
+    @Test func aDuplicateFileIsResolvedToTheNewestAndTheOldOneDeleted() async throws {
+        let putio = FakePutio()
+        let store = ProfileStore(putio: putio)
+        var sara = Self.profile("Sara")
+        let folder = try await putio.createFolder(name: ProfileStore.folderName, parentID: 0).id
+        _ = try await putio.uploadFile(try ProfileFile.encode(sara), name: "\(sara.id).json", parentID: folder)
+        sara.name = "Sara K"
+        _ = try await putio.uploadFile(try ProfileFile.encode(sara), name: "\(sara.id) (1).json", parentID: folder)
+        #expect(try await store.list().map(\.name) == ["Sara K"])
+        #expect(putio.names(in: folder) == ["\(sara.id) (1).json"])
+    }
+
+    @Test func anUnreadableFileIsSkipped() async throws {
+        let putio = FakePutio()
+        let store = ProfileStore(putio: putio)
+        try await store.save(Self.profile("Kid"))
+        let folder = try await Self.folderID(putio)
+        _ = try await putio.uploadFile(Data("nope".utf8), name: "\(UUID().uuidString.lowercased()).json", parentID: folder)
+        _ = try await putio.uploadFile(Data("{}".utf8), name: "notes.json", parentID: folder)
+        #expect(try await store.list().map(\.name) == ["Kid"])
+    }
+
+    @Test func listingFailureThrows() async throws {
+        let putio = FakePutio()
+        putio.failsListing = true
+        await #expect(throws: (any Error).self) { try await ProfileStore(putio: putio).list() }
+    }
+}
