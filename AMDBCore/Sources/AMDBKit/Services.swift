@@ -45,7 +45,10 @@ extension PutioService {
         throw AppError.http(service: "putio", status: 501)
     }
     public func fileData(id: Int64, maxBytes: Int64) async throws -> Data {
-        let (data, _) = try await URLSession.shared.data(from: try await originalURL(fileID: id))
+        let (data, response) = try await URLSession.shared.data(from: try await originalURL(fileID: id))
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw AppError.http(service: "putio", status: http.statusCode)
+        }
         guard Int64(data.count) <= maxBytes else { throw AppError.decoding(service: "putio", detail: "too big") }
         return data
     }

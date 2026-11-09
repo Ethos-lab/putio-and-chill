@@ -22,7 +22,31 @@ import Testing
 
     @Test func uploadThatBecameATransferThrows() async {
         let client = PutioClient(token: "t", transport: StubTransport(json: #"{"transfer":{"id":1}}"#))
-        await #expect(throws: AppError.self) { try await client.uploadFile(Data(), name: "a.json", parentID: 0) }
+        await #expect(throws: AppError.decoding(service: "putio", detail: "upload became a transfer")) {
+            try await client.uploadFile(Data(), name: "a.json", parentID: 0)
+        }
+    }
+
+    @Test func fileDataBiggerThanTheCapThrows() async {
+        let stub = StubTransport { request in
+            request.url!.path.hasSuffix("/url")
+                ? (200, Data(#"{"url":"https://files.example/a.json"}"#.utf8))
+                : (200, Data(count: 11))
+        }
+        let client = PutioClient(token: "t", transport: stub)
+        await #expect(throws: AppError.decoding(service: "putio", detail: "too big")) {
+            try await client.fileData(id: 5, maxBytes: 10)
+        }
+    }
+
+    @Test func fileDataWithinTheCapIsReturned() async throws {
+        let stub = StubTransport { request in
+            request.url!.path.hasSuffix("/url")
+                ? (200, Data(#"{"url":"https://files.example/a.json"}"#.utf8))
+                : (200, Data("{}".utf8))
+        }
+        let data = try await PutioClient(token: "t", transport: stub).fileData(id: 5, maxBytes: 10)
+        #expect(data == Data("{}".utf8))
     }
 
     @Test func addTransferPostsFormWithAuth() async throws {

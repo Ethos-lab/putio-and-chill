@@ -302,6 +302,7 @@ struct DemoCatalog: CatalogService {
 final class DemoPutio: PutioService, @unchecked Sendable {
     private let lock = NSLock()
     private var nextID: Int64 = 9000
+    private var uploadClock = 0
     private var transfersStarted: [Int64: Date] = [:]
     private var extraFiles: [Int64: PutioFile] = [:]
     private var contents: [Int64: Data] = [:]
@@ -390,8 +391,11 @@ final class DemoPutio: PutioService, @unchecked Sendable {
     func uploadFile(_ data: Data, name: String, parentID: Int64) async throws -> PutioFile {
         lock.withLock {
             nextID += 1
+            uploadClock += 1
+            // Increasing stamps so "newest" comparisons are deterministic.
+            let stamp = String(format: "2026-11-09T10:%02d:%02d", (uploadClock / 60) % 60, uploadClock % 60)
             let file = PutioFile(id: nextID, name: name, fileType: name.hasSuffix(".jpg") ? "IMAGE" : "TEXT",
-                                 size: Int64(data.count), parentId: parentID, createdAt: "2026-10-14T10:00:00")
+                                 size: Int64(data.count), parentId: parentID, createdAt: stamp, updatedAt: stamp)
             tree[parentID, default: []].append(file)
             contents[file.id] = data
             return file
@@ -400,6 +404,7 @@ final class DemoPutio: PutioService, @unchecked Sendable {
 
     func fileData(id: Int64, maxBytes: Int64) async throws -> Data {
         guard let data = lock.withLock({ contents[id] }) else { throw AppError.http(service: "putio", status: 404) }
+        guard Int64(data.count) <= maxBytes else { throw AppError.decoding(service: "putio", detail: "too big") }
         return data
     }
 

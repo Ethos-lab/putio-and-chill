@@ -146,6 +146,7 @@ final class FakePutio: PutioService, @unchecked Sendable {
 
     func fileData(id: Int64, maxBytes: Int64) async throws -> Data {
         guard let data = lock.withLock({ contents[id] }) else { throw AppError.http(service: "putio", status: 404) }
+        guard Int64(data.count) <= maxBytes else { throw AppError.decoding(service: "putio", detail: "too big") }
         return data
     }
 
