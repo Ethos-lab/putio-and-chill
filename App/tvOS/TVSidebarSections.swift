@@ -2,27 +2,36 @@ import AMDBCore
 import AMDBKit
 import SwiftUI
 
-/// On tvOS 27 and later the sidebar also shows your put.io account and free space above the tabs.
+/// On tvOS 27 and later the sidebar also shows who's watching (the active profile; the put.io account when profiles
+/// are off) and put.io's free space above the tabs.
 struct TVSidebarAccountHeader: ViewModifier {
     let name: String
+    /// The active profile and its photo; nil when profiles are off (no put.io).
+    var profile: Profile?
+    var photo: Data?
     @Environment(AppModel.self) private var app
 
     func body(content: Content) -> some View {
         if #available(tvOS 27.0, *) {
             content.tabViewSidebarHeader {
                 HStack(spacing: 14) {
-                    Text(String(name.prefix(1)).uppercased())
-                        .font(.system(size: 24, weight: .bold))
-                        .frame(width: 48, height: 48)
-                        .background(LinearGradient(colors: [Color(red: 0.42, green: 0.36, blue: 0.95), Color(red: 1, green: 0.45, blue: 0.3)],
-                                                   startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                    if let profile {
+                        AvatarView(profile: profile, photo: photo, size: 48)
+                    } else {
+                        Text(String(name.prefix(1)).uppercased())
+                            .font(.system(size: 24, weight: .bold))
+                            .frame(width: 48, height: 48)
+                            .background(LinearGradient(colors: [Color(red: 0.42, green: 0.36, blue: 0.95), Color(red: 1, green: 0.45, blue: 0.3)],
+                                                       startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                    }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(name).font(.system(size: 22, weight: .semibold)).lineLimit(1)
+                        Text(profile?.name ?? name).font(.system(size: 22, weight: .semibold)).lineLimit(1)
                         if let disk = app.storage.disk {
                             Text("\(Format.bytes(disk.avail)) free").font(.system(size: 18)).foregroundStyle(TVMetrics.secondaryText)
                         }
                     }
                 }
+                .accessibilityElement(children: .combine)
             }
         } else {
             content

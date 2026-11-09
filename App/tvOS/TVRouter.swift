@@ -7,6 +7,8 @@ enum TVTab: Hashable {
     case home, movies, tv, upcoming, top250, search, library, settings
     /// The sidebar's lower sections: Your Lists, Browse (genres), Surprise Me.
     case myList, imdb, files, transfers, surprise, genre(Int)
+    /// "Switch Profile" at the top of the sidebar: Who's watching? as a page.
+    case profiles
 
     /// The lower sections share one page history (only one is on screen at a time).
     var isExtra: Bool {
@@ -79,6 +81,8 @@ final class TVRouter {
     var notice: String?
     /// The put.io code screen, over whatever is on screen (Home, Library, a title page, Settings).
     var showSignIn = false
+    /// Who's watching? is up over the app because the app asks (at launch, until the picked profile is switched to).
+    var picking = false
 
     /// Pages opened from the sidebar's lower sections (Your Lists, Browse, Surprise Me).
     var listsPath: [TVRoute] = []

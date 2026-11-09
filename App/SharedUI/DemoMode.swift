@@ -3,7 +3,9 @@ import AMDBKit
 import Foundation
 
 /// `-demo` swaps in fake services so every screen can be exercised without credentials.
-/// `-demoScreen title|title-resume|show|versions|search|library|movies|player|profiles` opens a screen at launch.
+/// `-demoScreen title|title-resume|show|versions|search|library|movies|player|profiles` opens a screen at launch
+/// (Apple TV also `profile-edit`). `-demoProfiles`: the demo put.io holds three profiles (on Apple TV, Who's watching?
+/// at launch).
 enum DemoMode {
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }
 
@@ -48,8 +50,18 @@ enum DemoMode {
         playURL.map { PutioFile(id: playFileID, name: $0.lastPathComponent, fileType: "VIDEO", size: 50_000_000) }
     }
 
+    static var hasProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoProfiles") }
+
     @MainActor static func makeModel() -> AppModel {
         let putio = DemoPutio()
+        if hasProfiles {
+            let now = Date(timeIntervalSince1970: 1_793_000_000)
+            putio.seedProfiles([
+                Profile(name: "Alex", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal, now: now),
+                Profile(name: "Sam", icon: .moon, isMain: false, settings: AppSettings.defaults.personal, now: now),
+                Profile(name: "Kids", icon: .paw, isMain: false, settings: AppSettings.defaults.personal, now: now),
+            ])
+        }
         let factory = ServiceFactory(
             makePutio: { _ in putio },
             makeCatalog: { _ in DemoCatalog() },
@@ -392,6 +404,24 @@ final class DemoPutio: PutioService, @unchecked Sendable {
                                                   deletedAt: "2026-10-14T10:00:00", expirationDate: "2026-11-13T10:00:00"), at: 0)
                 }
                 tree[parent] = files.filter { !ids.contains($0.id) }
+            }
+        }
+    }
+
+    /// Profiles already in put.io before the app starts (`-demoProfiles`), as `ProfileStore` keeps them.
+    func seedProfiles(_ profiles: [Profile]) {
+        lock.withLock {
+            nextID += 1
+            let folder = PutioFile(id: nextID, name: ProfileStore.folderName, fileType: "FOLDER", size: 0, parentId: 0,
+                                   createdAt: "2026-10-14T10:00:00")
+            tree[0, default: []].append(folder)
+            for profile in profiles {
+                guard let data = try? ProfileFile.encode(profile) else { continue }
+                nextID += 1
+                let file = PutioFile(id: nextID, name: "\(profile.id).json", fileType: "TEXT", size: Int64(data.count),
+                                     parentId: folder.id, createdAt: "2026-10-14T10:00:00", updatedAt: "2026-10-14T10:00:00")
+                tree[folder.id, default: []].append(file)
+                contents[file.id] = data
             }
         }
     }

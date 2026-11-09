@@ -26,6 +26,22 @@ struct TVRootView: View {
     /// Whether a library was there when the app started: a TV that had one before this version never sees the welcome.
     @MainActor private static var signedInAtLaunch: Bool?
 
+    /// Until this launch's profiles have started (put.io read): a TV that had 2+ profiles shows Who's watching? from
+    /// its own copies at once, rather than Home for a moment and Top Shelf links opening as whoever watched last.
+    @State private var awaitingProfiles = true
+    /// A profile was picked in the launch picker and the switch is under way.
+    @State private var switchingHere = false
+    /// A Top Shelf link that came while Who's watching? was up: opened after the pick.
+    @State private var parkedLink: DeepLink?
+
+    /// Who's watching? at launch, over the tabs (which keep loading behind it).
+    private var launchPicker: Bool {
+        router.picking || (awaitingProfiles && app.profiles.isEnabled && app.profiles.all.count > 1)
+    }
+
+    /// Who's watching? is up at launch (the sidebar's Switch Profile page is a page like any other: links open over it).
+    private var pickerUp: Bool { launchPicker || app.needsPicker }
+
     private var showsWelcome: Bool {
         if Self.signedInAtLaunch == nil { Self.signedInAtLaunch = app.isSignedIn }
         if DemoMode.showsOnboarding { return !demoWelcomeDone }
@@ -43,29 +59,48 @@ struct TVRootView: View {
                     demoWelcomeDone = true
                 })
             } else {
-                // A sidebar on the left, as in Apple's TV app: it slides away while you browse.
-                TabView(selection: Binding(get: { router.tab }, set: { router.select($0) })) {
-                    mainTabs
-                    listsSection
-                    browseSection
+                ZStack {
+                    tabs
+                        // Behind Who's watching? nothing takes focus (Left from the first avatar would reach the sidebar).
+                        .disabled(launchPicker)
+                        .accessibilityHidden(launchPicker)
+                    if launchPicker {
+                        TVProfilePicker(asks: true, finish: {
+                            switchingHere = false
+                            // Still needed (the profile picked went away meanwhile): it stays.
+                            guard !app.needsPicker else { return }
+                            withAnimation(.easeInOut(duration: 0.35)) { router.picking = false }
+                        }, switching: {
+                            switchingHere = true
+                            // Up until the switch is done, also when picked before put.io's profiles were read.
+                            router.picking = true
+                        })
+                        .transition(.opacity)
+                        .zIndex(1)
+                    }
                 }
-                .tabViewStyle(.sidebarAdaptable)
-                .modifier(TVSidebarAccountHeader(name: accountName))
-                .overlay(alignment: .topTrailing) { readyNotice }
-                .overlay(alignment: .topTrailing) { messageNotice }
-                .task { await startUp() }
-                .task(id: app.putio == nil) {
-                    // Signed in later: its profiles start then (at launch, `startUp` already started them).
-                    if app.putio != nil { Task { await app.startProfiles() } }
-                    username = try? await app.putio?.accountInfo().username
+                .onChange(of: app.needsPicker, initial: true) { _, needed in
+                    // Shown until the switch is done (needsPicker turns false as soon as it starts).
+                    if needed {
+                        withAnimation(.easeInOut(duration: 0.35)) { router.picking = true }
+                    } else if !switchingHere {
+                        // Picked on the Switch Profile page, which was on screen under this one.
+                        withAnimation(.easeInOut(duration: 0.35)) { router.picking = false }
+                    }
                 }
-                .onChange(of: app.library.entries) { _, _ in TVTopShelfPublisher.publish(app.library) }
-                // Also when only a position changed (e.g. watched further on the iPhone), or an Up Next card did.
-                .onChange(of: TVTopShelfPublisher.signature(app.library)) { _, _ in
-                    TVTopShelfPublisher.publish(app.library)
+                .onChange(of: app.profiles.isEnabled) { _, enabled in
+                    guard !enabled else { return }
+                    router.picking = false
+                    // Signed out of put.io on the Switch Profile page: it's gone from the sidebar.
+                    if router.tab == .profiles { router.tab = .home }
                 }
-                // A show's episode was just watched (here or elsewhere): what comes next, from TMDB, for its Up Next card.
-                .task(id: app.library.upNextToFind()) { await app.findUpNext() }
+                // Links that came while Who's watching? was up open once a profile is picked.
+                .onChange(of: pickerUp) { _, up in
+                    if !up, let link = parkedLink {
+                        parkedLink = nil
+                        Task { await open(link) }
+                    }
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -110,10 +145,48 @@ struct TVRootView: View {
         .onChange(of: app.putio != nil) { _, signedIn in if signedIn { router.showSignIn = false } }
     }
 
+    /// A sidebar on the left, as in Apple's TV app: it slides away while you browse.
+    private var tabs: some View {
+        TabView(selection: Binding(get: { router.tab }, set: { router.select($0) })) {
+            mainTabs
+            listsSection
+            browseSection
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .modifier(TVSidebarAccountHeader(name: accountName, profile: activeProfile,
+                                         photo: activeProfile.flatMap { app.profiles.photos[$0.id] }))
+        .overlay(alignment: .topTrailing) { readyNotice }
+        .overlay(alignment: .topTrailing) { messageNotice }
+        .task { await startUp() }
+        .task(id: app.putio == nil) {
+            // Signed in later: its profiles start then (at launch, `startUp` already started them).
+            if app.putio != nil { Task { await app.startProfiles() } }
+            username = try? await app.putio?.accountInfo().username
+        }
+        .onChange(of: app.library.entries) { _, _ in TVTopShelfPublisher.publish(app.library) }
+        // Also when only a position changed (e.g. watched further on the iPhone), or an Up Next card did.
+        .onChange(of: TVTopShelfPublisher.signature(app.library)) { _, _ in
+            TVTopShelfPublisher.publish(app.library)
+        }
+        // A show's episode was just watched (here or elsewhere): what comes next, from TMDB, for its Up Next card.
+        .task(id: app.library.upNextToFind()) { await app.findUpNext() }
+    }
+
+    /// Who's watching, at the top of the sidebar (nil: profiles are off, or nobody's picked yet).
+    private var activeProfile: Profile? { app.profiles.isEnabled ? app.profiles.active : nil }
+
     // MARK: Sidebar
 
     @TabContentBuilder<TVTab> private var mainTabs: some TabContent<TVTab> {
         @Bindable var router = router
+        // Who's watching? as a page rather than a cover: Menu leads back to the sidebar as on every page, and no tab is
+        // left selected under a cover it never showed. Picked: Home, as the one now watching. Out of reach from the
+        // player, so never a switch while a video plays.
+        if app.profiles.isEnabled {
+            Tab("Switch Profile", systemImage: "person.2.fill", value: TVTab.profiles) {
+                TVProfilePicker(finish: { router.select(.home) })
+            }
+        }
         // Your put.io account (opens Settings), like the profile at the top of Apple's TV app.
         Tab(Self.hasSidebarHeader ? "Settings" : accountName, systemImage: Self.hasSidebarHeader ? "gearshape" : "person.crop.circle.fill",
             value: TVTab.settings) {
@@ -266,7 +339,17 @@ struct TVRootView: View {
 
     private func open(_ link: DeepLink?) async {
         guard let link, app.isSignedIn else { return }
+        // Nothing opens over Who's watching?: a video would play as whoever was applied. The link waits for the pick.
+        guard !pickerUp else {
+            parkedLink = link
+            return
+        }
         if app.library.entries.isEmpty { await app.library.loadCached() }
+        // Up meanwhile (profiles started while the library was read).
+        guard !pickerUp else {
+            parkedLink = link
+            return
+        }
         switch link {
         case let .play(fileID):
             if let entry = app.library.entries.first(where: { $0.id == fileID }) {
@@ -310,6 +393,8 @@ struct TVRootView: View {
         case "imdb": router.tab = .imdb
         case "search": router.tab = .search
         case "settings": router.tab = .settings
+        // (`profile-edit`, with `-demoProfiles`: the launch picker opens the editor itself.)
+        case "profiles": router.tab = .profiles
         case "movies": router.tab = .movies
         case "tvshows": router.tab = .tv
         case "player-episode":
@@ -345,6 +430,8 @@ struct TVRootView: View {
             // The profile first (its positions and lists; with 2+ profiles "Who's watching?" picks it), then
             // positions saved on other devices since last time, without waiting for a library update.
             await app.startProfiles()
+            // Read (or put.io unreachable): from here only the app asking shows Who's watching? at launch.
+            awaitingProfiles = false
             await app.refreshContinueWatching(minInterval: 30)
         }
         await app.myList.load()

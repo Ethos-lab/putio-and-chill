@@ -630,18 +630,37 @@ final class TVPlaybackCoordinator {
         }
     }
 
-    /// The last save as the player closes (another source also hears playback stopped).
+    /// The last save as the player closes (another source also hears playback stopped), then the active profile's.
     private func closeProgress() {
         let position = currentSeconds
         let duration = currentDuration
-        guard let session, position.isFinite else { return }
         // Another source always hears playback stopped once it started (even right after a switch to the server's
         // transcode, or on the error screen); put.io only saves a position that's been reached.
         let sourceBegun = !request.entry.isPutio && begun
-        guard sourceBegun || (atStart && position > 0) else { return }
+        let saves = position.isFinite && (sourceBegun || (atStart && position > 0))
         let closeAt = sourceBegun ? max(position, Double(startSeconds)) : position
-        BackgroundSave.run("Save playback position") {
-            await session.close(seconds: closeAt, duration: duration)
+        let session = session
+        let app = app
+        Self.lastClose = BackgroundSave.run("Save playback position") {
+            if saves, let session { await session.close(seconds: closeAt, duration: duration) }
+            // The profile has where it was left (and the subtitles picked) now, not at the next 30-second check.
+            await app.saveActiveProfileIfChanged()
+        }
+    }
+
+    /// The last player's closing save, while it may still be under way.
+    private static var lastClose: Task<Void, Never>?
+
+    /// Waits for the last player's closing save before a profile switch: landing after it, its position would go
+    /// into the next profile. Its local save is done at once; put.io's copy can wait on the network, so at most 3
+    /// seconds (the save itself carries on).
+    static func endBeforeProfileSwitch() async {
+        guard let close = lastClose else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await close.value }
+            group.addTask { try? await Task.sleep(for: .seconds(3)) }
+            await group.next()
+            group.cancelAll()
         }
     }
 

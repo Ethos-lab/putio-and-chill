@@ -1,0 +1,220 @@
+import AMDBKit
+import SwiftUI
+
+/// "Who's watching?" on Apple TV: one row of large avatars over the welcome flow's poster wall, the last-used profile
+/// focused. Manage Profiles turns each into an edit button. `finish`: a profile was picked (the switch is done).
+/// `asks`: at launch, over the app, which needs a pick first; otherwise it's the sidebar's Switch Profile page.
+struct TVProfilePicker: View {
+    var asks = false
+    let finish: () -> Void
+    /// A profile was picked and the switch starts (`finish` follows when it's done).
+    var switching: (() -> Void)?
+    @Environment(AppModel.self) private var app
+    @State private var managing = false
+    @State private var editing: TVProfileEditing?
+    /// The profile being switched to: its avatar shows progress and nothing else takes a press meanwhile.
+    @State private var switchingTo: String?
+    @FocusState private var focused: String?
+
+    static let avatarSize: CGFloat = 220
+    private static let addID = "profile-add"
+    private static let manageID = "profiles-manage"
+
+    /// The profile last used on this TV (else the main one): focus starts there.
+    private var initialFocus: String? {
+        let profiles = app.profiles
+        return profiles.activeID ?? profiles.rememberedID ?? profiles.all.first(where: \.isMain)?.id ?? profiles.all.first?.id
+    }
+
+    var body: some View {
+        ZStack {
+            // A little darker than the welcome's: the avatars sit in the middle, over the brightest posters.
+            PosterWall().overlay(Color.black.opacity(0.2).ignoresSafeArea())
+            VStack(spacing: 60) {
+                Text(managing ? "Manage Profiles" : "Who's watching?")
+                    .font(.system(size: 76, weight: .bold))
+                    .contentTransition(.opacity)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment: .top, spacing: 56) {
+                    ForEach(app.profiles.all) { tile($0) }
+                    if app.profiles.canAdd { addTile }
+                }
+                // Built afresh in and out of Manage Profiles: changed in place, a focused avatar stopped taking presses.
+                .id(managing)
+                .focusSection()
+                // As wide as the screen, so Down from any avatar (the outermost too) lands on it.
+                HStack {
+                    Button(managing ? "Done" : "Manage Profiles") { setManaging(!managing) }
+                        .tvPill()
+                        .focused($focused, equals: Self.manageID)
+                        .accessibilityIdentifier(Self.manageID)
+                }
+                .frame(maxWidth: .infinity)
+                .focusSection()
+            }
+            // Six across fill the TV's safe width: no padding of its own.
+            .defaultFocus($focused, initialFocus)
+        }
+        .onAppear {
+            // The page takes focus only when it's entered from the sidebar, not just by appearing.
+            if asks { focused = initialFocus }
+        }
+        // At launch Menu leaves Manage Profiles, and otherwise does nothing: there's nothing behind it yet. The page
+        // leaves Menu to the system (the sidebar), as every page does; Done leaves Manage Profiles there.
+        .onExitCommand(perform: asks ? { setManaging(false) } : nil)
+        // Back on the page later: Who's watching?, not still managing.
+        .onDisappear { if !asks { managing = false } }
+        .fullScreenCover(item: $editing) { TVProfileEditor(profile: $0.profile, appAsks: asks) }
+        .animation(.snappy, value: managing)
+        .animation(.snappy, value: app.profiles.all.map(\.id))
+        .task {
+            // `-demoScreen profile-edit`: the editor of the first profile other than main.
+            if DemoMode.screen == "profile-edit", let profile = app.profiles.all.first(where: { !$0.isMain }) { editing = .edit(profile) }
+        }
+    }
+
+    /// In or out of Manage Profiles, focus staying where it was (the avatars are built afresh).
+    private func setManaging(_ on: Bool) {
+        guard on != managing else { return }
+        let was = focused
+        managing = on
+        Task { focused = was }
+    }
+
+    private func tile(_ profile: Profile) -> some View {
+        // The one in use, on the Switch Profile page (not when the app asks who's watching).
+        let current = !asks && !app.needsPicker && profile.id == app.profiles.activeID
+        let size = Self.avatarSize
+        return Button { tap(profile) } label: {
+            TVProfileTile(name: profile.name) {
+                AvatarView(profile: profile, photo: app.profiles.photos[profile.id], size: size)
+                    .overlay {
+                        if managing {
+                            Circle().fill(.black.opacity(0.35)).transition(.opacity)
+                        } else if switchingTo == profile.id {
+                            ZStack {
+                                Circle().fill(.black.opacity(0.5))
+                                ProgressView().tint(.white)
+                            }
+                            .transition(.opacity)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if managing { editBadge }
+                    }
+                    .overlay { if current, !managing { Circle().strokeBorder(.white, lineWidth: 5).padding(-10) } }
+            }
+        }
+        .buttonStyle(TVProfileTileStyle())
+        .focused($focused, equals: profile.id)
+        // Not disabled while switching: focus stays put (a disabled button would drop it); presses are ignored.
+        .opacity(switchingTo != nil && switchingTo != profile.id ? 0.45 : 1)
+        .accessibilityLabel(managing ? "Edit \(profile.name)" : profile.name)
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .accessibilityIdentifier("profile-\(profile.name)")
+    }
+
+    /// Manage Profiles: a pencil on each avatar.
+    private var editBadge: some View {
+        Image(systemName: "pencil")
+            .font(.system(size: 30, weight: .bold))
+            .foregroundStyle(.black)
+            .frame(width: 66, height: 66)
+            .background(.white, in: Circle())
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+            .transition(.scale.combined(with: .opacity))
+    }
+
+    private var addTile: some View {
+        Button {
+            guard switchingTo == nil else { return }
+            editing = .new
+        } label: {
+            TVProfileTile(name: "Add Profile") {
+                Circle()
+                    .fill(.white.opacity(0.06))
+                    .overlay(Circle().strokeBorder(.white.opacity(0.55), style: StrokeStyle(lineWidth: 4, dash: [14, 12])))
+                    .overlay {
+                        Image(systemName: "plus")
+                            .font(.system(size: 72, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .frame(width: Self.avatarSize, height: Self.avatarSize)
+            }
+        }
+        .buttonStyle(TVProfileTileStyle())
+        .focused($focused, equals: Self.addID)
+        .opacity(switchingTo != nil ? 0.45 : 1)
+        .accessibilityLabel("Add Profile")
+        .accessibilityIdentifier(Self.addID)
+    }
+
+    private func tap(_ profile: Profile) {
+        if managing {
+            editing = .edit(profile)
+            return
+        }
+        guard switchingTo == nil else { return }
+        switchingTo = profile.id
+        Task {
+            // At launch the picker shows this TV's copies before put.io's are read: the pick waits for them (a start
+            // already under way is waited for; none, and one starts).
+            await app.startProfiles()
+            // At launch it's always a pick (even of the profile the app still holds); later, only another profile.
+            let switches = asks || app.needsPicker || profile.id != app.profiles.activeID
+            if switches, app.profiles.all.contains(where: { $0.id == profile.id }) {
+                switching?()
+                // The last video's closing save goes into its own profile, not the next one.
+                await TVPlaybackCoordinator.endBeforeProfileSwitch()
+                await app.switchProfile(to: profile.id)
+            }
+            switchingTo = nil
+            finish()
+        }
+    }
+}
+
+/// An avatar with its name, lifting and glowing while focused.
+private struct TVProfileTile<Avatar: View>: View {
+    let name: String
+    @ViewBuilder let avatar: Avatar
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        VStack(spacing: 22) {
+            avatar
+                .shadow(color: focused ? .white.opacity(0.35) : .black.opacity(0.5), radius: 30, y: focused ? 0 : 12)
+            Text(name)
+                .font(.system(size: 32, weight: .semibold))
+                .foregroundStyle(focused ? .white : .white.opacity(0.7))
+                .shadow(color: .black.opacity(0.6), radius: 6)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(width: TVProfilePicker.avatarSize + 20)
+        }
+        .scaleEffect(focused ? 1.12 : 1)
+        .animation(.easeOut(duration: 0.18), value: focused)
+    }
+}
+
+/// No platter or system highlight: the tile draws its own focus (lift and glow).
+private struct TVProfileTileStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private enum TVProfileEditing: Identifiable {
+    case new
+    case edit(Profile)
+
+    var id: String {
+        if case let .edit(profile) = self { profile.id } else { "new" }
+    }
+
+    var profile: Profile? {
+        if case let .edit(profile) = self { profile } else { nil }
+    }
+}
