@@ -106,6 +106,17 @@ Some features stay put.io-only:
   top folder.
 - Make Room and Keep one version only ever delete put.io's files.
 
+## Profiles
+
+Everyone gets their own Continue Watching, watched marks, My List and personal settings:
+
+- **Who's watching?** shows at every launch on Apple TV, and the first time on iPhone, iPad and Mac, then your pick is
+  remembered. It shows even with one profile.
+- Profiles are stored in put.io, in a `Putio & Chill Profiles` folder, so every device sees the same ones. Libraries,
+  accounts and keys stay shared.
+- The main profile stays linked to put.io, Plex and Jellyfin watch state. Other profiles keep theirs in the app.
+- A new profile can start with this device's watch history. Add a photo on iPhone, iPad or Mac, or pick an icon.
+
 ## Built for Apple TV
 
 <img src="docs/images/tv-gallery.jpg" alt="Putio & Chill on Apple TV: Home, title page, Coming Up and Surprise Me" width="100%">
