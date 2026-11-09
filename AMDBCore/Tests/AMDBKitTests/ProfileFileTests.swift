@@ -34,6 +34,36 @@ struct ProfileFileTests {
         #expect(read == profile)
     }
 
+    @Test func datesRoundTripExactly() throws {
+        var random = SeededRandom(seed: 42)
+        for _ in 0..<10_000 {
+            // Any instant from 1970 to 2100, at sub-millisecond precision.
+            let date = Date(timeIntervalSince1970: Double.random(in: 0..<4_102_444_800, using: &random))
+            let text = ProfileFile.string(from: date)
+            let read = try #require(ProfileFile.date(from: text))
+            #expect(ProfileFile.string(from: read) == text)
+            #expect(ProfileFile.date(from: ProfileFile.string(from: read)) == read)
+            #expect(abs(read.timeIntervalSince(date)) <= 0.0005 + 1e-6)
+            // Any ".SSS" text reads back to itself.
+            let ms = Int.random(in: 0..<1000, using: &random)
+            let written = String(text.dropLast(4)) + String(format: "%03dZ", ms)
+            #expect(ProfileFile.string(from: try #require(ProfileFile.date(from: written))) == written)
+        }
+        #expect(ProfileFile.string(from: Date(timeIntervalSince1970: 1_800_000_000.0004)) == "2027-01-15T08:00:00.000Z")
+        #expect(ProfileFile.string(from: Date(timeIntervalSince1970: 1_800_000_000.9996)) == "2027-01-15T08:00:01.000Z")
+        #expect(ProfileFile.string(from: Date(timeIntervalSince1970: -0.25)) == "1969-12-31T23:59:59.750Z")
+    }
+
+    @Test func readsOtherDateForms() {
+        let t = 1_800_000_000.0
+        #expect(ProfileFile.date(from: "2027-01-15T08:00:00Z")?.timeIntervalSince1970 == t)
+        #expect(ProfileFile.date(from: "2027-01-15T08:00:00.5Z")?.timeIntervalSince1970 == t + 0.5)
+        #expect(abs((ProfileFile.date(from: "2027-01-15T08:00:00.123456Z")?.timeIntervalSince1970 ?? 0) - (t + 0.123456)) < 1e-6)
+        #expect(ProfileFile.date(from: "2027-01-15T10:00:00.250+02:00")?.timeIntervalSince1970 == t + 0.25)
+        #expect(ProfileFile.date(from: "2027-01-15T08:00:00.Z") == nil)
+        #expect(ProfileFile.date(from: "yesterday") == nil)
+    }
+
     @Test func readsDatesWithoutFractions() throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -136,5 +166,18 @@ private extension Profile {
         var profile = self
         profile.extra = extra
         return profile
+    }
+}
+
+/// A repeatable random source (SplitMix64), so a failing case can be reproduced.
+struct SeededRandom: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
     }
 }

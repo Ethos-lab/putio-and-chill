@@ -224,16 +224,16 @@ struct ProfilesTests {
         #expect(await there.refresh(now: Self.now))
         let mine = Data([0xFF, 0xD8, 1]), theirs = Data([0xFF, 0xD8, 2])
         putio.failsListing = true
-        await here.setPhoto(mine, for: kid.id, now: Self.now.addingTimeInterval(10))
+        await here.setPhoto(mine, for: kid.id, now: Self.now.addingTimeInterval(10.0004))
         putio.failsListing = false
         // A save here doesn't send the owed photo blind (nor the profile pointing to it).
         let uploads = putio.uploads.count
-        await here.save(here.all[0], now: Self.now.addingTimeInterval(15))
+        await here.save(here.all[0], now: Self.now.addingTimeInterval(15.0007))
         #expect(putio.uploads.count == uploads)
-        await there.setPhoto(theirs, for: kid.id, now: Self.now.addingTimeInterval(20))
+        await there.setPhoto(theirs, for: kid.id, now: Self.now.addingTimeInterval(20.0006))
         #expect(await here.refresh(now: Self.now.addingTimeInterval(30)))
         #expect(here.photos[kid.id] == theirs)
-        #expect(here.all[0].picture.photoAt == Self.now.addingTimeInterval(20))
+        #expect(here.all[0].picture.photoAt == ProfileFile.rounded(Self.now.addingTimeInterval(20.0006)))
         #expect(try await ProfileStore(putio: putio).photo(profileID: kid.id) == theirs)
         #expect(await there.refresh(now: Self.now.addingTimeInterval(40)))
         #expect(there.photos[kid.id] == theirs)
@@ -246,18 +246,57 @@ struct ProfilesTests {
         let (here, putio) = make()
         let kid = Self.profile("Kid", icon: .paw)
         await here.add(kid)
-        await here.setPhoto(Data([0xFF, 0xD8, 1]), for: kid.id, now: Self.now.addingTimeInterval(5))
+        await here.setPhoto(Data([0xFF, 0xD8, 1]), for: kid.id, now: Self.now.addingTimeInterval(5.0009))
         let there = Self.device(putio)
         #expect(await there.refresh(now: Self.now))
         putio.failsListing = true
-        await here.setPhoto(nil, for: kid.id, now: Self.now.addingTimeInterval(10))
+        await here.setPhoto(nil, for: kid.id, now: Self.now.addingTimeInterval(10.0004))
         putio.failsListing = false
         let theirs = Data([0xFF, 0xD8, 2])
-        await there.setPhoto(theirs, for: kid.id, now: Self.now.addingTimeInterval(20))
+        await there.setPhoto(theirs, for: kid.id, now: Self.now.addingTimeInterval(20.0006))
         #expect(await here.refresh(now: Self.now.addingTimeInterval(30)))
         #expect(here.photos[kid.id] == theirs)
         #expect(try await ProfileStore(putio: putio).photo(profileID: kid.id) == theirs)
-        #expect(try await ProfileStore(putio: putio).list().first?.picture.photoAt == Self.now.addingTimeInterval(20))
+        #expect(try await ProfileStore(putio: putio).list().first?.picture.photoAt == ProfileFile.rounded(Self.now.addingTimeInterval(20.0006)))
+    }
+
+    @Test func owedPhotosAreSentWhateverTheirDate() async throws {
+        let (here, putio) = make()
+        let kid = Self.profile("Kid", icon: .paw)
+        await here.add(kid)
+        let there = Self.device(putio)
+        var random = SeededRandom(seed: 7)
+        var at = Self.now
+        for i in 0..<25 {
+            // Real clocks: sub-millisecond dates.
+            at = at.addingTimeInterval(Double.random(in: 1..<1000, using: &random))
+            let jpeg = Data([0xFF, 0xD8, UInt8(i)])
+            putio.failsListing = true
+            await here.setPhoto(jpeg, for: kid.id, now: at)
+            putio.failsListing = false
+            #expect(await here.refresh(now: at.addingTimeInterval(1)))
+            #expect(here.photos[kid.id] == jpeg)
+            #expect(try await ProfileStore(putio: putio).photo(profileID: kid.id) == jpeg)
+            #expect(await there.refresh(now: at.addingTimeInterval(2)))
+            #expect(there.photos[kid.id] == jpeg)
+        }
+    }
+
+    @Test func aDeletedProfilePutioStillListsIsForgottenAndDeletedAgain() async throws {
+        let directory = Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let putio = FakePutio()
+        let sara = Self.profile("Sara", icon: .star)
+        await Self.device(putio, directory: directory).add(sara)
+        try await Self.interruptedDelete(of: sara.id, putio: putio, directory: directory)
+        // Another device that hadn't heard puts her back before this one finishes.
+        try await ProfileStore(putio: putio).save(sara)
+        let restarted = Self.device(putio, directory: directory)
+        #expect(restarted.all.map(\.name) == ["Sara"])
+        #expect(await restarted.refresh(now: Self.now))
+        #expect(restarted.all.isEmpty)
+        #expect(try await ProfileStore(putio: putio).list().isEmpty)
+        #expect(Self.device(putio, directory: directory).all.isEmpty)
     }
 
     @Test func aDeletionIsForgottenAfterThirtyDays() async throws {

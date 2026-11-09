@@ -111,6 +111,8 @@ public final class Profiles {
         var merged: [Profile] = []
         var unsent: [Profile] = []
         var deleteAgain: [String] = []
+        // Profiles whose picture put.io's copy won (set later on another device): a photo change owed here is stale.
+        var remotePictureWon: Set<String> = []
         for profile in remote {
             // Deleted here; whatever put it back in put.io is undone.
             if deletedIDs[profile.id] != nil {
@@ -124,6 +126,7 @@ public final class Profiles {
                 savedAt[profile.id] = profile.updatedAt
                 continue
             }
+            if profile.identityAt > mine.identityAt { remotePictureWon.insert(profile.id) }
             let both = Self.asSaved(Profile.merged(mine, profile, now: now))
             merged.append(both)
             if both.sameContent(as: profile) {
@@ -166,9 +169,7 @@ public final class Profiles {
         if let activeID, !all.contains(where: { $0.id == activeID }) { self.activeID = nil }
         // An owed photo change is sent only while this device's picture still wins the merge; a newer one set on
         // another device meanwhile wins instead, and `fetchPhotos` brings it here.
-        for id in photoUnsent where local[id]?.picture.photoAt != all.first(where: { $0.id == id })?.picture.photoAt {
-            photoUnsent.remove(id)
-        }
+        photoUnsent.subtract(remotePictureWon)
         saveLocal()
 
         for id in deleteAgain { try? await store.delete(profileID: id) }
@@ -298,7 +299,7 @@ public final class Profiles {
     public func setPhoto(_ jpeg: Data?, for id: String, now: Date = Date()) async {
         guard var profile = all.first(where: { $0.id == id }) else { return }
         // To the millisecond, as the profile file will carry it, so the cached photo's date matches it.
-        let now = (try? Self.iso8601.parse(now.formatted(Self.iso8601))) ?? now
+        let now = ProfileFile.rounded(now)
         profile.picture.photoAt = jpeg == nil ? nil : now
         profile.identityAt = now
         if let jpeg { storePhoto(jpeg, of: id, at: now) } else { removePhoto(of: id) }
@@ -382,7 +383,7 @@ public final class Profiles {
     }
 
     private func clearState() {
-        photos = [:]; photoAt = [:]; savedAt = [:]; missingOnce = []; deletedIDs = [:]; photoUnsent = []
+        photos = [:]; photoAt = [:]; savedAt = [:]; missingOnce = []; deletedIDs = [:]; deleting = []; photoUnsent = []
     }
 
     // The file: { "profiles": [<ProfileFile objects>], "savedAt": {id: ISO date}, "missingOnce": [...],
@@ -418,11 +419,11 @@ public final class Profiles {
         }
         let object: [String: Any] = [
             "profiles": profiles,
-            "savedAt": savedAt.mapValues { $0.formatted(Self.iso8601) },
+            "savedAt": savedAt.mapValues(ProfileFile.string(from:)),
             "missingOnce": missingOnce.sorted(),
-            "deletedIDs": deletedIDs.mapValues { $0.formatted(Self.iso8601) },
+            "deletedIDs": deletedIDs.mapValues(ProfileFile.string(from:)),
             "photoUnsent": photoUnsent.sorted(),
-            "photoAt": photoAt.mapValues { $0.formatted(Self.iso8601) },
+            "photoAt": photoAt.mapValues(ProfileFile.string(from:)),
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -430,7 +431,7 @@ public final class Profiles {
     }
 
     private static func dates(_ value: Any?) -> [String: Date] {
-        (value as? [String: String] ?? [:]).compactMapValues { try? iso8601.parse($0) }
+        (value as? [String: String] ?? [:]).compactMapValues(ProfileFile.date(from:))
     }
 
     /// The profile as put.io will have it after a save (dates to the millisecond).
@@ -450,8 +451,6 @@ public final class Profiles {
     }
 
     private var activeKey: String? { account.map { "\(Self.activeKey).\($0)" } }
-
-    private static let iso8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 
     /// Safe in a file name: anything but letters, digits, `.`, `_` and `-` becomes `_`.
     private static func sanitized(_ text: String?) -> String {

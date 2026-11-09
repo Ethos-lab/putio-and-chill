@@ -29,16 +29,50 @@ public enum ProfileFile {
     /// Sorted keys and plain slashes: the file stays readable, and the same profile is always the same bytes.
     private static let options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes]
 
-    // ISO 8601 with milliseconds: positions saved a fraction of a second apart still compare the same after a
-    // round trip. It reads dates without fractions (hand-edited files) too.
-    private static let iso8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    // ISO 8601 in UTC with exactly three fraction digits, built from whole milliseconds rather than by
+    // `ISO8601FormatStyle`'s fraction (which reads back a millisecond early about half the time): a date read from a
+    // file writes back the same text, so copies compare equal after any number of round trips.
+
+    /// `date` as a file writes it: `2027-01-15T08:00:00.123Z` (rounded to the millisecond).
+    static func string(from date: Date) -> String {
+        let ms = Int64((date.timeIntervalSince1970 * 1000).rounded())
+        let seconds = ms >= 0 ? ms / 1000 : (ms - 999) / 1000
+        let fraction = ms - seconds * 1000
+        let whole = Date(timeIntervalSince1970: TimeInterval(seconds)).formatted(wholeSeconds)
+        let digits = String(fraction)
+        return "\(whole.dropLast()).\(String(repeating: "0", count: 3 - digits.count))\(digits)Z"
+    }
+
+    /// A file's date: any number of fraction digits (or none), `Z` or an offset.
+    static func date(from text: String) -> Date? {
+        var whole = text
+        var fraction = ""
+        if let dot = text.firstIndex(of: ".") {
+            let digits = text[text.index(after: dot)...].prefix { $0.isASCII && $0.isNumber }
+            guard !digits.isEmpty else { return nil }
+            fraction = String(digits)
+            whole = String(text[..<dot]) + String(text[digits.endIndex...])
+        }
+        guard let date = try? wholeSeconds.parse(whole) else { return nil }
+        let seconds = Int64(date.timeIntervalSince1970.rounded())
+        if fraction.count == 3, let ms = Int64(fraction) {
+            // Exact: the same milliseconds `string(from:)` writes.
+            return Date(timeIntervalSince1970: TimeInterval(seconds * 1000 + ms) / 1000)
+        }
+        return Date(timeIntervalSince1970: TimeInterval(seconds) + (fraction.isEmpty ? 0 : Double("0." + fraction) ?? 0))
+    }
+
+    /// `date` as it reads back from a file (to the millisecond).
+    static func rounded(_ date: Date) -> Date { Self.date(from: string(from: date)) ?? date }
+
+    private static let wholeSeconds = Date.ISO8601FormatStyle()
 
     private static var encoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
-            try container.encode(date.formatted(iso8601))
+            try container.encode(string(from: date))
         }
         return encoder
     }
@@ -48,7 +82,7 @@ public enum ProfileFile {
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let text = try container.decode(String.self)
-            guard let date = try? iso8601.parse(text) else {
+            guard let date = date(from: text) else {
                 throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not an ISO 8601 date: \(text)")
             }
             return date
