@@ -71,6 +71,9 @@ struct MainView: View {
         .addFolderFlow(isPresented: $router.addingFolder)
         .fullScreenCover(isPresented: $router.showSurprise) { SurprisePage() }
         .fullScreenCover(isPresented: $router.showBlast) { SurprisePage(mode: .blast) }
+        .fullScreenCover(isPresented: $router.showProfiles) {
+            ProfilePicker(finish: { router.showProfiles = false }, close: { router.showProfiles = false })
+        }
         .task {
             KeyNav.shared.router = router
             wireEvents()

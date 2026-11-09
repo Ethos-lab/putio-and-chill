@@ -86,6 +86,7 @@ struct SettingsView: View {
     }
 
     @State private var confirmSignOut = false
+    @State private var showProfiles = false
     @State private var imdbLink = ""
     @State private var imdbProblem: String?
     @State private var connectingIMDb = false
@@ -93,6 +94,23 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                if app.profiles.isEnabled {
+                    Section {
+                        Button {
+                            // Personal settings are the profile's: these go into the one in use before another's arrive.
+                            app.updateSettings(draft)
+                            showProfiles = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                rowLabel("Profiles", "person.2.fill", .pink, value: app.profiles.active?.name)
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-profiles")
+                    }
+                }
                 Section {
                     link("Media Servers", "externaldrive.connected.to.line.below.fill", .indigo, value: mediaSourcesSummary) { MediaServersView() }
                 }
@@ -157,6 +175,10 @@ struct SettingsView: View {
                 Text("You can keep browsing without an account. Your downloads stay on this device for when you sign in again.")
             }
             .sheet(isPresented: $organizing) { OrganizeSheet(layout: FolderLayout(settings: draft)) }
+            // Another profile's settings now: what's shown here (and saved by Done) is theirs.
+            .fullScreenCover(isPresented: $showProfiles, onDismiss: { draft = app.settings }) {
+                ProfilePicker(finish: { showProfiles = false }, close: { showProfiles = false })
+            }
         }
     }
 
@@ -240,18 +262,22 @@ struct SettingsView: View {
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
         } label: {
-            HStack(spacing: 14) {
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(color.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text(title)
-                Spacer(minLength: 8)
-                if let value { Text(value).foregroundStyle(.secondary).lineLimit(1) }
-            }
-            .padding(.vertical, 2)
+            rowLabel(title, symbol, color, value: value)
         }
+    }
+
+    private func rowLabel(_ title: String, _ symbol: String, _ color: Color, value: String?) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(color.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Text(title)
+            Spacer(minLength: 8)
+            if let value { Text(value).foregroundStyle(.secondary).lineLimit(1) }
+        }
+        .padding(.vertical, 2)
     }
 
     private var subtitlesSummary: String {

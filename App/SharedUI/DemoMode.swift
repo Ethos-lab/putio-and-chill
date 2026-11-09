@@ -3,7 +3,7 @@ import AMDBKit
 import Foundation
 
 /// `-demo` swaps in fake services so every screen can be exercised without credentials.
-/// `-demoScreen title|title-resume|show|versions|search|library|movies|player` opens a screen at launch.
+/// `-demoScreen title|title-resume|show|versions|search|library|movies|player|profiles` opens a screen at launch.
 enum DemoMode {
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }
 
@@ -123,6 +123,12 @@ enum DemoMode {
             router.versions = VersionsRequest(query: .movie(imdbID: "tt0", title: DemoCatalog.movies[0].title, year: 2024),
                                               target: nil, playNow: [])
         case "search": router.tab = .search
+        case "profiles":
+            // Once the demo put.io's profiles have started.
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                router.showProfiles = true
+            }
         case "library": router.tab = .library
         case "files":
             router.tab = .library

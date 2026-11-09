@@ -4,10 +4,12 @@ import UIKit
 /// system is asked for time to finish it, so a TV or Home button press doesn't suspend the app halfway through.
 @MainActor
 enum BackgroundSave {
-    static func run(_ name: String, _ work: @escaping @MainActor () async -> Void) {
+    /// The returned task can be waited for (a profile switch waits for the player's last save).
+    @discardableResult
+    static func run(_ name: String, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let assertion = Assertion()
         assertion.id = UIApplication.shared.beginBackgroundTask(withName: name) { assertion.end() }
-        Task {
+        return Task {
             await work()
             assertion.end()
         }

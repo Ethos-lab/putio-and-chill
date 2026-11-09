@@ -144,6 +144,8 @@ struct SourceStart {
 @MainActor
 final class PlayerCoordinator {
     static var current: PlayerCoordinator?
+    /// The last player's closing save (see `endBeforeProfileSwitch`).
+    private static var lastClose: Task<Void, Never>?
 
     let request: PlayerRequest
     private let engine: PlayerEngine
@@ -581,16 +583,28 @@ final class PlayerCoordinator {
         BackgroundSave.run("Save playback position") { await session.finish(seconds: position, duration: duration) }
     }
 
-    /// The last save as the player closes (another source also hears playback stopped).
+    /// The last save as the player closes (another source also hears playback stopped), then the active profile's.
     private func closeNow() {
         let position = engine.position
         let duration = engine.duration
         // Another source always hears playback stopped once it started; put.io only saves a position that's been reached.
         let sourceBegun = !request.entry.isPutio && begun
-        guard sourceBegun || position > 0 else { return }
+        let saves = sourceBegun || position > 0
         let closeAt = sourceBegun ? max(position, Double(startSeconds)) : position
         let session = session
-        BackgroundSave.run("Save playback position") { await session.close(seconds: closeAt, duration: duration) }
+        let app = app
+        Self.lastClose = BackgroundSave.run("Save playback position") {
+            if saves { await session.close(seconds: closeAt, duration: duration) }
+            // The profile has where it was left (and the subtitles picked) now, not at the next 30-second check.
+            await app.saveActiveProfileIfChanged()
+        }
+    }
+
+    /// Ends a video still playing (in Picture in Picture) and waits for its last save: switching profiles before it
+    /// lands would put its position in the next profile.
+    static func endBeforeProfileSwitch() async {
+        current?.end()
+        await lastClose?.value
     }
 
     /// Playing again after a pause: another source hears it isn't paused anymore.

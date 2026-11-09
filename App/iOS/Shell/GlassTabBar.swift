@@ -37,6 +37,7 @@ struct GlassTabBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
+            ProfileButton()
         }
         .padding(5)
         .glassCapsule()
@@ -216,6 +217,7 @@ struct PhoneStatusButtons: View {
         HStack(spacing: 8) {
             LibraryUpdatePill()
             TransferPill()
+            ProfileButton()
             Button { router.showSettings = true } label: {
                 Image(systemName: "gearshape.fill").font(.system(size: 17, weight: .semibold))
                     .frame(width: 44, height: 44)
