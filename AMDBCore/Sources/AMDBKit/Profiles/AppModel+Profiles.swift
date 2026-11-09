@@ -30,6 +30,9 @@ extension AppModel {
     static let appliedRecordKey = "amdb.profile.appliedRecord"
     /// Per put.io token (hashed): the account its profiles are kept under, once put.io said which it is.
     static let accountForTokenKey = "amdb.profile.accountForToken"
+    /// Set while a profile is being applied: the app quitting before it finished leaves half one profile's state, half
+    /// another's, so the next launch starts clean (`resetStaleProfileAtLaunch`).
+    static let applyPendingKey = "amdb.profile.applyPending"
 
     /// "Who's watching?" should show: on Apple TV while 2+ profiles and none picked this launch; on iPhone, iPad and
     /// Mac while 2+ profiles and none was ever picked on this device. Also when the active profile went away.
@@ -196,6 +199,7 @@ extension AppModel {
     func applyNow(_ profile: Profile, remember: Bool = true) -> Int {
         profileGeneration += 1
         applyingProfile += 1
+        userDefaults.set(true, forKey: Self.applyPendingKey)
         // A check still reading put.io for the profile before would write its positions into this one.
         positionsCheck?.cancel()
         positionsCheck = nil
@@ -243,7 +247,11 @@ extension AppModel {
         await episodeAlerts.load()
         guard generation == profileGeneration else { return }
         await syncWatchLog()
-        guard generation == profileGeneration, profile.isMain, let check = continueWatchingCheck(minInterval: 0, now: Date()) else { return }
+        // The saved library's positions are this profile's too; then nothing is half done.
+        await library.saveWatchState()
+        guard generation == profileGeneration else { return }
+        userDefaults.removeObject(forKey: Self.applyPendingKey)
+        guard profile.isMain, let check = continueWatchingCheck(minInterval: 0, now: Date()) else { return }
         // Not waited for (put.io can be slow); a `refreshContinueWatching` meanwhile waits for this one.
         Task {
             await check.value
@@ -317,6 +325,8 @@ extension AppModel {
     private func startProfilesOnce(now: Date) async {
         let account = profilesAccountGeneration
         guard let putio, profiles.isEnabled else { return }
+        // A reset (launch, sign-out) finishes first: what it clears isn't captured into a profile.
+        await profileReset?.value
         // After the library's saved copy: its positions are the applied profile's, and go into it below.
         await library.loadCached()
         let info = try? await putio.accountInfo()
@@ -412,10 +422,13 @@ extension AppModel {
         var profile = main ?? Profile(id: "", name: "", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal,
                                       now: .distantPast)
         if withoutPutio {
+            profile.subtitleChoices = profile.subtitleChoices.filter { !SourceID.isPutio($0.key) }
             profile.watch.positions = profile.watch.positions.filter { !SourceID.isPutio($0.key) }
             profile.watch.hiddenCards = profile.watch.hiddenCards.filter { !SourceID.isPutio($0.key) }
             profile.watch.log = profile.watch.log.filter { !SourceID.isPutio($0.fileID) }
         }
+        // The saved library's positions are the old profile's: never read back as these.
+        library.ignoreCachedWatchState()
         let generation = applyNow(profile, remember: false)
         if main == nil {
             appliedProfileID = nil
@@ -423,7 +436,16 @@ extension AppModel {
             lastSavedProfile = nil
             profileBaseline = nil
         }
-        Task { await finishApplying(profile, generation: generation) }
+        profileReset = Task { await finishApplying(profile, generation: generation) }
+    }
+
+    /// At launch: the app's state may be a profile's it can't be holding (another account's, or signed out while it
+    /// was another profile, e.g. the token not restored from a backup), or an apply the app quit in the middle of.
+    /// Then it starts as one person with the defaults, before anything can capture that state into a profile.
+    func resetStaleProfileAtLaunch(record: (account: String, id: String, isMain: Bool)?, account: String?) {
+        let stale = record.map { !$0.isMain && $0.account != account } ?? false
+        guard stale || userDefaults.bool(forKey: Self.applyPendingKey) else { return }
+        resetToMainOrDefaults(nil, withoutPutio: true)
     }
 
     /// put.io was connected, disconnected or changed account (from `rebuild`, only then; `leaveProfiles` ran first).

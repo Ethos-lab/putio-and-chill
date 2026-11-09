@@ -848,4 +848,70 @@ struct AppProfilesTests {
         #expect(app.episodeAlerts.followed.isEmpty)
         #expect(app.myList.account == MyListLog.account)
     }
+
+    /// Left as another profile with this device's things (settings, lists, saved library) but no put.io token (not
+    /// restored from a backup): the app starts as one person with the defaults, and the main profile made or joined
+    /// after signing in gets none of that profile's.
+    @Test func aStaleProfileIsNeverTakenForMainAtLaunch() async throws {
+        let putio = LibraryIndexTests.tree()
+        putio.accountUserID = 42
+        let defaults = testDefaults()
+        let store = LocalStore(fileURL: nil)
+        let cache = LibraryCache(fileURL: nil)
+        let before = makeApp(putio, defaults: defaults, store: store, cache: cache)
+        await before.library.refresh()
+        await before.startProfiles(now: Self.now)
+        let sara = sara(before)
+        await before.profiles.add(sara)
+        await before.switchProfile(to: sara.id)
+        await before.episodeAlerts.setFollowing(Self.severance, true)
+        await before.store.update { $0.subtitleChoices[11] = SubtitleChoice.off }
+        before.library.noteProgress(fileID: 11, seconds: 300)
+        await before.library.persist()
+
+        let app = makeApp(putio, tokens: [.tmdb: "t"], defaults: defaults, store: store, cache: cache)
+        await app.profileReset?.value
+        #expect(app.settings.personal == AppSettings.defaults.personal)
+        #expect(app.library.followsSharedWatchState)
+        var state = await store.snapshot
+        #expect(state.followedShows.isEmpty)
+        #expect(state.subtitleChoices.isEmpty)
+
+        app.setToken("p", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        let main = try #require(app.profiles.all.first { $0.isMain })
+        #expect(!MyListLog.titles(main.followed).contains { $0.tmdbID == 95396 })
+        #expect(main.subtitleChoices[11] == nil)
+        #expect(main.settings.audioLanguage != "fr")
+        // (put.io's own value for the file is the main profile's; Sara's 300 isn't.)
+        #expect(main.watch.positions[11]?.seconds != 300)
+        #expect(app.library.resumeSeconds(fileID: 11) != 300)
+        state = await store.snapshot
+        #expect(state.subtitleChoices[11] == nil)
+    }
+
+    /// The app quit while a profile was being applied: the next launch starts clean, then applies the profile picked.
+    @Test func anApplyCutShortIsRedoneCleanAtLaunch() async throws {
+        let putio = FakePutio()
+        let defaults = testDefaults()
+        let store = LocalStore(fileURL: nil)
+        let before = makeApp(putio, defaults: defaults, store: store)
+        await before.startProfiles(now: Self.now)
+        let sara = sara(before)
+        await before.profiles.add(sara)
+        await before.switchProfile(to: sara.id)
+        await before.episodeAlerts.setFollowing(Self.severance, true)
+        defaults.set(true, forKey: AppModel.applyPendingKey)
+
+        let app = makeApp(putio, defaults: defaults, store: store)
+        await app.profileReset?.value
+        #expect(defaults.object(forKey: AppModel.applyPendingKey) == nil)
+        #expect(app.settings.personal == AppSettings.defaults.personal)
+        #expect(await store.snapshot.followedShows.isEmpty)
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(app.profiles.active?.id == sara.id)
+        #expect(app.settings.audioLanguage == "fr")
+        let main = try #require(app.profiles.all.first { $0.isMain })
+        #expect(!MyListLog.titles(main.followed).contains { $0.tmdbID == 95396 })
+    }
 }

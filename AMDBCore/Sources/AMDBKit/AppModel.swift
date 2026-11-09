@@ -194,6 +194,8 @@ public final class AppModel {
     @ObservationIgnored var watchLogBase: String?
     /// The account profiles are kept under (`profilesAccountKey(token:defaults:)`); nil without put.io.
     @ObservationIgnored var profilesAccountKey: String?
+    /// The last reset to one person (`resetToMainOrDefaults`), until its lists are in place.
+    @ObservationIgnored var profileReset: Task<Void, Never>?
     @ObservationIgnored var positionsCheck: Task<Void, Never>?
     @ObservationIgnored var lastPositionsCheck: Date?
     @ObservationIgnored private var upNextLookups: Set<EpisodeKey> = []
@@ -264,7 +266,8 @@ public final class AppModel {
         // The app starts as the profile it held when it was last open (its lists and positions are what's kept here),
         // when that was one of this put.io account's.
         let account = tokens.read(.putio).map { Self.profilesAccountKey(token: $0, defaults: defaults) }
-        let applied = Self.appliedRecord(in: defaults).flatMap { $0.account == account ? $0 : nil }
+        let record = Self.appliedRecord(in: defaults)
+        let applied = record.flatMap { $0.account == account ? $0 : nil }
         profilesAccountKey = account
         appliedProfileID = applied?.id
         appliedIsMain = applied?.isMain ?? true
@@ -285,6 +288,7 @@ public final class AppModel {
         registry.onChange = { [weak self] in self?.sourcesChanged() }
         registry.migrateTokensToDeviceOnly()
         rebuild()
+        resetStaleProfileAtLaunch(record: record, account: account)
     }
 
     /// The sources searched: the file's, without the ones switched off in Settings.

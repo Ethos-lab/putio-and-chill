@@ -91,6 +91,16 @@ public actor LibraryCache {
         return memory
     }
 
+    /// Replaces the saved positions and removed cards (another profile's state is the app's now), keeping the rest.
+    public func replaceWatchState(positions: [Int64: WatchProgress], hiddenCards: [Int64: Int]) {
+        guard var snapshot = load() else { return }
+        snapshot.positions = positions
+        snapshot.progress = nil
+        snapshot.watched = nil
+        snapshot.hiddenCards = hiddenCards.isEmpty ? nil : hiddenCards
+        save(snapshot)
+    }
+
     public func save(_ snapshot: LibrarySnapshot) {
         memory = snapshot
         guard let fileURL, let data = try? JSONEncoder().encode(snapshot) else { return }
@@ -193,6 +203,10 @@ public final class LibraryIndex {
     /// The main profile: put.io's start-from and other servers' played state are read and positions are sent back.
     /// Another profile: only its own positions (put.io, Plex and Jellyfin keep one watch state per account).
     public private(set) var followsSharedWatchState = true
+    /// The saved positions belong to a profile the app reset away from: `loadCached` doesn't read them back until
+    /// `saveWatchState` replaced them. `watchStateResets` catches a read that began before the reset.
+    var ignoresCachedWatchState = false
+    var watchStateResets = 0
 
     public init(store: LocalStore, cache: LibraryCache = LibraryCache(fileURL: nil), maxFolders: Int = 2000, parallelism: Int = 6) {
         self.store = store
@@ -327,7 +341,9 @@ public final class LibraryIndex {
     /// Shows the library saved last time, instantly, before any network request.
     public func loadCached() async {
         overrides = await store.snapshot.matchOverrides
+        let resets = watchStateResets
         guard entries.isEmpty, isConnected, let snapshot = await cache.load() else { return }
+        let readsWatchState = !ignoresCachedWatchState && resets == watchStateResets
         let connected = Set(sources.map(\.key))
         entries = Self.sorted(snapshot.entries.filter { $0.sourceKey.map(connected.contains) ?? false }.map { entry in
             var entry = entry
@@ -339,9 +355,11 @@ public final class LibraryIndex {
         needsRescan = snapshot.scope != scope.signature
         folderTree = FolderTree(folders: snapshot.folders ?? [])
         // Anything noted since launch is newer than the cache.
-        for (id, saved) in snapshot.allPositions { positions[id] = WatchProgress.merged(saved, positions[id] ?? saved) }
+        if readsWatchState {
+            for (id, saved) in snapshot.allPositions { positions[id] = WatchProgress.merged(saved, positions[id] ?? saved) }
+            for (id, mark) in snapshot.hiddenCards ?? [:] where hiddenCards[id] == nil { hiddenCards[id] = mark }
+        }
         for (id, seconds) in snapshot.durations ?? [:] where durations[id] == nil { durations[id] = seconds }
-        for (id, mark) in snapshot.hiddenCards ?? [:] where hiddenCards[id] == nil { hiddenCards[id] = mark }
         goneFiles.formUnion(snapshot.goneFiles ?? [])
         let shown = Set(entries.map(\.id))
         sourcePlayed.formUnion((snapshot.sourcePlayed ?? []).filter(shown.contains))
@@ -714,6 +732,22 @@ public final class LibraryIndex {
     /// The active profile's watch state (positions and removed Continue Watching cards). Its log is the app's to fill.
     public func exportWatchState() -> ProfileWatchState {
         ProfileWatchState(positions: positions, hiddenCards: hiddenCards)
+    }
+
+    /// The saved positions are another profile's (a reset away from it): not read back from here on.
+    func ignoreCachedWatchState() {
+        ignoresCachedWatchState = true
+        watchStateResets += 1
+    }
+
+    /// Writes the watch state into the saved library now, also when the library itself wasn't read yet.
+    func saveWatchState() async {
+        if lastUpdated != nil {
+            await persist()
+        } else {
+            await cache.replaceWatchState(positions: positions, hiddenCards: hiddenCards)
+        }
+        ignoresCachedWatchState = false
     }
 
     /// Replaces the watch state with a profile's (switching profile). Session-only state (cards touched this
