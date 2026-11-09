@@ -5,6 +5,26 @@ import Testing
 @Suite struct PutioClientTests {
     static let transferJSON = #"{"id":77,"name":"Furiosa","status":"DOWNLOADING","percent_done":64,"down_speed":48000000,"peers_connected":112,"estimated_time":60,"downloaded":1900000000,"size":2900000000,"hash":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","file_id":null,"save_parent_id":5,"error_message":null}"#
 
+    @Test func uploadPostsMultipartToTheUploadHost() async throws {
+        let stub = StubTransport(json: #"{"file":{"id":77,"name":"a.json","file_type":"TEXT","parent_id":5}}"#)
+        let client = PutioClient(token: "t", transport: stub)
+        let file = try await client.uploadFile(Data("{}".utf8), name: "a.json", parentID: 5)
+        #expect(file.id == 77)
+        let request = try #require(stub.requests.first)
+        #expect(request.url?.absoluteString == "https://upload.put.io/v2/files/upload")
+        #expect(request.httpMethod == "POST")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "token t")
+        #expect(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+        let body = request.bodyString
+        #expect(body.contains(#"name="parent_id""#) && body.contains("\r\n\r\n5\r\n"))
+        #expect(body.contains(#"name="file"; filename="a.json""#))
+    }
+
+    @Test func uploadThatBecameATransferThrows() async {
+        let client = PutioClient(token: "t", transport: StubTransport(json: #"{"transfer":{"id":1}}"#))
+        await #expect(throws: AppError.self) { try await client.uploadFile(Data(), name: "a.json", parentID: 0) }
+    }
+
     @Test func addTransferPostsFormWithAuth() async throws {
         let stub = StubTransport(json: #"{"status":"OK","transfer":\#(Self.transferJSON)}"#)
         let client = PutioClient(token: "T", transport: stub)

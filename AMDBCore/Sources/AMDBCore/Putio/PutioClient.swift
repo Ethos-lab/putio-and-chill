@@ -212,6 +212,44 @@ public struct PutioClient: Sendable {
 
     // MARK: Plumbing
 
+    /// put.io's upload host (the API's own host doesn't take uploads).
+    public static let uploadURL = URL(string: "https://upload.put.io/v2/files/upload")!
+
+    /// Uploads `data` as a file named `name` into `parentID`. put.io never overwrites: a second file with the same
+    /// name gets a new name, so callers delete the old one themselves.
+    public func uploadFile(_ data: Data, name: String, parentID: Int64) async throws -> PutioFile {
+        let boundary = "amdb-" + UUID().uuidString
+        var body = Data()
+        func field(_ name: String, _ value: String) {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
+        }
+        field("parent_id", String(parentID))
+        field("filename", name)
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
+        body.append(data)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        var request = URLRequest(url: Self.uploadURL)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        for (key, value) in authHeaders { request.setValue(value, forHTTPHeaderField: key) }
+        let envelope = try await http.decode(UploadEnvelope.self, request, decoder: .snakeCase)
+        guard let file = envelope.file else {
+            throw AppError.decoding(service: "putio", detail: "upload became a transfer")
+        }
+        return file
+    }
+
+    /// A small file's contents (a profile), at most `maxBytes`.
+    public func fileData(id: Int64, maxBytes: Int64) async throws -> Data {
+        let url = try await originalURL(fileID: id)
+        let data = try await http.data(.get(url))
+        guard Int64(data.count) <= maxBytes else { throw AppError.decoding(service: "putio", detail: "too big") }
+        return data
+    }
+
+    private struct UploadEnvelope: Decodable { let file: PutioFile? }
+
     private var authHeaders: [String: String] { ["Authorization": "token \(token)"] }
 
     private func get<T: Decodable>(_ path: String, query: [(String, String)] = [], as: T.Type) async throws -> T {

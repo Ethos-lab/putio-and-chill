@@ -33,10 +33,22 @@ public protocol PutioService: Sendable {
     func originalURL(fileID: Int64) async throws -> URL
     func subtitles(fileID: Int64) async throws -> [PutioSubtitle]
     func subtitleText(fileID: Int64, key: String) async throws -> String
+    /// Uploads a small file (a profile) into a folder; returns the new file.
+    func uploadFile(_ data: Data, name: String, parentID: Int64) async throws -> PutioFile
+    /// A small file's contents, refused past `maxBytes`.
+    func fileData(id: Int64, maxBytes: Int64) async throws -> Data
 }
 
 extension PutioService {
     public func hlsURL(fileID: Int64) -> URL { hlsURL(fileID: fileID, subtitles: true) }
+    public func uploadFile(_ data: Data, name: String, parentID: Int64) async throws -> PutioFile {
+        throw AppError.http(service: "putio", status: 501)
+    }
+    public func fileData(id: Int64, maxBytes: Int64) async throws -> Data {
+        let (data, _) = try await URLSession.shared.data(from: try await originalURL(fileID: id))
+        guard Int64(data.count) <= maxBytes else { throw AppError.decoding(service: "putio", detail: "too big") }
+        return data
+    }
 }
 
 extension PutioClient: PutioService {}

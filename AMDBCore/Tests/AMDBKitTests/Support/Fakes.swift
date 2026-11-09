@@ -13,6 +13,9 @@ final class FakePutio: PutioService, @unchecked Sendable {
     private(set) var startFromSets: [(fileID: Int64, seconds: Int)] = []
     private(set) var createdFolders: [String] = []
     private(set) var listCalls = 0
+    private var contents: [Int64: Data] = [:]
+    private(set) var uploads: [String] = []
+    private var clock = 0
 
     func add(_ file: PutioFile, to parent: Int64) {
         lock.withLock {
@@ -123,6 +126,27 @@ final class FakePutio: PutioService, @unchecked Sendable {
         }
         add(folder, to: parentID)
         return folder
+    }
+
+    func uploadFile(_ data: Data, name: String, parentID: Int64) async throws -> PutioFile {
+        lock.withLock {
+            nextID += 1
+            clock += 1
+            // Increasing stamps so "newest" comparisons are deterministic.
+            let stamp = String(format: "2026-11-09T10:%02d:%02d", (clock / 60) % 60, clock % 60)
+            let file = PutioFile(id: nextID, name: name, fileType: name.hasSuffix(".jpg") ? "IMAGE" : "TEXT",
+                                 size: Int64(data.count), parentId: parentID, createdAt: stamp, updatedAt: stamp)
+            children[parentID, default: []].append(file)
+            filesByID[file.id] = file
+            contents[file.id] = data
+            uploads.append(name)
+            return file
+        }
+    }
+
+    func fileData(id: Int64, maxBytes: Int64) async throws -> Data {
+        guard let data = lock.withLock({ contents[id] }) else { throw AppError.http(service: "putio", status: 404) }
+        return data
     }
 
     private(set) var moved: [(ids: [Int64], parent: Int64)] = []

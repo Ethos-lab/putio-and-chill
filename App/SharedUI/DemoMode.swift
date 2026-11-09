@@ -304,6 +304,7 @@ final class DemoPutio: PutioService, @unchecked Sendable {
     private var nextID: Int64 = 9000
     private var transfersStarted: [Int64: Date] = [:]
     private var extraFiles: [Int64: PutioFile] = [:]
+    private var contents: [Int64: Data] = [:]
 
     private let rootFiles: [PutioFile] = [
         PutioFile(id: 1, name: "Interstellar.2014.1080p.BluRay.x264.mkv", fileType: "VIDEO", size: 9_000_000_000,
@@ -384,6 +385,22 @@ final class DemoPutio: PutioService, @unchecked Sendable {
                 tree[parent] = files.filter { !ids.contains($0.id) }
             }
         }
+    }
+
+    func uploadFile(_ data: Data, name: String, parentID: Int64) async throws -> PutioFile {
+        lock.withLock {
+            nextID += 1
+            let file = PutioFile(id: nextID, name: name, fileType: name.hasSuffix(".jpg") ? "IMAGE" : "TEXT",
+                                 size: Int64(data.count), parentId: parentID, createdAt: "2026-10-14T10:00:00")
+            tree[parentID, default: []].append(file)
+            contents[file.id] = data
+            return file
+        }
+    }
+
+    func fileData(id: Int64, maxBytes: Int64) async throws -> Data {
+        guard let data = lock.withLock({ contents[id] }) else { throw AppError.http(service: "putio", status: 404) }
+        return data
     }
 
     func moveFiles(ids: [Int64], to parentID: Int64) async throws {
