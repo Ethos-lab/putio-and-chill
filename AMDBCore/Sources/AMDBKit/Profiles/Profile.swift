@@ -1,0 +1,161 @@
+import Foundation
+
+/// The pictures a profile can have without a photo.
+public enum ProfileIcon: String, CaseIterable, Sendable {
+    case popcorn, film, clapper, masks, tv, game, crown, star, flame, moon, paw, headphones
+
+    /// The SF Symbol drawn for it.
+    public var symbol: String {
+        switch self {
+        case .popcorn: "popcorn.fill"
+        case .film: "film.fill"
+        case .clapper: "movieclapper.fill"
+        case .masks: "theatermasks.fill"
+        case .tv: "tv.fill"
+        case .game: "gamecontroller.fill"
+        case .crown: "crown.fill"
+        case .star: "star.fill"
+        case .flame: "flame.fill"
+        case .moon: "moon.stars.fill"
+        case .paw: "pawprint.fill"
+        case .headphones: "headphones"
+        }
+    }
+
+    /// Unknown names (a newer build's icon) show as popcorn.
+    public static func named(_ name: String) -> ProfileIcon { ProfileIcon(rawValue: name) ?? .popcorn }
+}
+
+public struct ProfilePicture: Codable, Sendable, Equatable {
+    /// A `ProfileIcon` raw value; kept as a string so a newer build's icon survives a save here.
+    public var icon: String
+    /// When the photo was set; nil: no photo. Also the photo's version, so caches know when to fetch it again.
+    public var photoAt: Date?
+
+    public init(icon: ProfileIcon, photoAt: Date? = nil) { self.icon = icon.rawValue; self.photoAt = photoAt }
+}
+
+/// The settings that belong to a person (a profile), not the house. Everything else in `AppSettings` stays shared.
+public struct PersonalSettings: Codable, Sendable, Equatable {
+    public var audioLanguage: String?
+    public var subtitleLanguage: String?
+    public var subtitleStyle: SubtitleStyle
+    public var autoPlayNextEpisode: Bool
+    public var autoPlayCountdown: Bool
+    public var defaultResolution: Int?
+    public var oneTapGet: Bool
+    public var smartGet: SmartGetRule
+    public var preferDownloads: Bool
+    public var downloadDataSaver: Bool
+    public var episodeAlerts: Bool
+    public var episodeAlertHour: Int
+    public var unsupportedVideoPlayer: UnsupportedVideoPlayer
+
+    enum CodingKeys: String, CodingKey {
+        case audioLanguage, subtitleLanguage, subtitleStyle, autoPlayNextEpisode, autoPlayCountdown, defaultResolution
+        case oneTapGet, smartGet, preferDownloads, downloadDataSaver, episodeAlerts, episodeAlertHour, unsupportedVideoPlayer
+    }
+}
+
+extension PersonalSettings {
+    /// A file from an older or newer build: missing or unknown values fall back to the app's defaults.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings.defaults.personal
+        audioLanguage = try c.decodeIfPresent(String.self, forKey: .audioLanguage)
+        subtitleLanguage = try c.decodeIfPresent(String.self, forKey: .subtitleLanguage)
+        subtitleStyle = (try? c.decodeIfPresent(SubtitleStyle.self, forKey: .subtitleStyle)) ?? d.subtitleStyle
+        autoPlayNextEpisode = try c.decodeIfPresent(Bool.self, forKey: .autoPlayNextEpisode) ?? d.autoPlayNextEpisode
+        autoPlayCountdown = try c.decodeIfPresent(Bool.self, forKey: .autoPlayCountdown) ?? d.autoPlayCountdown
+        defaultResolution = try c.decodeIfPresent(Int.self, forKey: .defaultResolution)
+        oneTapGet = try c.decodeIfPresent(Bool.self, forKey: .oneTapGet) ?? d.oneTapGet
+        smartGet = (try? c.decodeIfPresent(SmartGetRule.self, forKey: .smartGet)) ?? d.smartGet
+        preferDownloads = try c.decodeIfPresent(Bool.self, forKey: .preferDownloads) ?? d.preferDownloads
+        downloadDataSaver = try c.decodeIfPresent(Bool.self, forKey: .downloadDataSaver) ?? d.downloadDataSaver
+        episodeAlerts = try c.decodeIfPresent(Bool.self, forKey: .episodeAlerts) ?? d.episodeAlerts
+        episodeAlertHour = min(max(try c.decodeIfPresent(Int.self, forKey: .episodeAlertHour) ?? d.episodeAlertHour, 0), 23)
+        unsupportedVideoPlayer = (try? c.decodeIfPresent(UnsupportedVideoPlayer.self, forKey: .unsupportedVideoPlayer))
+            ?? d.unsupportedVideoPlayer
+    }
+}
+
+extension AppSettings {
+    /// The settings that belong to a person (a profile), not the house.
+    public var personal: PersonalSettings {
+        get {
+            PersonalSettings(audioLanguage: audioLanguage, subtitleLanguage: subtitleLanguage, subtitleStyle: subtitleStyle,
+                             autoPlayNextEpisode: autoPlayNextEpisode, autoPlayCountdown: autoPlayCountdown,
+                             defaultResolution: defaultResolution, oneTapGet: oneTapGet, smartGet: smartGet,
+                             preferDownloads: preferDownloads, downloadDataSaver: downloadDataSaver,
+                             episodeAlerts: episodeAlerts, episodeAlertHour: episodeAlertHour,
+                             unsupportedVideoPlayer: unsupportedVideoPlayer)
+        }
+        set {
+            audioLanguage = newValue.audioLanguage; subtitleLanguage = newValue.subtitleLanguage
+            subtitleStyle = newValue.subtitleStyle; autoPlayNextEpisode = newValue.autoPlayNextEpisode
+            autoPlayCountdown = newValue.autoPlayCountdown; defaultResolution = newValue.defaultResolution
+            oneTapGet = newValue.oneTapGet; smartGet = newValue.smartGet; preferDownloads = newValue.preferDownloads
+            downloadDataSaver = newValue.downloadDataSaver; episodeAlerts = newValue.episodeAlerts
+            episodeAlertHour = newValue.episodeAlertHour; unsupportedVideoPlayer = newValue.unsupportedVideoPlayer
+        }
+    }
+}
+
+/// What a profile has watched, as its file carries it. Keyed by put.io file ID.
+public struct ProfileWatchState: Codable, Sendable, Equatable {
+    public var positions: [Int64: WatchProgress] = [:]
+    /// Continue Watching cards the user removed, with what the card showed then (`ContinueWatching.swift`).
+    public var hiddenCards: [Int64: Int] = [:]
+    public var log: [WatchLogEntry] = []
+
+    public init(positions: [Int64: WatchProgress] = [:], hiddenCards: [Int64: Int] = [:], log: [WatchLogEntry] = []) {
+        self.positions = positions; self.hiddenCards = hiddenCards; self.log = log
+    }
+}
+
+/// One person's profile: who they are, their personal settings and what they watched and saved. Saved as one JSON file
+/// in put.io (`ProfileFile`). Each part carries its own date so two copies merge part by part (`merged`).
+public struct Profile: Codable, Sendable, Equatable, Identifiable {
+    /// The file format this build writes.
+    public static let version = 1
+
+    public var version: Int
+    /// Lowercase UUID; also the file name.
+    public var id: String
+    public var name: String
+    public var picture: ProfilePicture
+    /// The profile made from the app's data before profiles: it keeps put.io's and the servers' watch state.
+    public var isMain: Bool
+    public var createdAt: Date
+    /// Name or picture last changed.
+    public var identityAt: Date
+    /// Last saved.
+    public var updatedAt: Date
+    public var settings: PersonalSettings
+    public var settingsAt: Date
+    public var watch: ProfileWatchState
+    public var myList: [MyListChange]
+    public var followed: [MyListChange]
+    public var imdbLink: String?
+    public var imdbLinkAt: Date
+    public var recentSearches: [String]
+    /// Subtitles picked per put.io file ID.
+    public var subtitleChoices: [Int64: SubtitleChoice]
+    /// Top-level fields this build doesn't know, as JSON, written back unchanged (not part of Codable).
+    public var extra: Data?
+
+    public init(id: String = UUID().uuidString.lowercased(), name: String, icon: ProfileIcon, isMain: Bool,
+                settings: PersonalSettings, now: Date) {
+        version = Self.version; self.id = id; self.name = name; picture = ProfilePicture(icon: icon); self.isMain = isMain
+        createdAt = now; identityAt = now; updatedAt = now; self.settings = settings; settingsAt = now
+        watch = ProfileWatchState(); myList = []; followed = []; imdbLink = nil; imdbLinkAt = now; recentSearches = []
+        subtitleChoices = [:]; extra = nil
+    }
+
+    /// The same content ignoring `updatedAt` (to tell whether anything changed since the last save).
+    public func sameContent(as other: Profile) -> Bool {
+        var other = other
+        other.updatedAt = updatedAt
+        return self == other
+    }
+}

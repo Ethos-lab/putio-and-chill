@@ -1,0 +1,185 @@
+import Foundation
+
+/// A profile's JSON file in put.io. Fields this build doesn't know (a newer build's) are kept in `Profile.extra` and
+/// written back, so an older build never strips them.
+public enum ProfileFile {
+    /// Larger files aren't read (a profile is far smaller; anything bigger isn't one of ours).
+    public static let maxBytes: Int64 = 5_000_000
+
+    public static func encode(_ profile: Profile) throws -> Data {
+        let data = try encoder.encode(profile)
+        guard let extra = profile.extra, let unknown = try JSONSerialization.jsonObject(with: extra) as? [String: Any],
+              !unknown.isEmpty else { return data }
+        guard var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
+        for (key, value) in unknown where object[key] == nil { object[key] = value }
+        return try JSONSerialization.data(withJSONObject: object, options: options)
+    }
+
+    public static func decode(_ data: Data) throws -> Profile {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "A profile file is a JSON object."))
+        }
+        var profile = try decoder.decode(Profile.self, from: data)
+        let known = Set(Profile.CodingKeys.allCases.map(\.stringValue))
+        let unknown = object.filter { !known.contains($0.key) }
+        profile.extra = unknown.isEmpty ? nil : try JSONSerialization.data(withJSONObject: unknown, options: options)
+        return profile
+    }
+
+    /// Sorted keys and plain slashes: the file stays readable, and the same profile is always the same bytes.
+    private static let options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes]
+
+    // ISO 8601 with milliseconds: positions saved a fraction of a second apart still compare the same after a
+    // round trip. It reads dates without fractions (hand-edited files) too.
+    private static let iso8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
+    private static var encoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(date.formatted(iso8601))
+        }
+        return encoder
+    }
+
+    private static var decoder: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let text = try container.decode(String.self)
+            guard let date = try? iso8601.parse(text) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not an ISO 8601 date: \(text)")
+            }
+            return date
+        }
+        return decoder
+    }
+}
+
+// MARK: - Codable
+
+// put.io file IDs key several maps; JSON would write `[Int64: …]` as a flat array of keys and values, so they're
+// written as objects with decimal-string keys instead.
+private extension KeyedEncodingContainer {
+    mutating func encode<Value: Encodable>(fileIDs map: [Int64: Value], forKey key: Key) throws {
+        try encode(Dictionary(uniqueKeysWithValues: map.map { (String($0.key), $0.value) }), forKey: key)
+    }
+}
+
+private extension KeyedDecodingContainer {
+    func decode<Value: Decodable>(fileIDs _: Value.Type, forKey key: Key) throws -> [Int64: Value] {
+        let map = try decodeIfPresent([String: Value].self, forKey: key) ?? [:]
+        return Dictionary(map.compactMap { key, value in Int64(key).map { ($0, value) } }) { first, _ in first }
+    }
+}
+
+extension ProfileWatchState {
+    enum CodingKeys: String, CodingKey { case positions, hiddenCards, log }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        positions = try c.decode(fileIDs: WatchProgress.self, forKey: .positions)
+        hiddenCards = try c.decode(fileIDs: Int.self, forKey: .hiddenCards)
+        log = try c.decodeIfPresent([WatchLogEntry].self, forKey: .log) ?? []
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(fileIDs: positions, forKey: .positions)
+        try c.encode(fileIDs: hiddenCards, forKey: .hiddenCards)
+        try c.encode(log, forKey: .log)
+    }
+}
+
+extension Profile {
+    /// Every top-level field this build knows; the rest of a file is `extra`.
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case version, id, name, picture, isMain, createdAt, identityAt, updatedAt, settings, settingsAt, watch, myList
+        case followed, imdbLink, imdbLinkAt, recentSearches, subtitleChoices
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? Self.version
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        picture = try c.decode(ProfilePicture.self, forKey: .picture)
+        isMain = try c.decodeIfPresent(Bool.self, forKey: .isMain) ?? false
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        identityAt = try c.decode(Date.self, forKey: .identityAt)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        settings = try c.decode(PersonalSettings.self, forKey: .settings)
+        settingsAt = try c.decode(Date.self, forKey: .settingsAt)
+        watch = try c.decodeIfPresent(ProfileWatchState.self, forKey: .watch) ?? ProfileWatchState()
+        myList = try c.decodeIfPresent([MyListChange].self, forKey: .myList) ?? []
+        followed = try c.decodeIfPresent([MyListChange].self, forKey: .followed) ?? []
+        imdbLink = try c.decodeIfPresent(String.self, forKey: .imdbLink)
+        imdbLinkAt = try c.decode(Date.self, forKey: .imdbLinkAt)
+        recentSearches = try c.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
+        subtitleChoices = try c.decode(fileIDs: SubtitleChoice.self, forKey: .subtitleChoices)
+        extra = nil
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(picture, forKey: .picture)
+        try c.encode(isMain, forKey: .isMain)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(identityAt, forKey: .identityAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(settings, forKey: .settings)
+        try c.encode(settingsAt, forKey: .settingsAt)
+        try c.encode(watch, forKey: .watch)
+        try c.encode(myList, forKey: .myList)
+        try c.encode(followed, forKey: .followed)
+        try c.encodeIfPresent(imdbLink, forKey: .imdbLink)
+        try c.encode(imdbLinkAt, forKey: .imdbLinkAt)
+        try c.encode(recentSearches, forKey: .recentSearches)
+        try c.encode(fileIDs: subtitleChoices, forKey: .subtitleChoices)
+    }
+}
+
+// MARK: - Merge
+
+extension Profile {
+    /// Two copies of one profile (this device's and put.io's) as one: per item, newest wins. Ties keep `a`'s.
+    public static func merged(_ a: Profile, _ b: Profile, now: Date) -> Profile {
+        let (newer, older) = b.updatedAt > a.updatedAt ? (b, a) : (a, b)
+        var m = a
+        m.version = max(a.version, b.version)
+        m.createdAt = min(a.createdAt, b.createdAt)
+        m.updatedAt = newer.updatedAt
+        m.isMain = a.isMain || b.isMain
+        if b.identityAt > a.identityAt { m.name = b.name; m.picture = b.picture; m.identityAt = b.identityAt }
+        if b.settingsAt > a.settingsAt { m.settings = b.settings; m.settingsAt = b.settingsAt }
+        if b.imdbLinkAt > a.imdbLinkAt { m.imdbLink = b.imdbLink; m.imdbLinkAt = b.imdbLinkAt }
+        m.watch.positions = mergedPositions(a.watch.positions, b.watch.positions)
+        m.watch.hiddenCards = a.watch.hiddenCards.merging(b.watch.hiddenCards) { kept, _ in kept }
+        m.watch.log = WatchLog.merged(a.watch.log, b.watch.log)
+        m.myList = MyListLog.merged(a.myList, b.myList, now: now)
+        m.followed = MyListLog.merged(a.followed, b.followed, now: now)
+        m.recentSearches = newer.recentSearches
+        m.subtitleChoices = newer.subtitleChoices.merging(older.subtitleChoices) { kept, _ in kept }
+        m.extra = newer.extra ?? older.extra
+        return m
+    }
+
+    /// Per file the newer position, watched at the later date of the two. Positions in a profile file are another
+    /// device's as far as this one knows; this device's own unsent ones are flagged in `LibraryIndex`, not here.
+    private static func mergedPositions(_ a: [Int64: WatchProgress], _ b: [Int64: WatchProgress]) -> [Int64: WatchProgress] {
+        a.merging(b) { x, y in
+            var kept = y.at > x.at ? y : x
+            kept.watchedAt = WatchProgress.latest(x.watchedAt, y.watchedAt)
+            return kept
+        }.mapValues { position in
+            var position = position
+            position.pending = false
+            position.source = .otherDevice
+            return position
+        }
+    }
+}
