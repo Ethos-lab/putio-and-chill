@@ -507,12 +507,15 @@ struct AppProfilesTests {
     static let saraLink = "https://www.imdb.com/user/ur87654321/watchlist"
 
     /// An app on one device signed in to the (fake) put.io, with its profiles kept in memory.
+    /// `accounts`: put.io per token (another account signing in); else `putio` for every token.
     func makeApp(_ putio: FakePutio = FakePutio(), tokens: [TokenKey: String] = [.putio: "p", .tmdb: "t"],
-                 keychain: (any WatchLogStore)? = nil) -> AppModel {
-        let factory = ServiceFactory(makePutio: { _ in putio }, makeCatalog: { _ in FakeCatalog() }, makeProvider: { _ in nil },
+                 keychain: (any WatchLogStore)? = nil, defaults: UserDefaults = testDefaults(),
+                 store: LocalStore = LocalStore(fileURL: nil), cache: LibraryCache = LibraryCache(fileURL: nil),
+                 directory: URL? = nil, accounts: [String: FakePutio] = [:]) -> AppModel {
+        let factory = ServiceFactory(makePutio: { accounts[$0] ?? putio }, makeCatalog: { _ in FakeCatalog() }, makeProvider: { _ in nil },
                                      imdbLists: IMDbWatchlistTests.FakeList(), imdbHistory: WatchHistoryTests.FakeHistory())
-        return AppModel(tokens: InMemoryTokenStore(tokens), defaults: testDefaults(), store: LocalStore(fileURL: nil),
-                        factory: factory, watchLogStore: keychain, profilesDirectory: nil)
+        return AppModel(tokens: InMemoryTokenStore(tokens), defaults: defaults, store: store, factory: factory,
+                        libraryCache: cache, watchLogStore: keychain, profilesDirectory: directory)
     }
 
     func sara(_ app: AppModel) -> Profile {
@@ -709,5 +712,140 @@ struct AppProfilesTests {
         #expect(!second.needsPicker)
         #expect(second.profiles.active?.id == sara.id)
         #expect(second.myList.items.isEmpty)
+    }
+
+    // MARK: Leaks at sign-out, launch and account change
+
+    @Test func signingOutAsAnotherProfileLeavesNoPutioStateForTheNextAccount() async throws {
+        let first = FakePutio()
+        first.accountUserID = 1
+        let second = FakePutio()
+        second.accountUserID = 2
+        let app = makeApp(first, accounts: ["q": second])
+        await app.startProfiles(now: Self.now)
+        app.library.noteProgress(fileID: 5, seconds: 700)
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(1))
+        let sara = sara(app)
+        await app.profiles.add(sara)
+        await app.switchProfile(to: sara.id)
+        app.library.noteProgress(fileID: 6, seconds: 300)
+
+        app.signOutOfPutio()
+        #expect(app.library.exportWatchState().positions.keys.filter(SourceID.isPutio).isEmpty)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(app.library.exportWatchState().positions.keys.filter(SourceID.isPutio).isEmpty)
+
+        app.setToken("q", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        let main = try #require(app.profiles.active)
+        #expect(main.isMain)
+        #expect(app.profiles.all.count == 1)
+        #expect(main.watch.positions.isEmpty)
+        #expect(app.library.resumeSeconds(fileID: 5) == 0)
+        #expect(app.library.resumeSeconds(fileID: 6) == 0)
+    }
+
+    /// Signing in again to the same account (a new token): the profile picked comes back, with what changed in its
+    /// last seconds before signing out.
+    @Test func signingInAgainKeepsThePickAndTheLastChanges() async throws {
+        let putio = FakePutio()
+        putio.accountUserID = 1
+        let directory = ProfilesTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let app = makeApp(putio, directory: directory)
+        await app.startProfiles(now: Self.now)
+        let sara = sara(app)
+        await app.profiles.add(sara)
+        await app.switchProfile(to: sara.id)
+        await app.myList.toggle(Self.heat)
+
+        app.signOutOfPutio()
+        app.setToken("p2", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(app.profiles.active?.id == sara.id)
+        #expect(!app.needsPicker)
+        #expect(app.myList.items.map(\.tmdbID) == [7])
+        let there = ProfilesTests.device(putio)
+        #expect(await there.refresh(now: Self.now))
+        let saved = try #require(there.all.first { $0.id == sara.id })
+        #expect(MyListLog.titles(saved.myList).map(\.tmdbID) == [7])
+    }
+
+    @Test func aPositionPutioWasNotSentIsSentAtTheFirstStart() async throws {
+        let putio = FakePutio()
+        let app = makeApp(putio)
+        app.library.noteProgress(fileID: 5, seconds: 700)
+        #expect(app.library.pendingPositions.map(\.fileID) == [5])
+        await app.startProfiles(now: Self.now)
+        #expect(putio.startFromSets.contains { $0.fileID == 5 && $0.seconds == 700 })
+        #expect(app.library.resumeSeconds(fileID: 5) == 700)
+    }
+
+    @Test func aPositionPutioCannotTakeYetStaysPendingAtTheFirstStart() async throws {
+        let putio = FakePutio()
+        putio.failingSaves = 100
+        let app = makeApp(putio)
+        app.library.noteProgress(fileID: 5, seconds: 700)
+        await app.startProfiles(now: Self.now)
+        #expect(app.library.pendingPositions.map(\.fileID) == [5])
+    }
+
+    /// The app opens as the profile it held, before put.io is read: its positions, list and log, not the main one's.
+    @Test func launchingAsAnotherProfile() async throws {
+        let putio = LibraryIndexTests.tree()
+        putio.accountUserID = 42
+        let defaults = testDefaults()
+        let keychain = InMemoryWatchLogStore()
+        let store = LocalStore(fileURL: nil)
+        let cache = LibraryCache(fileURL: nil)
+        let before = makeApp(putio, keychain: keychain, defaults: defaults, store: store, cache: cache)
+        await before.library.refresh()
+        await before.startProfiles(now: Self.now)
+        let sara = sara(before)
+        await before.profiles.add(sara)
+        await before.switchProfile(to: sara.id)
+        before.library.noteProgress(fileID: 11, seconds: 300)
+        await before.myList.toggle(Self.heat)
+        await before.library.persist()
+
+        let app = makeApp(putio, keychain: keychain, defaults: defaults, store: store, cache: cache)
+        #expect(!app.library.followsSharedWatchState)
+        #expect(app.settings.audioLanguage == "fr")
+        await app.library.loadCached()
+        #expect(app.library.resumeSeconds(fileID: 11) == 300)
+        #expect(app.library.resumeSeconds(fileID: 10) == 0)
+        await app.myList.load()
+        #expect(app.myList.items.map(\.tmdbID) == [7])
+        #expect(MyListLog.decode(keychain.read(account: MyListLog.account)).isEmpty)
+        await app.syncWatchLog()
+        #expect(app.watchLog.account == "watchlog.42.\(sara.id)")
+    }
+
+    /// No copy of the main profile to fall back to: everything a profile holds goes back to the defaults.
+    @Test func fallingBackWithoutAMainCopyResetsEverythingTheProfileHeld() async throws {
+        let app = makeApp()
+        await app.startProfiles(now: Self.now)
+        let sara = sara(app)
+        await app.profiles.add(sara)
+        await app.switchProfile(to: sara.id)
+        await app.episodeAlerts.setFollowing(Self.severance, true)
+        await app.store.update {
+            $0.recentSearches = ["heat"]
+            $0.subtitleChoices[5] = SubtitleChoice.off
+        }
+        app.library.noteProgress(fileID: 5, seconds: 300)
+
+        app.resetToMainOrDefaults(nil, withoutPutio: true)
+        #expect(app.library.followsSharedWatchState)
+        #expect(app.library.resumeSeconds(fileID: 5) == 0)
+        #expect(app.settings.personal == AppSettings.defaults.personal)
+        #expect(app.imdbLink == nil)
+        for _ in 0..<20 where app.episodeAlerts.followed.count > 0 { await Task.yield() }
+        let state = await app.store.snapshot
+        #expect(state.followedShows.isEmpty)
+        #expect(state.recentSearches.isEmpty)
+        #expect(state.subtitleChoices.isEmpty)
+        #expect(app.episodeAlerts.followed.isEmpty)
+        #expect(app.myList.account == MyListLog.account)
     }
 }

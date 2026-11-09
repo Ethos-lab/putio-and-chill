@@ -192,6 +192,8 @@ public final class AppModel {
     @ObservationIgnored var profileSaveLoop: Task<Void, Never>?
     /// put.io's watch log account (`WatchLog.account(for:)`), the main profile's; another profile's adds its id.
     @ObservationIgnored var watchLogBase: String?
+    /// The account profiles are kept under (`profilesAccountKey(token:defaults:)`); nil without put.io.
+    @ObservationIgnored var profilesAccountKey: String?
     @ObservationIgnored var positionsCheck: Task<Void, Never>?
     @ObservationIgnored var lastPositionsCheck: Date?
     @ObservationIgnored private var upNextLookups: Set<EpisodeKey> = []
@@ -259,8 +261,11 @@ public final class AppModel {
         if current != loaded { current.save(to: defaults) }
         settings = current
         library = LibraryIndex(store: store, cache: libraryCache)
-        // The app starts as the profile it held when it was last open (its lists and positions are what's kept here).
-        let applied = Self.appliedProfile(in: defaults)
+        // The app starts as the profile it held when it was last open (its lists and positions are what's kept here),
+        // when that was one of this put.io account's.
+        let account = tokens.read(.putio).map { Self.profilesAccountKey(token: $0, defaults: defaults) }
+        let applied = Self.appliedRecord(in: defaults).flatMap { $0.account == account ? $0 : nil }
+        profilesAccountKey = account
         appliedProfileID = applied?.id
         appliedIsMain = applied?.isMain ?? true
         if !appliedIsMain { library.adoptWatchState(ProfileWatchState(), followsShared: false) }
@@ -847,6 +852,9 @@ public final class AppModel {
         hasRatings = ratingsService != nil
         lists.use((tokens.read(.mdblist) ?? bundledMDBListKey).map(factory.makeLists))
         rebuildSearcher()
+        // Before the library drops the old account's files: the profile's last changes are kept, and another
+        // profile's state gives way to the main one's.
+        if putioChanged { leaveProfiles() }
         library.configure(sources: registry.sources(putio: putio), putio: putio, catalog: catalog,
                           putioAccountChanged: putioChanged)
         hasBuilt = true

@@ -17,12 +17,17 @@ public final class EpisodeAlerts {
     public private(set) var followed: [SavedTitle] = []
     @ObservationIgnored private let store: LocalStore
     @ObservationIgnored private var catalog: (any CatalogService)?
+    /// `followed` is the store's (loaded, or set here since).
+    @ObservationIgnored public private(set) var hasLoaded = false
 
     public init(store: LocalStore) { self.store = store }
 
     public func configure(catalog: (any CatalogService)?) { self.catalog = catalog }
 
-    public func load() async { followed = await store.snapshot.followedShows }
+    public func load() async {
+        followed = await store.snapshot.followedShows
+        hasLoaded = true
+    }
 
     public func isFollowing(_ tmdbID: Int) -> Bool { followed.contains { $0.tmdbID == tmdbID } }
 

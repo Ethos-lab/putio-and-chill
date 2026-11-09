@@ -81,6 +81,30 @@ public final class Profiles {
         loadLocal()
     }
 
+    /// The account the local copies are kept under turned out to be `newAccount` (learned from put.io; until then the
+    /// app keys them on what it last knew). Its copies and remembered profile move there, unless that account already
+    /// has its own here (signed in before with another token): those are kept, and read.
+    public func adopt(account newAccount: String) {
+        let new = Self.sanitized(newAccount)
+        guard store != nil, let old = account, new != old else { return }
+        let oldURL = fileURL
+        let oldActive = activeKey
+        account = new
+        if let newURL = fileURL, FileManager.default.fileExists(atPath: newURL.path) {
+            if let oldURL { try? FileManager.default.removeItem(at: oldURL) }
+            let active = activeID
+            loadLocal()
+            activeID = active.flatMap { id in all.contains { $0.id == id } ? id : nil }
+        } else {
+            if let oldURL { try? FileManager.default.removeItem(at: oldURL) }
+            saveLocal()
+        }
+        if let oldActive, let newActive = activeKey {
+            if defaults.string(forKey: newActive) == nil, let id = defaults.string(forKey: oldActive) { defaults.set(id, forKey: newActive) }
+            defaults.removeObject(forKey: oldActive)
+        }
+    }
+
     /// Reads put.io and merges every profile into the local copies. Returns false when put.io couldn't be read.
     /// One runs at a time: a call while one is under way gets that one's answer.
     @discardableResult public func refresh(now: Date = Date()) async -> Bool {

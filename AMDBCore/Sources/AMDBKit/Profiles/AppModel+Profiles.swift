@@ -26,8 +26,10 @@ struct ProfileBaseline {
 /// profile is the app as it was before profiles: it keeps put.io's and the servers' watch state and the shared
 /// iCloud Keychain items; another profile has its own items and never reads or writes put.io's positions.
 extension AppModel {
-    static let appliedProfileKey = "amdb.profile.applied"
-    static let appliedProfileIsMainKey = "amdb.profile.appliedIsMain"
+    /// Which profile the app holds, of which account: `["account": …, "id": …, "isMain": …]`.
+    static let appliedRecordKey = "amdb.profile.appliedRecord"
+    /// Per put.io token (hashed): the account its profiles are kept under, once put.io said which it is.
+    static let accountForTokenKey = "amdb.profile.accountForToken"
 
     /// "Who's watching?" should show: on Apple TV while 2+ profiles and none picked this launch; on iPhone, iPad and
     /// Mac while 2+ profiles and none was ever picked on this device. Also when the active profile went away.
@@ -63,11 +65,15 @@ extension AppModel {
     public func switchProfile(to id: String) async {
         guard profiles.all.contains(where: { $0.id == id }) else { return }
         profilePicked = true
-        await saveActiveProfileIfChanged()
-        // The main profile's positions put.io wasn't sent yet: sent before another profile's replace them here.
-        if appliedIsMain, appliedProfileID != id { await library.sendPending() }
+        // Kept here at once; uploaded after the switch, so the next profile doesn't wait for put.io.
+        let previous = await keepActiveProfileIfChanged(now: Date())
+        // The main profile's positions put.io wasn't sent yet: sent (in the background) before another profile's
+        // replace them here.
+        if appliedIsMain, appliedProfileID != id { sendPendingInBackground() }
         guard let target = profiles.all.first(where: { $0.id == id }) else { return }
         await apply(target)
+        // Not recorded as the applied profile's save: that's the new profile now.
+        if let previous { Task { await profiles.save(previous) } }
     }
 
     /// Reads put.io's profiles; the first time (none anywhere) makes the main profile from today's data. Picks the
@@ -87,17 +93,37 @@ extension AppModel {
 
     /// Saves the active profile when it changed since the last save (the 30-second check, leaving, player closed).
     public func saveActiveProfileIfChanged(now: Date = Date()) async {
-        guard profiles.isEnabled, let id = appliedProfileID, let local = profiles.all.first(where: { $0.id == id }) else { return }
+        let account = profilesAccountGeneration
+        guard let kept = await keepActiveProfileIfChanged(now: now) else { return }
+        let sent = await profiles.save(kept, now: now)
+        // Not sent (put.io unreachable): the next check tries again.
+        if sent, account == profilesAccountGeneration, appliedProfileID == kept.id {
+            lastSavedProfile = profiles.all.first { $0.id == kept.id }
+        }
+    }
+
+    /// Captures the applied profile into its local copy when it changed since its last save; returns that copy to
+    /// upload (nil: nothing new).
+    func keepActiveProfileIfChanged(now: Date) async -> Profile? {
+        guard profiles.isEnabled, let id = appliedProfileID, let local = profiles.all.first(where: { $0.id == id }) else { return nil }
         let account = profilesAccountGeneration
         guard let (current, seen) = await capture(into: local, baseline: profileBaseline, now: now),
-              account == profilesAccountGeneration, appliedProfileID == id else { return }
-        guard !current.sameContent(as: lastSavedProfile ?? local) else { return }
-        // `save` keeps the copy before it uploads, so the app's state is in it from here on.
+              account == profilesAccountGeneration, appliedProfileID == id,
+              !current.sameContent(as: lastSavedProfile ?? local) else { return nil }
+        // A refresh during the capture may have merged another device's changes into the local copy: kept too.
+        let latest = profiles.all.first { $0.id == id } ?? local
+        let kept = latest == local ? current : Profiles.asSaved(Profile.merged(latest, current, now: now))
+        profiles.keep(kept)
         profileBaseline = seen
-        let sent = await profiles.save(current, now: now)
-        // Not sent (put.io unreachable): the next check tries again.
-        if sent, account == profilesAccountGeneration, appliedProfileID == id {
-            lastSavedProfile = profiles.all.first { $0.id == id }
+        return kept
+    }
+
+    /// The main profile's positions put.io wasn't sent yet, sent without waiting (another profile's replace them).
+    private func sendPendingInBackground() {
+        let pending = library.pendingPositions
+        guard let putio, !pending.isEmpty else { return }
+        Task.detached {
+            for item in pending { try? await LibraryIndex.send(item.seconds, fileID: item.fileID, to: putio) }
         }
     }
 
@@ -110,6 +136,13 @@ extension AppModel {
         let generation = profileGeneration
         let snapshot = await store.snapshot
         guard generation == profileGeneration, applyingProfile == 0 else { return nil }
+        return captureNow(into: profile, baseline: baseline, now: now, followed: snapshot.followedShows,
+                          searches: snapshot.recentSearches, subtitleChoices: snapshot.subtitleChoices)
+    }
+
+    /// The capture, with the lists the local store holds passed in (nil: not known here, the profile's are kept).
+    func captureNow(into profile: Profile, baseline: ProfileBaseline?, now: Date, followed: [SavedTitle]?,
+                    searches: [String]?, subtitleChoices: [Int64: SubtitleChoice]?) -> (profile: Profile, seen: ProfileBaseline) {
         // To the millisecond, as the file has it: a capture with nothing new compares equal to the saved copy.
         let now = ProfileFile.rounded(now)
         let base = baseline?.id == profile.id ? baseline : nil
@@ -126,19 +159,20 @@ extension AppModel {
 
         // Followed shows are a plain list here: what was followed or unfollowed since the baseline becomes dated
         // changes, so a show followed on another device meanwhile isn't removed for not being here.
-        let followedHere = snapshot.followedShows
         let before = base?.followed ?? MyListLog.titles(profile.followed)
+        let followedHere = followed ?? before
         let hereIDs = Set(followedHere.map(\.id))
         let beforeIDs = Set(before.map(\.id))
         let follows = followedHere.filter { !beforeIDs.contains($0.id) }.map { MyListChange(title: $0, at: now, removed: false) }
         let unfollows = before.filter { !hereIDs.contains($0.id) }.map { MyListChange(title: $0, at: now, removed: true) }
         mine.followed = MyListLog.merged(profile.followed, follows + unfollows, now: now)
 
-        let searches = snapshot.recentSearches
-        let searchedHere = searches != profile.recentSearches
-            && (base == nil || base?.recentSearches.map { $0 != searches } == true)
-        mine.recentSearches = searchedHere ? searches : profile.recentSearches
-        mine.subtitleChoices = profile.subtitleChoices.merging(snapshot.subtitleChoices) { _, here in here }
+        let searchedHere = searches.map { searches in
+            searches != profile.recentSearches && (base == nil || base?.recentSearches.map { $0 != searches } == true)
+        } ?? false
+        mine.recentSearches = searchedHere ? searches ?? [] : profile.recentSearches
+        // Per file this device's pick wins (a pick changed elsewhere meanwhile is overwritten by an older one here).
+        mine.subtitleChoices = profile.subtitleChoices.merging(subtitleChoices ?? [:]) { _, here in here }
 
         mine.updatedAt = profile.updatedAt
         var result = Profile.merged(profile, mine, now: now)
@@ -147,7 +181,8 @@ extension AppModel {
         result.subtitleChoices = mine.subtitleChoices
         result = Profiles.asSaved(result)
         if !result.sameContent(as: profile) { result.updatedAt = max(now, profile.updatedAt) }
-        let seen = ProfileBaseline(id: profile.id, followed: followedHere, settings: personal, recentSearches: searches)
+        let seen = ProfileBaseline(id: profile.id, followed: followedHere, settings: personal,
+                                   recentSearches: searches ?? base?.recentSearches ?? profile.recentSearches)
         return (result, seen)
     }
 
@@ -155,8 +190,10 @@ extension AppModel {
 
     /// The part of applying that can't wait: watch state, settings, which Keychain items are used. Returns the
     /// generation `finishApplying` checks (another profile applied meanwhile wins).
+    /// - Parameter remember: `false` leaves the remembered pick alone (falling back to the main profile at sign-out:
+    ///   the next sign-in to that account goes back to the profile picked).
     @discardableResult
-    func applyNow(_ profile: Profile) -> Int {
+    func applyNow(_ profile: Profile, remember: Bool = true) -> Int {
         profileGeneration += 1
         applyingProfile += 1
         // A check still reading put.io for the profile before would write its positions into this one.
@@ -175,8 +212,7 @@ extension AppModel {
         let linkBefore = imdbLink
         appliedProfileID = profile.id
         appliedIsMain = profile.isMain
-        userDefaults.set(profile.id, forKey: Self.appliedProfileKey)
-        userDefaults.set(profile.isMain, forKey: Self.appliedProfileIsMainKey)
+        recordApplied()
         // Its own log of recent plays before anything plays. Without the put.io account yet, plays wait in the log
         // and go to this profile's item once `syncWatchLog` knows it.
         let account = watchLogBase.map { profileWatchLogAccount(base: $0) }
@@ -184,7 +220,7 @@ extension AppModel {
             watchLog.use(account: nil)
             if let account { watchLog.use(account: account) }
         }
-        profiles.setActive(profile.id)
+        if remember { profiles.setActive(profile.id) }
         lastSavedProfile = profile
         profileBaseline = ProfileBaseline(profile)
         configureIMDb()
@@ -219,7 +255,9 @@ extension AppModel {
     /// position put.io wasn't sent yet keeps waiting to be sent).
     func watchState(for profile: Profile) -> ProfileWatchState {
         var state = profile.watch
-        guard appliedProfileID == profile.id else { return state }
+        // The main profile is what the app held before any profile (first start, a device joining).
+        let held = appliedProfileID == profile.id || (appliedProfileID == nil && appliedIsMain && profile.isMain)
+        guard held else { return state }
         let here = library.exportWatchState()
         // The profile's dates are to the millisecond; a position from here rounds to within half of one.
         for (id, mine) in here.positions where (state.positions[id]?.at ?? .distantPast) <= mine.at.addingTimeInterval(0.001) {
@@ -240,9 +278,26 @@ extension AppModel {
         isMain ? MyListLog.account : "\(MyListLog.account).\(profileID)"
     }
 
-    static func appliedProfile(in defaults: UserDefaults) -> (id: String, isMain: Bool)? {
-        guard let id = defaults.string(forKey: appliedProfileKey) else { return nil }
-        return (id, defaults.object(forKey: appliedProfileIsMainKey) as? Bool ?? true)
+    /// The profile the app held when it was last open, of whichever account.
+    static func appliedRecord(in defaults: UserDefaults) -> (account: String, id: String, isMain: Bool)? {
+        guard let record = defaults.dictionary(forKey: appliedRecordKey), let account = record["account"] as? String,
+              let id = record["id"] as? String else { return nil }
+        return (account, id, record["isMain"] as? Bool ?? true)
+    }
+
+    /// Keeps which profile the app holds, for the next launch.
+    func recordApplied() {
+        guard let account = profilesAccountKey, let id = appliedProfileID else {
+            userDefaults.removeObject(forKey: Self.appliedRecordKey)
+            return
+        }
+        userDefaults.set(["account": account, "id": id, "isMain": appliedIsMain], forKey: Self.appliedRecordKey)
+    }
+
+    /// The account a put.io token's profiles are kept under: put.io's account once it was learned with that token,
+    /// else one made from the token (the account itself takes a request, and the app starts offline too).
+    static func profilesAccountKey(token: String, defaults: UserDefaults) -> String {
+        defaults.string(forKey: "\(accountForTokenKey).\(tokenHash(token))") ?? "putio-\(tokenHash(token))"
     }
 
     /// Another profile's IMDb link changed: kept and saved with it (the synced token is the main profile's).
@@ -264,14 +319,17 @@ extension AppModel {
         guard let putio, profiles.isEnabled else { return }
         // After the library's saved copy: its positions are the applied profile's, and go into it below.
         await library.loadCached()
+        let info = try? await putio.accountInfo()
+        guard account == profilesAccountGeneration else { return }
+        if let info {
+            if watchLogBase == nil { watchLogBase = WatchLog.account(for: info) }
+            learnProfilesAccount(WatchLog.account(for: info))
+        }
         // Before put.io is read: the local copy is what the app last saved, so only what changed since counts as
         // this device's change.
         if let id = appliedProfileID, profileBaseline?.id != id, let local = profiles.all.first(where: { $0.id == id }) {
             profileBaseline = ProfileBaseline(local)
         }
-        let info = try? await putio.accountInfo()
-        guard account == profilesAccountGeneration else { return }
-        if let info, watchLogBase == nil { watchLogBase = WatchLog.account(for: info) }
         let read = await profiles.refresh(now: now)
         guard account == profilesAccountGeneration else { return }
 
@@ -311,6 +369,8 @@ extension AppModel {
         profilePicked = profiles.all.count <= 1 || (!asks && remembered != nil)
         if !asks, let id = remembered ?? profiles.all.first(where: \.isMain)?.id ?? profiles.all.first?.id,
            let pick = profiles.all.first(where: { $0.id == id }) {
+            // Positions this device played as the main profile that put.io wasn't sent yet: sent first.
+            if pick.isMain, appliedIsMain { await library.sendPending() }
             await apply(pick)
         }
         guard account == profilesAccountGeneration else { return }
@@ -329,8 +389,44 @@ extension AppModel {
         }
     }
 
-    /// put.io was connected, disconnected or changed account (from `rebuild`, only then). Profiles follow it; the
-    /// app stops being another profile, so signed out it's one person again: the main profile.
+    /// put.io is going away (signed out, or another account), before the library drops its files: the applied
+    /// profile's last changes go into its local copy (sent by the next refresh after signing in to that account again),
+    /// and the app is one person again, the main profile, without put.io's watch state (that account's).
+    func leaveProfiles(now: Date = Date()) {
+        guard profiles.isEnabled else { return }
+        profilesAccountGeneration += 1
+        // That account's log of recent plays isn't the next one's.
+        watchLogBase = nil
+        if let id = appliedProfileID, applyingProfile == 0, let local = profiles.all.first(where: { $0.id == id }) {
+            let captured = captureNow(into: local, baseline: profileBaseline, now: now,
+                                      followed: episodeAlerts.hasLoaded ? episodeAlerts.followed : nil,
+                                      searches: nil, subtitleChoices: nil).profile
+            if !captured.sameContent(as: local) { profiles.keep(captured) }
+        }
+        if !appliedIsMain { resetToMainOrDefaults(profiles.all.first(where: \.isMain), withoutPutio: true) }
+    }
+
+    /// The app as one person: the main profile's copy when there is one, else the defaults (empty lists and
+    /// positions, default personal settings). Everything a profile holds is replaced, nothing piecemeal.
+    func resetToMainOrDefaults(_ main: Profile?, withoutPutio: Bool) {
+        var profile = main ?? Profile(id: "", name: "", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal,
+                                      now: .distantPast)
+        if withoutPutio {
+            profile.watch.positions = profile.watch.positions.filter { !SourceID.isPutio($0.key) }
+            profile.watch.hiddenCards = profile.watch.hiddenCards.filter { !SourceID.isPutio($0.key) }
+            profile.watch.log = profile.watch.log.filter { !SourceID.isPutio($0.fileID) }
+        }
+        let generation = applyNow(profile, remember: false)
+        if main == nil {
+            appliedProfileID = nil
+            recordApplied()
+            lastSavedProfile = nil
+            profileBaseline = nil
+        }
+        Task { await finishApplying(profile, generation: generation) }
+    }
+
+    /// put.io was connected, disconnected or changed account (from `rebuild`, only then; `leaveProfiles` ran first).
     func configureProfiles(accountChanged: Bool) {
         profilesAccountGeneration += 1
         profilesStart = nil
@@ -339,35 +435,42 @@ extension AppModel {
         profilesStarted = false
         profilePicked = false
         watchLogBase = nil
-        if accountChanged || putio == nil, !appliedIsMain {
-            if let main = profiles.all.first(where: \.isMain) {
-                let generation = applyNow(main)
-                Task { await finishApplying(main, generation: generation) }
-            } else {
-                // No copy of the main profile here: back to the app's own state, as before profiles.
-                profileGeneration += 1
-                appliedProfileID = nil
-                appliedIsMain = true
-                userDefaults.removeObject(forKey: Self.appliedProfileKey)
-                userDefaults.removeObject(forKey: Self.appliedProfileIsMainKey)
-                library.adoptWatchState(ProfileWatchState(), followsShared: true)
-                watchLog.use(account: nil)
-                lastSavedProfile = nil
-                profileBaseline = nil
-                Task { await myList.use(account: MyListLog.account, changes: []) }
+        profilesAccountKey = tokens.read(.putio).map { Self.profilesAccountKey(token: $0, defaults: userDefaults) }
+        profiles.configure(store: putio.map { ProfileStore(putio: $0) }, account: profilesAccountKey)
+        if accountChanged {
+            // What the app holds (the main profile, after `leaveProfiles`) is this account's only if it was its.
+            appliedProfileID = Self.appliedRecord(in: userDefaults).flatMap { record in
+                record.account == profilesAccountKey && record.isMain == appliedIsMain ? record.id : nil
             }
         }
-        profiles.configure(store: putio.map { ProfileStore(putio: $0) }, account: tokens.read(.putio).map(Self.profilesAccount))
     }
 
-    /// The local copies' account: put.io's token, hashed (the account itself takes a request to learn).
-    static func profilesAccount(token: String) -> String {
+    /// put.io said which account this is: the local copies, the remembered pick and what the app holds move to it
+    /// from the key used until now. The token remembers it, so the next launch uses it before asking.
+    func learnProfilesAccount(_ learned: String) {
+        guard let token = tokens.read(.putio) else { return }
+        userDefaults.set(learned, forKey: "\(Self.accountForTokenKey).\(Self.tokenHash(token))")
+        let old = profilesAccountKey
+        guard learned != old else { return }
+        profiles.adopt(account: learned)
+        profilesAccountKey = learned
+        let record = Self.appliedRecord(in: userDefaults)
+        if let record, record.account == old {
+            recordApplied()
+        } else if appliedProfileID == nil, let record, record.account == learned, record.isMain == appliedIsMain {
+            // Signed in again to the account the app held a profile of (with a new token).
+            appliedProfileID = record.id
+        }
+    }
+
+    /// A put.io token as a key (never the token itself).
+    static func tokenHash(_ token: String) -> String {
         // FNV-1a: the same on every launch (Swift's `hashValue` isn't).
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in token.utf8 {
             hash ^= UInt64(byte)
             hash = hash &* 0x0000_0100_0000_01b3
         }
-        return "putio-" + String(hash, radix: 16)
+        return String(hash, radix: 16)
     }
 }
