@@ -130,6 +130,8 @@ struct MainView: View {
             SpotlightIndexer.index(app)
         }
         .onOpenURL { url in open(DeepLink(url: url)) }
+        // Links that came while Who's watching? was up open once a profile is picked.
+        .onChange(of: pickerUp) { _, up in if !up { openPendingLink() } }
         // Controls (Control Center, Action button) leave the screen to open in the App Group.
         .onReceive(NotificationCenter.default.publisher(for: PendingLink.notification)) { _ in openPendingLink() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
@@ -149,7 +151,9 @@ struct MainView: View {
             // New-episode alerts follow TMDB's schedule, which changes: plan them again.
             Task { await EpisodeAlertScheduler.reschedule(app) }
         }
-        .sheet(item: Binding(get: { cleanupReview.map(CleanupList.init) }, set: { if $0 == nil { cleanupReview = nil } })) { list in
+        // Not over Who's watching?: it waits for the pick.
+        .sheet(item: Binding(get: { pickerUp ? nil : cleanupReview.map(CleanupList.init) },
+                             set: { if $0 == nil { cleanupReview = nil } })) { list in
             AutoCleanReview(entries: list.entries) {
                 cleanupReview = nil
                 var settings = app.settings
@@ -188,8 +192,20 @@ struct MainView: View {
         if let url = PendingLink.take() { open(DeepLink(url: url)) }
     }
 
+    /// Who's watching? is up (the app asks, or it was opened from the avatar).
+    private var pickerUp: Bool { Self.pickerUp(router: router, app: app) }
+
+    private static func pickerUp(router: Router, app: AppModel) -> Bool {
+        router.picking || router.showProfiles || app.needsPicker
+    }
+
     /// Widget / Live Activity / Siri links.
     private func open(_ link: DeepLink?) {
+        // Nothing opens over Who's watching?: a video would play as whoever was applied. The link waits for the pick.
+        if let link, pickerUp {
+            PendingLink.set(link.url.absoluteString)
+            return
+        }
         switch link {
         case let .play(fileID)?:
             if let entry = app.library.entries.first(where: { $0.id == fileID }) {
@@ -306,7 +322,8 @@ struct MainView: View {
             let active = UIApplication.shared.applicationState == .active
             switch event {
             case let .ready(transfer):
-                if active, router.activeTitle == transfer.pending.tmdbID, app.settings.autoPlayCountdown {
+                if active, router.activeTitle == transfer.pending.tmdbID, app.settings.autoPlayCountdown,
+                   !Self.pickerUp(router: router, app: app) {
                     router.countdown = transfer
                 } else {
                     withAnimation(.snappy) { router.banner = .ready(transfer) }

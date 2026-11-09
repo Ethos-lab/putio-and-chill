@@ -604,7 +604,15 @@ final class PlayerCoordinator {
     /// lands would put its position in the next profile.
     static func endBeforeProfileSwitch() async {
         current?.end()
-        await lastClose?.value
+        guard let close = lastClose else { return }
+        // Its local save is done at once; put.io's copy can wait on the network (offline: until the request gives
+        // up), so the switch waits 3 seconds at most. The save itself carries on.
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await close.value }
+            group.addTask { try? await Task.sleep(for: .seconds(3)) }
+            await group.next()
+            group.cancelAll()
+        }
     }
 
     /// Playing again after a pause: another source hears it isn't paused anymore.

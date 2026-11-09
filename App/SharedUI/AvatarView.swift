@@ -9,7 +9,8 @@ struct AvatarView: View {
 
     var body: some View {
         ZStack {
-            if let photo, profile.picture.photoAt != nil, let image = Self.image(photo) {
+            if let photo, let photoAt = profile.picture.photoAt,
+               let image = Self.image(photo, key: "\(profile.id)|\(photoAt.timeIntervalSinceReferenceDate)|\(photo.count)") {
                 image.resizable().scaledToFill()
             } else {
                 let icon = ProfileIcon.named(profile.picture.icon)
@@ -42,9 +43,18 @@ struct AvatarView: View {
         }
     }
 
-    static func image(_ data: Data) -> Image? {
+    #if canImport(UIKit)
+    /// Decoded photos, so a photo isn't decoded again on every redraw. Keyed by profile, photo date and size: another
+    /// photo for the profile has another date (and almost surely another size).
+    private static let decoded = NSCache<NSString, UIImage>()
+    #endif
+
+    static func image(_ data: Data, key: String) -> Image? {
         #if canImport(UIKit)
-        UIImage(data: data).map(Image.init(uiImage:))
+        if let cached = decoded.object(forKey: key as NSString) { return Image(uiImage: cached) }
+        guard let image = UIImage(data: data) else { return nil }
+        decoded.setObject(image, forKey: key as NSString)
+        return Image(uiImage: image)
         #else
         nil
         #endif

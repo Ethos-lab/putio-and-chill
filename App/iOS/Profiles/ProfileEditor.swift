@@ -14,6 +14,8 @@ struct ProfileEditor: View {
     /// The photo chosen here (nil: removed), once `photoChanged`; until then the profile's own shows.
     @State private var newPhoto: Data?
     @State private var photoChanged = false
+    /// When the photo here was chosen: tells the avatar's image cache one chosen photo from the next.
+    @State private var newPhotoAt = Date()
     @State private var item: PhotosPickerItem?
     @State private var loadingPhoto = false
     @State private var photoProblem: String?
@@ -49,6 +51,7 @@ struct ProfileEditor: View {
                         Text(problem).font(.footnote).foregroundStyle(Theme.poor).multilineTextAlignment(.center)
                     }
                 }
+                .disabled(saving)
                 .frame(maxWidth: 520)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 24)
@@ -211,7 +214,9 @@ struct ProfileEditor: View {
     /// The picture as it will be (name, icon, photo or not), for the large avatar.
     private var preview: Profile {
         var preview = Self.sample(icon)
-        preview.picture.photoAt = shownPhoto == nil ? nil : .distantPast
+        // Its own id: the avatar's image cache shares the photo already decoded for the picker.
+        preview.id = profile?.id ?? "new"
+        preview.picture.photoAt = shownPhoto == nil ? nil : photoChanged ? newPhotoAt : profile?.picture.photoAt
         return preview
     }
 
@@ -252,6 +257,7 @@ struct ProfileEditor: View {
             return
         }
         newPhoto = jpeg
+        newPhotoAt = Date()
         photoChanged = true
     }
 
@@ -289,9 +295,18 @@ struct ProfileEditor: View {
         guard let profile else { return }
         saving = true
         defer { saving = false }
+        let wasActive = app.profiles.activeID == profile.id
+        // Its video's last save goes into it (about to be gone), not into the profile switched to next.
+        if wasActive { await PlayerCoordinator.endBeforeProfileSwitch() }
         await app.profiles.delete(profile.id)
         // Still there: put.io couldn't be reached (the problem shows here).
-        if !app.profiles.all.contains(where: { $0.id == profile.id }) { dismiss() }
+        guard !app.profiles.all.contains(where: { $0.id == profile.id }) else { return }
+        // Deleted the profile in use: the app goes on as the main profile rather than as nobody.
+        if wasActive, let main = app.profiles.all.first(where: \.isMain) {
+            await app.switchProfile(to: main.id)
+            await EpisodeAlertScheduler.reschedule(app)
+        }
+        dismiss()
     }
 }
 

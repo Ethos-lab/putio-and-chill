@@ -24,7 +24,7 @@ struct ProfilePicker: View {
             PosterWall()
             GeometryReader { proxy in
                 ScrollView {
-                    content.frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                    content(width: proxy.size.width).frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
@@ -38,7 +38,7 @@ struct ProfilePicker: View {
         .animation(.snappy, value: app.profiles.all.map(\.id))
     }
 
-    private var content: some View {
+    private func content(width: CGFloat) -> some View {
         VStack(spacing: compact ? 32 : 44) {
             Text(managing ? "Manage Profiles" : "Who's watching?")
                 .font(.system(size: compact ? 34 : 44, weight: .bold))
@@ -46,7 +46,7 @@ struct ProfilePicker: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
                 .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: columns, spacing: compact ? 26 : 36) {
+            LazyVGrid(columns: columns(width: width), spacing: compact ? 26 : 36) {
                 ForEach(app.profiles.all) { tile($0) }
                 if app.profiles.canAdd { addTile }
             }
@@ -60,11 +60,14 @@ struct ProfilePicker: View {
         .padding(.vertical, 40)
     }
 
-    /// iPhone: two to a row. iPad and Mac: one centred row of up to four (fixed widths, so two don't drift apart).
-    private var columns: [GridItem] {
+    /// iPhone: two to a row. iPad and Mac: one centred row of up to four (fixed widths, so two don't drift apart), as
+    /// many as the window's width holds (iPad mini, Split View, a narrow Mac window).
+    private func columns(width: CGFloat) -> [GridItem] {
         if compact { return Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: 2) }
+        let tile = avatarSize + 30, spacing: CGFloat = 28
+        let fits = Int((min(width, 760 + 80) - 80 + spacing) / (tile + spacing))
         let count = app.profiles.all.count + (app.profiles.canAdd ? 1 : 0)
-        return Array(repeating: GridItem(.fixed(avatarSize + 30), spacing: 28, alignment: .top), count: min(4, max(1, count)))
+        return Array(repeating: GridItem(.fixed(tile), spacing: spacing, alignment: .top), count: max(1, min(count, 4, max(2, fits))))
     }
 
     private func tile(_ profile: Profile) -> some View {

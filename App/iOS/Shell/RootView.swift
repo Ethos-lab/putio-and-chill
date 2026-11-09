@@ -9,8 +9,6 @@ struct RootView: View {
     @AppStorage("amdb.onboarded") private var onboarded = false
     /// The demo's welcome (`-demoOnboarding`) was finished in this launch.
     @State private var demoWelcomeDone = false
-    /// Who's watching? is up (from when the app asks until a profile is picked and switched to).
-    @State private var picking = false
     /// A profile was picked there and the switch is under way.
     @State private var switchingHere = false
 
@@ -22,11 +20,13 @@ struct RootView: View {
                 // keeps going, and it's ready the moment a profile is picked.
                 ZStack {
                     MainView()
-                        .accessibilityHidden(picking)
-                    if picking {
+                        .accessibilityHidden(router.picking)
+                    if router.picking {
                         ProfilePicker(finish: {
                             switchingHere = false
-                            withAnimation(.easeInOut(duration: 0.35)) { picking = false }
+                            // Still needed (the profile picked went away meanwhile): it stays.
+                            guard !app.needsPicker else { return }
+                            withAnimation(.easeInOut(duration: 0.35)) { router.picking = false }
                         }, switching: { switchingHere = true })
                             .transition(.opacity)
                             .zIndex(1)
@@ -35,14 +35,14 @@ struct RootView: View {
                 .onChange(of: app.needsPicker, initial: true) { _, needed in
                     // Shown until the switch is done (needsPicker turns false as soon as it starts).
                     if needed {
-                        withAnimation(.easeInOut(duration: 0.35)) { picking = true }
+                        withAnimation(.easeInOut(duration: 0.35)) { router.picking = true }
                     } else if !switchingHere {
                         // Picked elsewhere (Who's watching? opened from Home or Settings was still up).
-                        withAnimation(.easeInOut(duration: 0.35)) { picking = false }
+                        withAnimation(.easeInOut(duration: 0.35)) { router.picking = false }
                     }
                 }
                 .onChange(of: app.profiles.isEnabled) { _, enabled in
-                    if !enabled { picking = false }
+                    if !enabled { router.picking = false }
                 }
             } else {
                 WelcomeFlow(finish: {
