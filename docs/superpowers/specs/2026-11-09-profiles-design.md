@@ -8,7 +8,9 @@ same profiles.
 ## Decisions (from the user)
 
 - Per profile vs shared: the "personal vs house" split below.
-- "Who's watching?": Apple TV asks on every launch; iPhone, iPad and Mac remember the last profile.
+- "Who's watching?": Apple TV asks on every launch; iPhone, iPad and Mac ask the first time on each device, then
+  remember the last profile. Both even with one profile, so a second person is invited to add theirs (2026-11-09).
+- A new profile can start with this device's watch history instead of it going into the main profile (2026-11-09).
 - No locks: no PIN, no kids profiles (could come later).
 - The main profile stays linked to put.io / Plex / Jellyfin watch state; other profiles use only their own file.
 - Profiles need put.io. Without put.io the app works as one person, as today.
@@ -38,8 +40,13 @@ Shared by everyone (unchanged, on the device or in the account):
 
 ## Main profile and the others
 
-- On first use the current data becomes the **main profile**, named after the put.io username, with the first icon.
-  Nothing is lost: today's positions, watch log, My List, followed shows and personal settings move into it.
+- The first device to open this version (no profiles in put.io yet) makes its current data the **main profile**,
+  named after the put.io username, with the first icon. Nothing is lost: today's positions, watch log, My List,
+  followed shows and personal settings move into it.
+- Any later device's existing data is **unclaimed** until someone picks on that device's first "Who's watching?":
+  picking the main profile merges it into main (as before); adding a profile with "Start with this device's watch
+  history" on gives it to the new profile and main is left as it was. Until the pick, the device shows nothing as
+  any profile's.
 - The main profile keeps today's behaviour exactly: it reads put.io's `start_from` and Plex / Jellyfin played state,
   sends positions back to put.io, and keeps the iCloud Keychain watch log and My List sync.
 - Any other profile ignores put.io's `start_from` and the servers' played state, never sends positions to put.io or
@@ -82,8 +89,8 @@ Consistent with the app (dark glass, the welcome flow's poster wall and type).
   (hidden at 6), and a "Manage Profiles" button that turns each avatar into an edit button (pencil badge).
 - Apple TV: one row of large avatars that lift and glow when focused; the last-used profile has focus.
 - iPhone: a 2-column grid; iPad and Mac: a centred row/grid.
-- Shown: Apple TV on every launch (when there are 2+ profiles; with one profile it goes straight in); iPhone, iPad,
-  Mac when no profile has been picked on this device yet, and when the user taps their avatar.
+- Shown: Apple TV on every launch, even with one profile; iPhone, iPad, Mac when no profile has been picked on this
+  device yet (also with one profile), and when the user taps their avatar.
 
 **Switching**
 
@@ -98,6 +105,10 @@ Consistent with the app (dark glass, the welcome flow's poster wall and type).
   Apple TV shows photos chosen elsewhere but offers only the icons.
 - "Delete Profile" (not for the main profile), asking first: it deletes the profile's file and photo from put.io.
 - Save writes the file at once.
+- Adding a profile on a device whose history is still unclaimed shows a switch "Start with this device's watch
+  history" (off by default) with one line under it: "Continue Watching, watched marks and My List from this
+  [iPhone/iPad/Mac/Apple TV] go to this profile instead of [main profile's name]." On Apple TV the same switch is a
+  toggle button.
 
 **Avatars**
 
@@ -108,7 +119,8 @@ Consistent with the app (dark glass, the welcome flow's poster wall and type).
 
 **First launch**
 
-- No extra step: connecting put.io in the welcome flow creates the main profile.
+- No extra step in the welcome flow: connecting put.io creates the main profile (first device) or, on a later device,
+  leads to Who's watching? with the main profile and "Add Profile".
 
 ## Building it
 
