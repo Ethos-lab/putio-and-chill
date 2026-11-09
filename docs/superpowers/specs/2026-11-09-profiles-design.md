@@ -1,0 +1,145 @@
+# Profiles
+
+Netflix-style profiles for Putio & Chill on iPhone, iPad, Mac and Apple TV. Everyone in a household shares one
+put.io account and its media servers; each person picks their own profile and gets their own watch state, lists and
+personal settings. Profiles are stored as files in the put.io account, so every device that signs in to it sees the
+same profiles.
+
+## Decisions (from the user)
+
+- Per profile vs shared: the "personal vs house" split below.
+- "Who's watching?": Apple TV asks on every launch; iPhone, iPad and Mac remember the last profile.
+- No locks: no PIN, no kids profiles (could come later).
+- The main profile stays linked to put.io / Plex / Jellyfin watch state; other profiles use only their own file.
+- Profiles need put.io. Without put.io the app works as one person, as today.
+- Built-in pictures: about 12 movie-themed icons, each on its own colour gradient. iPhone, iPad and Mac can also use
+  a photo.
+
+## What a profile holds
+
+Per profile (in the profile file):
+
+- Name, picture (icon + colour, or a photo), created/updated dates, whether it's the main profile.
+- Watch state: resume position and watched date per file, the Continue Watching history (today's watch log), and the
+  subtitle chosen per file.
+- My List, followed shows (episode alerts follow the active profile), the IMDb watchlist link and its cached titles.
+- Recent searches.
+- Personal settings: audio language, subtitle language, subtitle style, autoplay next episode and its countdown,
+  default resolution in Versions, one-tap Get and the Smart Get rule, prefer downloads, data-saver downloads,
+  episode alerts and their hour, the unsupported-video player choice.
+
+Shared by everyone (unchanged, on the device or in the account):
+
+- put.io sign-in, Plex / Jellyfin / WebDAV servers, folders, the library and its matches and fixes.
+- search-sources.json and search sources, the MDBList and OpenSubtitles keys, TMDB token.
+- Library settings: auto update and interval, Movies/TV folders, season folders.
+- File-deleting settings: Make Room, Keep One Version, auto-clean. They delete files everyone shares.
+- Offline downloads on a device (the files are the device's; any profile can play them).
+
+## Main profile and the others
+
+- On first use the current data becomes the **main profile**, named after the put.io username, with the first icon.
+  Nothing is lost: today's positions, watch log, My List, followed shows and personal settings move into it.
+- The main profile keeps today's behaviour exactly: it reads put.io's `start_from` and Plex / Jellyfin played state,
+  sends positions back to put.io, and keeps the iCloud Keychain watch log and My List sync.
+- Any other profile ignores put.io's `start_from` and the servers' played state, never sends positions to put.io or
+  the servers, and syncs only through its profile file.
+- The main profile can't be deleted. At most 6 profiles.
+- Without put.io connected there are no profiles and no picker.
+
+## Files in put.io
+
+- Folder `Putio & Chill Profiles` at the top of put.io (created on first save).
+- Per profile: `<id>.json` (the profile) and, with a photo, `<id>.jpg` (512 × 512 JPEG, centre-cropped square).
+  `<id>` is a UUID made when the profile is created.
+- The JSON carries a `version` (1). Unknown fields are kept on read and written back, so an older build doesn't
+  strip what a newer one added.
+- put.io can't overwrite a file in place: a save uploads the new file, then deletes the old one. If two files exist
+  for one id, the newest (`updated_at`) is used and the other is deleted.
+- The library ignores this folder (it holds no videos; it's also excluded explicitly so it never shows in Files as a
+  title).
+
+## Sync
+
+- Each device keeps a local copy of every profile, so switching is instant and works offline.
+- Read: at launch, when the app comes to the foreground, when switching profile, and when the picker opens.
+- Write (active profile only): 30 seconds after the last change; at once when playback stops or the app goes to the
+  background; not more than once a minute during playback.
+- Merge (local copy with put.io's file, and with this device's changes since): per item, newest wins. Positions by
+  their date; list entries (My List, followed shows) by when they were added or removed. Removals are kept as dated
+  tombstones (pruned after 90 days) so a removed title doesn't come back from an older copy. Personal settings: the
+  whole settings block, newest wins.
+- A profile deleted on another device disappears at the next read; if it was active here, the picker shows.
+- put.io unreachable: keep working on the local copy, retry the write later.
+
+## Screens
+
+Consistent with the app (dark glass, the welcome flow's poster wall and type).
+
+**Who's watching?** (iPhone, iPad, Mac, Apple TV)
+
+- The drifting poster wall behind, "Who's watching?" title, large round avatars with names, an "Add Profile" tile
+  (hidden at 6), and a "Manage Profiles" button that turns each avatar into an edit button (pencil badge).
+- Apple TV: one row of large avatars that lift and glow when focused; the last-used profile has focus.
+- iPhone: a 2-column grid; iPad and Mac: a centred row/grid.
+- Shown: Apple TV on every launch (when there are 2+ profiles; with one profile it goes straight in); iPhone, iPad,
+  Mac when no profile has been picked on this device yet, and when the user taps their avatar.
+
+**Switching**
+
+- Apple TV: the sidebar's top row shows the active profile's avatar and name (today it shows the account); selecting
+  it opens Who's watching?.
+- iPhone, iPad, Mac: the active profile's avatar in the top bar (Home), opening Who's watching?.
+
+**Profile editor** (add or edit)
+
+- Name field (required, up to 20 characters, unique among profiles).
+- Picture: the current picture large, a grid of the 12 icons, and "Choose Photo" (Photos picker; iPhone, iPad, Mac).
+  Apple TV shows photos chosen elsewhere but offers only the icons.
+- "Delete Profile" (not for the main profile), asking first: it deletes the profile's file and photo from put.io.
+- Save writes the file at once.
+
+**Avatars**
+
+- 12 icons (SF Symbols, drawn by the app): `popcorn.fill`, `film.fill`, `movieclapper.fill`, `theatermasks.fill`,
+  `tv.fill`, `gamecontroller.fill`, `crown.fill`, `star.fill`, `flame.fill`, `moon.stars.fill`, `pawprint.fill`,
+  `headphones`; each with its own two-colour gradient. Stored in the file by name, so the set can grow.
+- One `AvatarView` used everywhere (picker, sidebar, top bar, editor), sized per use.
+
+**First launch**
+
+- No extra step: connecting put.io in the welcome flow creates the main profile.
+
+## Building it
+
+Core (`AMDBKit`):
+
+- `Profile` / `ProfileFile`: the file format (Codable, version 1, unknown fields kept) and `merge(local:remote:)`.
+- `ProfileStore`: list, read, save (upload then delete old), delete, photo upload/download, in put.io's
+  `Putio & Chill Profiles` folder. Needs a put.io upload call added to the put.io client (multipart POST to
+  `https://upload.put.io/v2/files/upload` with `parent_id`).
+- `Profiles` (observable): the profiles, the active one, switching, the 30-second write, the local copies.
+- Applying a profile: `LibraryIndex` gets per-profile watch state (positions, watched dates, watch log) and a
+  `followsSharedWatchState` flag (true only for the main profile) that gates put.io `start_from`, server played
+  state and sending positions. `AppSettings` splits into the shared part and a `PersonalSettings` part that the
+  active profile supplies. My List, followed shows, the IMDb watchlist link, recent searches and subtitle choices
+  read and write the active profile.
+
+App:
+
+- `AvatarView`, `ProfilePicker` (Who's watching?), `ProfileEditor`, shared by iOS and tvOS where layout allows, with
+  TV variants for focus.
+- Root views: show the picker per the rules above; the sidebar/top-bar avatar.
+- Demo mode: `-demoProfiles` gives three profiles with different watch states.
+
+## Testing
+
+- Unit: file round trip with unknown fields; merge (newest wins, tombstones, settings block); store save = upload
+  then delete, duplicate cleanup, delete; a non-main profile ignores put.io `start_from` and never sends positions;
+  migration of today's data into the main profile; switching swaps Continue Watching and My List.
+- UI (demo, `-demoProfiles`): iPhone picker → pick a profile → its Continue Watching; edit a profile's name and icon;
+  Apple TV shows the picker at launch and switches from the sidebar.
+
+## Not in this version
+
+PINs, kids profiles, per-profile media servers, per-profile Make Room / Keep One Version, profiles without put.io.
