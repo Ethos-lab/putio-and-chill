@@ -76,16 +76,22 @@ final class FakePutio: PutioService, @unchecked Sendable {
     /// put.io can't be reached.
     var failsListing = false
 
+    /// Listings of a folder (not the root) that are answered this long after they were taken: the answer is
+    /// older than put.io by then (to save while another call reads the folder).
+    var listingPause: Duration = .zero
+
     func listFiles(parentID: Int64) async throws -> PutioFileList {
         let (delay, fails) = lock.withLock { (listDelay, failsListing) }
         if delay > .zero { try await Task.sleep(for: delay) }
         if fails { throw AppError.transport("offline") }
-        return try lock.withLock {
+        let (list, pause) = try lock.withLock {
             listCalls += 1
             // Like put.io: a deleted folder can't be listed.
             if deletedFolders.contains(parentID) { throw AppError.http(service: "putio", status: 404) }
-            return PutioFileList(parent: filesByID[parentID], files: children[parentID] ?? [])
+            return (PutioFileList(parent: filesByID[parentID], files: children[parentID] ?? []), parentID == 0 ? .zero : listingPause)
         }
+        if pause > .zero { try await Task.sleep(for: pause) }
+        return list
     }
 
     /// Moves or renames of these ids fail (put.io refusing, or the connection dropping mid-way).
@@ -128,8 +134,13 @@ final class FakePutio: PutioService, @unchecked Sendable {
         return folder
     }
 
+    /// Uploads that take this long (to delete a profile while its upload is on its way).
+    var uploadDelay: Duration = .zero
+
     func uploadFile(_ data: Data, name: String, parentID: Int64) async throws -> PutioFile {
-        lock.withLock {
+        let delay = lock.withLock { uploadDelay }
+        if delay > .zero { try await Task.sleep(for: delay) }
+        return lock.withLock {
             nextID += 1
             clock += 1
             // Increasing stamps so "newest" comparisons are deterministic.

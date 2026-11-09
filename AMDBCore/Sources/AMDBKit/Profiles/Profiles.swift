@@ -31,13 +31,27 @@ public final class Profiles {
     @ObservationIgnored private var store: ProfileStore?
     /// The account the local copies belong to (sanitized for file names and keys).
     @ObservationIgnored private var account: String?
-    /// Profiles that have been in put.io: only these are dropped when put.io no longer has them (a profile made
-    /// offline isn't there yet).
-    @ObservationIgnored private var savedIDs: Set<String> = []
+    /// Per profile, the `updatedAt` of the last copy known to be in put.io (uploaded from here, or read there). Only
+    /// these profiles are dropped when put.io no longer has them (one made offline isn't there yet), and never when
+    /// the local copy changed since (an edit that didn't reach put.io isn't thrown away).
+    @ObservationIgnored private var savedAt: [String: Date] = [:]
+    /// Saved profiles that one listing of put.io lacked. A second listing without them drops them: one listing can
+    /// miss a file (another device uploading a new copy and deleting the old one while it was read).
+    @ObservationIgnored private var missingOnce: Set<String> = []
+    /// Profiles deleted on this device, and when. An upload that was already on its way, or a device that hadn't
+    /// heard yet, can put one back in put.io: it's deleted again rather than brought back. Kept for `deletedFor`.
+    @ObservationIgnored private var deletedIDs: [String: Date] = [:]
+    /// Profiles whose photo change (a new photo, or a removal) hasn't reached put.io yet.
+    @ObservationIgnored private var photoUnsent: Set<String> = []
     /// The `picture.photoAt` of each cached photo, so a newer one is fetched.
     @ObservationIgnored private var photoAt: [String: Date] = [:]
     /// Bumped by `configure`: work that was waiting on put.io for the previous account is dropped.
     @ObservationIgnored private var generation = 0
+    /// The refresh under way: another call waits for it instead of starting a second one.
+    @ObservationIgnored private var running: (generation: Int, task: Task<Bool, Never>)?
+
+    /// How long a deletion on this device is remembered.
+    static let deletedFor: TimeInterval = 30 * 86_400
 
     /// `directory`: where local copies are kept (`StorageLocation.directory`); nil = memory only (tests, demo).
     public init(defaults: UserDefaults = .standard, directory: URL?) {
@@ -53,7 +67,8 @@ public final class Profiles {
             // Signed out: the local files stay for the next sign-in.
             generation += 1
             self.account = nil
-            all = []; activeID = nil; photos = [:]; photoAt = [:]; savedIDs = []; problem = nil
+            all = []; activeID = nil; problem = nil
+            clearState()
             return
         }
         let account = Self.sanitized(account)
@@ -65,9 +80,27 @@ public final class Profiles {
     }
 
     /// Reads put.io and merges every profile into the local copies. Returns false when put.io couldn't be read.
+    /// One runs at a time: a call while one is under way gets that one's answer.
     @discardableResult public func refresh(now: Date = Date()) async -> Bool {
+        if let running, running.generation == generation { return await running.task.value }
+        let task = Task { await self.refreshOnce(now: now) }
+        running = (generation, task)
+        let result = await task.value
+        if running?.task == task { running = nil }
+        return result
+    }
+
+    private func refreshOnce(now: Date) async -> Bool {
         guard let store else { return false }
         let generation = generation
+        deletedIDs = deletedIDs.filter { now.timeIntervalSince($0.value) < Self.deletedFor }
+        // Photo changes owed to put.io go first, so a profile isn't sent pointing to a photo that isn't there.
+        for id in photoUnsent.sorted() {
+            await sendPhoto(of: id, store: store, generation: generation)
+            guard generation == self.generation else { return false }
+        }
+        // What was known to be in put.io before the listing: a save that lands while it's read isn't in it.
+        let savedBefore = savedAt
         let remote: [Profile]
         do { remote = try await store.list() } catch {
             if generation == self.generation { problem = Self.readProblem }
@@ -80,20 +113,44 @@ public final class Profiles {
         let remoteIDs = Set(remote.map(\.id))
         var merged: [Profile] = []
         var unsent: [Profile] = []
+        var deleteAgain: [String] = []
         for profile in remote {
-            savedIDs.insert(profile.id)
-            guard let mine = local[profile.id] else { merged.append(profile); continue }
-            let both = Profile.merged(mine, profile, now: now)
+            // Deleted here; whatever put it back in put.io is undone.
+            if deletedIDs[profile.id] != nil { deleteAgain.append(profile.id); continue }
+            missingOnce.remove(profile.id)
+            guard let mine = local[profile.id] else {
+                merged.append(profile)
+                savedAt[profile.id] = profile.updatedAt
+                continue
+            }
+            let both = Self.asSaved(Profile.merged(mine, profile, now: now))
             merged.append(both)
-            // A save from here that never reached put.io.
-            if mine.updatedAt > profile.updatedAt { unsent.append(both) }
+            if both.sameContent(as: profile) {
+                savedAt[profile.id] = max(savedAt[profile.id] ?? .distantPast, both.updatedAt)
+            } else {
+                // Something here that put.io doesn't have (a save that never reached it, or a part that's newer here).
+                unsent.append(both)
+            }
         }
         for profile in all where !remoteIDs.contains(profile.id) {
-            if savedIDs.contains(profile.id) {
-                // Deleted on another device.
-                savedIDs.remove(profile.id)
-                removePhoto(of: profile.id)
+            let id = profile.id
+            if deletedIDs[id] != nil {
+                // Being deleted here: `delete` takes it out.
+                merged.append(profile)
+            } else if savedAt[id] != savedBefore[id] {
+                // Saved while put.io was being read: the listing is older than the save.
+                merged.append(profile)
+            } else if let known = savedBefore[id], profile.updatedAt <= known {
+                if missingOnce.contains(id) {
+                    // Deleted on another device (gone from two listings in a row).
+                    forget(id)
+                } else {
+                    missingOnce.insert(id)
+                    merged.append(profile)
+                }
             } else {
+                // Never saved, or changed since the copy put.io had: sent (again).
+                missingOnce.remove(id)
                 merged.append(profile)
                 unsent.append(profile)
             }
@@ -102,13 +159,11 @@ public final class Profiles {
         if let activeID, !all.contains(where: { $0.id == activeID }) { self.activeID = nil }
         saveLocal()
 
-        for profile in unsent {
-            do { try await store.save(profile) } catch {
-                if generation == self.generation { problem = Self.saveProblem }
-                continue
-            }
+        for id in deleteAgain { try? await store.delete(profileID: id) }
+        guard generation == self.generation else { return false }
+        for profile in unsent where !photoUnsent.contains(profile.id) {
+            await upload(profile, store: store, generation: generation)
             guard generation == self.generation else { return false }
-            savedIDs.insert(profile.id)
         }
         saveLocal()
         await fetchPhotos(store: store, generation: generation)
@@ -123,22 +178,38 @@ public final class Profiles {
 
     /// Saves the profile to put.io (merging with the local copy first); keeps the merged copy.
     public func save(_ profile: Profile, now: Date = Date()) async {
-        guard let store else { return }
+        guard let store, deletedIDs[profile.id] == nil else { return }
         var saving = all.first { $0.id == profile.id }.map { Profile.merged($0, profile, now: now) } ?? profile
         saving.updatedAt = max(saving.updatedAt, now)
         // As put.io will have it (dates to the millisecond), so the next refresh compares like with like.
-        saving = (try? ProfileFile.decode(ProfileFile.encode(saving))) ?? saving
+        saving = Self.asSaved(saving)
         // Kept before the upload, so a refresh meanwhile merges into it rather than being overwritten after.
         keep(saving)
         let generation = generation
-        do { try await store.save(saving) } catch {
-            if generation == self.generation { problem = Self.saveProblem }
-            return
+        if photoUnsent.contains(saving.id) {
+            // Not sent pointing to a photo put.io doesn't have.
+            guard await sendPhoto(of: saving.id, store: store, generation: generation) else { return }
         }
-        guard generation == self.generation else { return }
-        problem = nil
-        savedIDs.insert(saving.id)
-        saveLocal()
+        if await upload(saving, store: store, generation: generation) { problem = nil }
+        if generation == self.generation { saveLocal() }
+    }
+
+    /// Uploads a copy of a profile and records it as being in put.io. A profile deleted here while the upload was on
+    /// its way is deleted from put.io again (best effort; `refresh` retries). False when it didn't stay in put.io.
+    @discardableResult
+    private func upload(_ profile: Profile, store: ProfileStore, generation: Int) async -> Bool {
+        do { try await store.save(profile) } catch {
+            if generation == self.generation { problem = Self.saveProblem }
+            return false
+        }
+        guard generation == self.generation else { return false }
+        guard deletedIDs[profile.id] == nil, all.contains(where: { $0.id == profile.id }) else {
+            try? await store.delete(profileID: profile.id)
+            return false
+        }
+        savedAt[profile.id] = max(savedAt[profile.id] ?? .distantPast, profile.updatedAt)
+        missingOnce.remove(profile.id)
+        return true
     }
 
     /// Makes `id` this device's profile; remembered per put.io account so another account doesn't inherit it.
@@ -180,47 +251,75 @@ public final class Profiles {
     }
 
     /// Removes a profile from put.io, then here (its copy and photo). The main profile can't be deleted.
-    public func delete(_ id: String) async {
-        guard let store, let profile = all.first(where: { $0.id == id }), !profile.isMain else { return }
+    public func delete(_ id: String, now: Date = Date()) async {
+        guard let store, let profile = all.first(where: { $0.id == id }), !profile.isMain, deletedIDs[id] == nil else { return }
         let generation = generation
+        // Marked first: an upload of it that lands meanwhile is undone rather than recorded.
+        deletedIDs[id] = now
+        saveLocal()
         do { try await store.delete(profileID: id) } catch {
             // Left in place: put.io still has it, so it would come back on the next refresh anyway.
-            if generation == self.generation { problem = Self.saveProblem }
+            guard generation == self.generation else { return }
+            deletedIDs[id] = nil
+            saveLocal()
+            problem = Self.saveProblem
             return
         }
         guard generation == self.generation else { return }
         problem = nil
         all.removeAll { $0.id == id }
-        savedIDs.remove(id)
-        removePhoto(of: id)
+        forget(id)
         if activeID == id { setActive(nil) }
         saveLocal()
     }
 
-    /// Sets (or with nil removes) the profile's photo: kept here at once, then sent to put.io with the profile.
+    /// Sets (or with nil removes) the profile's photo: kept here at once, then sent to put.io (or deleted there),
+    /// then the profile. A change that can't be sent now is sent by the next `refresh` or save of the profile.
     public func setPhoto(_ jpeg: Data?, for id: String, now: Date = Date()) async {
         guard var profile = all.first(where: { $0.id == id }) else { return }
         profile.picture.photoAt = jpeg == nil ? nil : now
         profile.identityAt = now
         if let jpeg { storePhoto(jpeg, of: id, at: now) } else { removePhoto(of: id) }
+        photoUnsent.insert(id)
         keep(profile)
-        if let jpeg, let store {
-            let generation = generation
-            do { try await store.savePhoto(jpeg, profileID: id) } catch {
-                if generation == self.generation { problem = Self.saveProblem }
-                return
-            }
-            guard generation == self.generation else { return }
-        }
-        // A removed photo's file stays in put.io; the profile no longer points to it.
+        guard let store else { return }
+        guard await sendPhoto(of: id, store: store, generation: generation) else { return }
         await save(profile, now: now)
     }
 
     // MARK: - Photos
 
+    /// Sends the photo change owed for `id`: uploads the cached photo, or deletes put.io's when the profile has none.
+    /// True when nothing is owed any more.
+    @discardableResult
+    private func sendPhoto(of id: String, store: ProfileStore, generation: Int) async -> Bool {
+        guard let profile = all.first(where: { $0.id == id }), deletedIDs[id] == nil else {
+            photoUnsent.remove(id); saveLocal()
+            return true
+        }
+        let jpeg = photos[id]
+        guard jpeg != nil || profile.picture.photoAt == nil else {
+            // The cached photo is gone (nothing to send); the next refresh fetches put.io's.
+            photoUnsent.remove(id); saveLocal()
+            return true
+        }
+        do {
+            if let jpeg { try await store.savePhoto(jpeg, profileID: id) } else { try await store.deletePhoto(profileID: id) }
+        } catch {
+            if generation == self.generation { problem = Self.saveProblem }
+            return false
+        }
+        guard generation == self.generation else { return false }
+        // Another photo set meanwhile is still owed (its own send clears it).
+        guard photos[id] == jpeg else { return false }
+        photoUnsent.remove(id)
+        saveLocal()
+        return true
+    }
+
     /// Fetches the photos whose `photoAt` is newer than the cached one; drops the ones a profile no longer has.
     private func fetchPhotos(store: ProfileStore, generation: Int) async {
-        for profile in all {
+        for profile in all where !photoUnsent.contains(profile.id) {
             guard let wanted = profile.picture.photoAt else {
                 if photos[profile.id] != nil || photoAt[profile.id] != nil { removePhoto(of: profile.id) }
                 continue
@@ -228,7 +327,7 @@ public final class Profiles {
             if let cached = photoAt[profile.id], cached >= wanted { continue }
             // A photo that can't be fetched now is tried again on the next refresh.
             guard let data = try? await store.photo(profileID: profile.id), generation == self.generation,
-                  all.contains(where: { $0.id == profile.id }) else { continue }
+                  all.contains(where: { $0.id == profile.id }), !photoUnsent.contains(profile.id) else { continue }
             storePhoto(data, of: profile.id, at: wanted)
         }
         saveLocal()
@@ -251,11 +350,25 @@ public final class Profiles {
 
     // MARK: - Local copies
 
-    // The file: { "profiles": [<ProfileFile objects>], "savedIDs": [...], "photoAt": {id: ISO date} }. Profiles go
-    // through ProfileFile, so fields a newer build wrote survive here too.
+    /// A profile gone for good (deleted here or elsewhere): its photo and bookkeeping go too.
+    private func forget(_ id: String) {
+        savedAt[id] = nil
+        missingOnce.remove(id)
+        photoUnsent.remove(id)
+        removePhoto(of: id)
+    }
+
+    private func clearState() {
+        photos = [:]; photoAt = [:]; savedAt = [:]; missingOnce = []; deletedIDs = [:]; photoUnsent = []
+    }
+
+    // The file: { "profiles": [<ProfileFile objects>], "savedAt": {id: ISO date}, "missingOnce": [...],
+    // "deletedIDs": {id: ISO date}, "photoUnsent": [...], "photoAt": {id: ISO date} }. Profiles go through
+    // ProfileFile, so fields a newer build wrote survive here too.
 
     private func loadLocal() {
-        all = []; savedIDs = []; photos = [:]; photoAt = [:]
+        all = []
+        clearState()
         guard let url = fileURL, let data = try? Data(contentsOf: url),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
         let profiles = (object["profiles"] as? [[String: Any]] ?? []).compactMap { item -> Profile? in
@@ -263,10 +376,12 @@ public final class Profiles {
             return try? ProfileFile.decode(data)
         }
         all = Self.sorted(profiles)
-        savedIDs = Set(object["savedIDs"] as? [String] ?? [])
-        for (id, text) in object["photoAt"] as? [String: String] ?? [:] {
-            guard let date = try? Self.iso8601.parse(text), let url = photoURL(id),
-                  let jpeg = try? Data(contentsOf: url) else { continue }
+        savedAt = Self.dates(object["savedAt"])
+        missingOnce = Set(object["missingOnce"] as? [String] ?? [])
+        deletedIDs = Self.dates(object["deletedIDs"])
+        photoUnsent = Set(object["photoUnsent"] as? [String] ?? [])
+        for (id, date) in Self.dates(object["photoAt"]) {
+            guard let url = photoURL(id), let jpeg = try? Data(contentsOf: url) else { continue }
             photos[id] = jpeg
             photoAt[id] = date
         }
@@ -280,12 +395,24 @@ public final class Profiles {
         }
         let object: [String: Any] = [
             "profiles": profiles,
-            "savedIDs": savedIDs.sorted(),
+            "savedAt": savedAt.mapValues { $0.formatted(Self.iso8601) },
+            "missingOnce": missingOnce.sorted(),
+            "deletedIDs": deletedIDs.mapValues { $0.formatted(Self.iso8601) },
+            "photoUnsent": photoUnsent.sorted(),
             "photoAt": photoAt.mapValues { $0.formatted(Self.iso8601) },
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
+    }
+
+    private static func dates(_ value: Any?) -> [String: Date] {
+        (value as? [String: String] ?? [:]).compactMapValues { try? iso8601.parse($0) }
+    }
+
+    /// The profile as put.io will have it after a save (dates to the millisecond).
+    private static func asSaved(_ profile: Profile) -> Profile {
+        (try? ProfileFile.decode(ProfileFile.encode(profile))) ?? profile
     }
 
     private var fileURL: URL? {

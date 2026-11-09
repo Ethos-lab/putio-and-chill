@@ -62,6 +62,14 @@ public struct ProfileStore: Sendable {
         return nil
     }
 
+    /// Deletes the profile's photo (every `.jpg` of it), so a removed photo doesn't stay in put.io.
+    public func deletePhoto(profileID: String) async throws {
+        guard let folder = try await folder() else { return }
+        let files = try await putio.listFiles(parentID: folder.id).files
+        let ids = Self.files(of: profileID, ending: ".jpg", in: files).map(\.id)
+        if !ids.isEmpty { try await putio.deleteFiles(ids: ids) }
+    }
+
     /// Deletes the profile's file and photo.
     public func delete(profileID: String) async throws {
         guard let folder = try await folder() else { return }

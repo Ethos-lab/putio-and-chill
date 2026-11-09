@@ -65,9 +65,112 @@ struct ProfilesTests {
         await here.add(sara)
         here.setActive(sara.id)
         try? await ProfileStore(putio: putio).delete(profileID: sara.id)
+        // One listing without it could be a file caught mid-replace; the second one confirms it's gone.
+        await here.refresh(now: Self.now)
+        #expect(here.all.map(\.name) == ["Sara"])
         await here.refresh(now: Self.now)
         #expect(here.all.isEmpty)
         #expect(here.activeID == nil)
+    }
+
+    @Test func aProfileMissingFromOneListingStays() async throws {
+        let directory = Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let putio = FakePutio()
+        let here = Self.device(putio, directory: directory)
+        let sara = Self.profile("Sara", icon: .star)
+        await here.add(sara)
+        // Another device replacing her file: this listing doesn't have it.
+        let files = putio.everything(in: 0).filter { $0.name == "\(sara.id).json" }
+        try await putio.deleteFiles(ids: files.map(\.id))
+        #expect(await here.refresh(now: Self.now))
+        #expect(here.all.map(\.name) == ["Sara"])
+        // The new copy arrives: she stays, and isn't counted as missing any more.
+        try await ProfileStore(putio: putio).save(sara)
+        #expect(await here.refresh(now: Self.now))
+        #expect(await here.refresh(now: Self.now))
+        #expect(here.all.map(\.name) == ["Sara"])
+        // Gone from two listings in a row (across a restart): deleted elsewhere.
+        try await ProfileStore(putio: putio).delete(profileID: sara.id)
+        #expect(await here.refresh(now: Self.now))
+        let restarted = Self.device(putio, directory: directory)
+        #expect(restarted.all.map(\.name) == ["Sara"])
+        #expect(await restarted.refresh(now: Self.now))
+        #expect(restarted.all.isEmpty)
+    }
+
+    @Test func aLocalEditIsNotDroppedWhenPutioLacksTheProfile() async throws {
+        let (here, putio) = make()
+        var sara = Self.profile("Sara", icon: .star)
+        await here.add(sara)
+        try await ProfileStore(putio: putio).delete(profileID: sara.id)
+        // Changed here after the copy put.io had: sent again rather than thrown away.
+        sara.name = "Sara K"
+        sara.identityAt = Self.now.addingTimeInterval(60)
+        sara.updatedAt = Self.now.addingTimeInterval(60)
+        here.keep(sara)
+        #expect(await here.refresh(now: Self.now))
+        #expect(await here.refresh(now: Self.now))
+        #expect(here.all.map(\.name) == ["Sara K"])
+        #expect(try await ProfileStore(putio: putio).list().map(\.name) == ["Sara K"])
+    }
+
+    @Test func aSaveDuringARefreshIsNotDropped() async throws {
+        let (here, putio) = make()
+        await here.add(Self.profile("Me", icon: .popcorn, isMain: true))
+        // The refresh's listing is taken now and answered later; Kid is saved in between.
+        putio.listingPause = .milliseconds(400)
+        let refreshing = Task { await here.refresh(now: Self.now) }
+        try await Task.sleep(for: .milliseconds(100))
+        putio.listingPause = .zero
+        let kid = Self.profile("Kid", icon: .paw)
+        await here.add(kid)
+        #expect(try await ProfileStore(putio: putio).list().map(\.name).sorted() == ["Kid", "Me"])
+        #expect(await refreshing.value)
+        #expect(here.all.map(\.name) == ["Me", "Kid"])
+        // Nor by the next ones.
+        #expect(await here.refresh(now: Self.now))
+        #expect(await here.refresh(now: Self.now))
+        #expect(here.all.map(\.name) == ["Me", "Kid"])
+    }
+
+    @Test func aDeleteIsNotUndoneByAnUploadOnItsWay() async throws {
+        let (here, putio) = make()
+        var sara = Self.profile("Sara", icon: .star)
+        await here.add(sara)
+        putio.uploadDelay = .milliseconds(300)
+        sara.name = "Sara K"
+        sara.identityAt = Self.now.addingTimeInterval(60)
+        let saving = Task { await here.save(sara, now: Self.now.addingTimeInterval(60)) }
+        try await Task.sleep(for: .milliseconds(100))
+        await here.delete(sara.id, now: Self.now)
+        #expect(here.all.isEmpty)
+        await saving.value
+        putio.uploadDelay = .zero
+        #expect(here.all.isEmpty)
+        #expect(try await ProfileStore(putio: putio).list().isEmpty)
+        // A device that hadn't heard puts her back: deleted again, not brought back here.
+        try await ProfileStore(putio: putio).save(sara)
+        #expect(await here.refresh(now: Self.now))
+        #expect(here.all.isEmpty)
+        #expect(try await ProfileStore(putio: putio).list().isEmpty)
+        // Saving a deleted profile does nothing.
+        await here.save(sara, now: Self.now.addingTimeInterval(120))
+        #expect(here.all.isEmpty)
+        #expect(try await ProfileStore(putio: putio).list().isEmpty)
+    }
+
+    @Test func aDeletionIsForgottenAfterThirtyDays() async throws {
+        let (here, putio) = make()
+        let sara = Self.profile("Sara", icon: .star)
+        await here.add(sara)
+        await here.delete(sara.id, now: Self.now)
+        try await ProfileStore(putio: putio).save(sara)
+        #expect(await here.refresh(now: Self.now.addingTimeInterval(29 * 86_400)))
+        #expect(here.all.isEmpty)
+        try await ProfileStore(putio: putio).save(sara)
+        #expect(await here.refresh(now: Self.now.addingTimeInterval(31 * 86_400)))
+        #expect(here.all.map(\.name) == ["Sara"])
     }
 
     @Test func localCopiesSurviveARestart() async throws {
@@ -121,6 +224,80 @@ struct ProfilesTests {
         putio.failsListing = false
         #expect(await here.refresh(now: Self.now.addingTimeInterval(120)))
         #expect(try await ProfileStore(putio: putio).list().map(\.name) == ["Sara K"])
+    }
+
+    @Test func aFieldNewerHereIsSentEvenWhenPutiosCopyIsNewer() async throws {
+        let (here, putio) = make()
+        var sara = Self.profile("Sara", icon: .star)
+        await here.add(sara)
+        let there = Self.device(putio)
+        #expect(await there.refresh(now: Self.now))
+        // Renamed here while put.io was down...
+        putio.failsListing = true
+        sara.name = "Sara K"
+        sara.identityAt = Self.now.addingTimeInterval(60)
+        await here.save(sara, now: Self.now.addingTimeInterval(60))
+        putio.failsListing = false
+        // ...and her settings changed later on another device.
+        var elsewhere = try #require(there.all.first)
+        elsewhere.settings.autoPlayNextEpisode.toggle()
+        elsewhere.settingsAt = Self.now.addingTimeInterval(120)
+        await there.save(elsewhere, now: Self.now.addingTimeInterval(120))
+        #expect(await here.refresh(now: Self.now.addingTimeInterval(180)))
+        let stored = try #require(try await ProfileStore(putio: putio).list().first)
+        #expect(stored.name == "Sara K")
+        #expect(stored.settings.autoPlayNextEpisode == elsewhere.settings.autoPlayNextEpisode)
+        // Sent once, not on every refresh.
+        let uploads = putio.uploads.count
+        #expect(await here.refresh(now: Self.now.addingTimeInterval(240)))
+        #expect(await here.refresh(now: Self.now.addingTimeInterval(300)))
+        #expect(putio.uploads.count == uploads)
+    }
+
+    @Test func oneRefreshAtATime() async {
+        let (here, putio) = make()
+        await here.add(Self.profile("Me", icon: .popcorn, isMain: true))
+        putio.listDelay = .milliseconds(50)
+        let calls = putio.listCalls
+        async let first = here.refresh(now: Self.now)
+        async let second = here.refresh(now: Self.now)
+        #expect(await [first, second] == [true, true])
+        // One refresh: the root, then the folder.
+        #expect(putio.listCalls - calls == 2)
+    }
+
+    @Test func aPhotoThatFailedToUploadIsSentByTheNextRefresh() async throws {
+        let (here, putio) = make()
+        let kid = Self.profile("Kid", icon: .paw)
+        await here.add(kid)
+        let jpeg = Data([0xFF, 0xD8, 9, 9])
+        putio.failsListing = true
+        await here.setPhoto(jpeg, for: kid.id, now: Self.now.addingTimeInterval(10))
+        #expect(here.problem == "Couldn't reach put.io to save profiles.")
+        #expect(here.photos[kid.id] == jpeg)
+        putio.failsListing = false
+        #expect(await here.refresh(now: Self.now.addingTimeInterval(20)))
+        #expect(try await ProfileStore(putio: putio).photo(profileID: kid.id) == jpeg)
+        #expect(try await ProfileStore(putio: putio).list().first?.picture.photoAt == Self.now.addingTimeInterval(10))
+        let there = Self.device(putio)
+        #expect(await there.refresh(now: Self.now))
+        #expect(there.photos[kid.id] == jpeg)
+    }
+
+    @Test func removingAPhotoDeletesItFromPutio() async throws {
+        let (here, putio) = make()
+        let kid = Self.profile("Kid", icon: .paw)
+        await here.add(kid)
+        await here.setPhoto(Data([0xFF, 0xD8, 1]), for: kid.id, now: Self.now.addingTimeInterval(10))
+        #expect(putio.everything(in: 0).contains { $0.name.hasSuffix(".jpg") })
+        // put.io down: the removal is owed and sent by the next refresh.
+        putio.failsListing = true
+        await here.setPhoto(nil, for: kid.id, now: Self.now.addingTimeInterval(20))
+        #expect(putio.everything(in: 0).contains { $0.name.hasSuffix(".jpg") })
+        putio.failsListing = false
+        #expect(await here.refresh(now: Self.now.addingTimeInterval(30)))
+        #expect(!putio.everything(in: 0).contains { $0.name.hasSuffix(".jpg") })
+        #expect(try await ProfileStore(putio: putio).list().first?.picture.photoAt == nil)
     }
 
     @Test func photosAreKeptAndReachOtherDevices() async throws {
