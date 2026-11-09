@@ -18,12 +18,12 @@ extension LibraryIndex {
     }
 
     /// Gives `to` (a new version) where `from` (the copy it replaces) was: its position and whether it was watched,
-    /// when `from` was watched more recently. Saved for put.io like a position played here.
+    /// when `from` was watched more recently. Saved for put.io like a position played here (the main profile's only).
     public func carryWatchState(from: Int64, to: Int64, now: Date = Date()) {
         guard let old = positions[from], old.seconds > 0 || old.isWatched else { return }
         if let current = positions[to], (current.watchedAt ?? .distantPast) >= (old.watchedAt ?? .distantPast) { return }
         positions[to] = WatchProgress(seconds: old.seconds, at: now, source: .device, watchedAt: old.watchedAt ?? now,
-                                      pending: true, finishedAt: old.finishedAt)
+                                      pending: followsSharedWatchState, finishedAt: old.finishedAt)
         Task { await persist() }
     }
 
@@ -67,6 +67,8 @@ extension LibraryIndex {
     /// Positions in put.io's file list. That field isn't documented, so only a started position counts: a missing or
     /// zero value never removes one (the file's own start-from, read by `checkPositions`, does that).
     func notePutioList(_ files: [PutioFile], readAt: Date, firstRead: Bool) {
+        // put.io's positions are the main profile's.
+        guard followsSharedWatchState else { return }
         for file in files {
             guard let seconds = file.startFrom, seconds > 0 else { continue }
             // On the very first read there's nothing to compare with, so it says nothing about when it was watched.
@@ -86,6 +88,8 @@ extension LibraryIndex {
     /// - neither, after a position here: reset elsewhere, but only when the server played it after that position was
     ///   saved here (a report the server never got doesn't wipe it).
     func noteSourceProgress(_ values: [Int64: SourceProgress], readAt: Date, firstRead: Bool) {
+        // The server keeps one watch state for the account: the main profile's.
+        guard followsSharedWatchState else { return }
         for (id, progress) in values {
             if progress.played, progress.seconds == 0 { sourcePlayed.insert(id) } else { sourcePlayed.remove(id) }
             let current = positions[id]
@@ -110,12 +114,14 @@ extension LibraryIndex {
     }
 
     /// Watched only by what another source's server says (`sourcePlayed`), nothing known here.
-    func playedOnlyOnServer(_ fileID: Int64) -> Bool { positions[fileID] == nil && sourcePlayed.contains(fileID) }
+    func playedOnlyOnServer(_ fileID: Int64) -> Bool {
+        followsSharedWatchState && positions[fileID] == nil && sourcePlayed.contains(fileID)
+    }
 
     /// Positions read from put.io's start-from (as of `readAt`, when the reads began). A changed value means the file
     /// was watched since, somewhere; 0 means it was reset (watched to the end elsewhere).
     public func notePutioPositions(_ values: [Int64: Int], readAt: Date) {
-        guard !values.isEmpty else { return }
+        guard followsSharedWatchState, !values.isEmpty else { return }
         for (id, seconds) in values {
             let incoming = WatchProgress(seconds: seconds, at: readAt, source: .putio, watchedAt: seconds > 0 ? readAt : nil)
             let merged = WatchProgress.merged(positions[id], incoming)
@@ -152,15 +158,17 @@ extension LibraryIndex {
         Task { await persist() }
     }
 
-    /// Positions saved here that put.io doesn't have yet (only put.io's files ever wait for put.io).
+    /// Positions saved here that put.io doesn't have yet (only put.io's files ever wait for put.io, and only the main
+    /// profile's positions go there).
     public var pendingPositions: [(fileID: Int64, seconds: Int, at: Date)] {
-        positions.filter { $0.value.pending && SourceID.isPutio($0.key) }.map { ($0.key, $0.value.seconds, $0.value.at) }.sorted { $0.at < $1.at }
+        guard followsSharedWatchState else { return [] }
+        return positions.filter { $0.value.pending && SourceID.isPutio($0.key) }.map { ($0.key, $0.value.seconds, $0.value.at) }.sorted { $0.at < $1.at }
     }
 
     /// Sends positions put.io didn't get when they were saved (offline, an error). A file put.io no longer has is
     /// given up on.
     public func sendPending() async {
-        guard let putio = putioService else { return }
+        guard followsSharedWatchState, let putio = putioService else { return }
         for item in pendingPositions {
             do {
                 try await Self.send(item.seconds, fileID: item.fileID, to: putio)
@@ -189,7 +197,8 @@ extension LibraryIndex {
     public func checkPositions(_ fileIDs: [Int64], timeout: Duration = positionTimeout, parallelism: Int = 6,
                                now: Date = Date()) async -> [Int64: Int] {
         let fileIDs = fileIDs.filter(SourceID.isPutio)
-        guard let putio = putioService, !fileIDs.isEmpty else { return [:] }
+        // put.io's positions are the main profile's: another profile doesn't ask.
+        guard followsSharedWatchState, let putio = putioService, !fileIDs.isEmpty else { return [:] }
         let account = generation
         enum Outcome: Sendable { case position(Int), gone, unknown }
         var read: [Int64: Int] = [:]
@@ -234,8 +243,10 @@ extension LibraryIndex {
     /// The position to resume `fileID` from: its source's current one when it answers within `timeout` (it may have
     /// been watched on another device since this one last looked), merged with what's known here; newest wins. put.io's
     /// start-from for put.io's files; another source's own watch state (`MediaSource.position`) for its entries. No
-    /// answer in time: what's known here.
+    /// answer in time: what's known here. Another profile: what's known here, without asking.
     public func freshResumeSeconds(fileID: Int64, timeout: Duration = .seconds(2)) async -> Int {
+        // Another profile's positions are only ever here.
+        guard followsSharedWatchState else { return resumeSeconds(fileID: fileID) }
         if SourceID.isPutio(fileID) {
             await checkPositions([fileID], timeout: timeout)
         } else if let entry = entries.first(where: { $0.id == fileID }), let source = source(for: entry) {

@@ -37,26 +37,29 @@ public final class PlaybackSession {
     private var markedWatched = false
     /// This play already took the file off the finished list (done once, not at every save).
     private var unfinished = false
+    /// The active profile is the main one: positions go to put.io or the source. Another profile's stay here.
+    private let sharesWatchState: Bool
 
     /// A put.io file.
     public convenience init(fileID: Int64, resumeFrom: Int, putio: any PutioService, library: LibraryIndex?,
                             store: LocalStore? = nil, saveEvery: Int = 10, entry: LibraryEntry? = nil,
-                            watchLog: WatchLogSync? = nil, retryDelay: Duration = .seconds(1)) {
+                            watchLog: WatchLogSync? = nil, retryDelay: Duration = .seconds(1), sharesWatchState: Bool = true) {
         self.init(fileID: fileID, resumeFrom: resumeFrom, source: PutioSource(putio: putio), optionalEntry: entry, library: library, store: store,
-                  saveEvery: saveEvery, watchLog: watchLog, retryDelay: retryDelay)
+                  saveEvery: saveEvery, watchLog: watchLog, retryDelay: retryDelay, sharesWatchState: sharesWatchState)
     }
 
     /// An entry of any source (`entry` is what's reported to a source other than put.io).
     public convenience init(fileID: Int64, resumeFrom: Int, source: any MediaSource, entry: LibraryEntry,
                             library: LibraryIndex?, store: LocalStore? = nil, saveEvery: Int = 10,
-                            watchLog: WatchLogSync? = nil, retryDelay: Duration = .seconds(1)) {
+                            watchLog: WatchLogSync? = nil, retryDelay: Duration = .seconds(1), sharesWatchState: Bool = true) {
         self.init(fileID: fileID, resumeFrom: resumeFrom, source: source, optionalEntry: entry, library: library,
-                  store: store, saveEvery: saveEvery, watchLog: watchLog, retryDelay: retryDelay)
+                  store: store, saveEvery: saveEvery, watchLog: watchLog, retryDelay: retryDelay,
+                  sharesWatchState: sharesWatchState)
     }
 
     private init(fileID: Int64, resumeFrom: Int, source: any MediaSource, optionalEntry entry: LibraryEntry?,
                  library: LibraryIndex?, store: LocalStore?, saveEvery: Int, watchLog: WatchLogSync?,
-                 retryDelay: Duration) {
+                 retryDelay: Duration, sharesWatchState: Bool) {
         self.entry = entry
         self.fileID = fileID
         self.resumeFrom = resumeFrom
@@ -68,6 +71,7 @@ public final class PlaybackSession {
         self.lastSaved = resumeFrom
         self.watchLog = watchLog
         self.retryDelay = retryDelay
+        self.sharesWatchState = sharesWatchState
     }
 
     /// Playback actually starts here (a position carried from another copy, or put.io's newer one): saves are
@@ -102,15 +106,15 @@ public final class PlaybackSession {
 
     /// The video started playing at `seconds`. A source other than put.io hears of it (put.io needs nothing).
     public func begin(seconds: Double) async {
-        guard putio == nil, let entry, !reportedStarted, !reportedStopped else { return }
+        guard sharesWatchState, putio == nil, let entry, !reportedStarted, !reportedStopped else { return }
         reportedStarted = true
         await source.report(.started(seconds: Int(seconds.isFinite ? max(seconds, 0) : 0)), for: entry)
     }
 
     /// Playing again after a pause: a source other than put.io hears it isn't paused anymore (saved like a tick).
     public func resumed(seconds: Double, duration: Double) async {
-        // put.io: the next tick saves it, as before.
-        guard putio == nil, seconds.isFinite, seconds > 0 else { return }
+        // put.io: the next tick saves it, as before. Another profile: nothing to tell the source.
+        guard sharesWatchState, putio == nil, seconds.isFinite, seconds > 0 else { return }
         await save(Int(seconds), duration: duration, checkpoint: false)
     }
 
@@ -153,6 +157,9 @@ public final class PlaybackSession {
             loggedEnd = watchedToEnd
             watchLog?.record(logEntry(seconds: value, duration: duration, at: at, watched: watchedToEnd))
         }
+        // put.io and the other servers keep one watch state per account, the main profile's: another profile's
+        // position stays here (nothing is sent, retried or left pending).
+        guard sharesWatchState else { return }
         guard putio != nil else {
             // Another source takes the report itself (it never fails playback); nothing waits to be sent.
             guard let entry, !reportedStopped else { return }

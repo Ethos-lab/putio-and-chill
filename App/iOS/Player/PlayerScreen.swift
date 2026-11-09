@@ -208,7 +208,8 @@ final class PlayerCoordinator {
             sourceAccess = start.access
             // Another source: the original file (Apple's player or the built-in one) or the server's transcode.
             session = PlaybackSession(fileID: request.file.id, resumeFrom: request.resumeFrom, source: start.source, entry: entry,
-                                      library: app.library, store: app.store, watchLog: app.watchLog)
+                                      library: app.library, store: app.store, watchLog: app.watchLog,
+                                      sharesWatchState: app.library.followsSharedWatchState)
             if start.step == .original(.builtIn),
                let builtIn = BuiltInPlayer.backend(url: start.playback.url, audioLanguage: app.settings.audioLanguage,
                                                    refreshURL: start.playback.refresh, headers: start.playback.builtInHeaders) {
@@ -222,7 +223,8 @@ final class PlayerCoordinator {
         } else {
             guard let putio else { preconditionFailure("a put.io video needs put.io") }
             session = PlaybackSession(fileID: request.file.id, resumeFrom: request.resumeFrom, putio: putio,
-                                      library: app.library, store: app.store, entry: entry, watchLog: app.watchLog)
+                                      library: app.library, store: app.store, entry: entry, watchLog: app.watchLog,
+                                      sharesWatchState: app.library.followsSharedWatchState)
             // Offline copy when downloaded; otherwise put.io's HLS stream in Apple's player, unless the routing picks the
             // built-in player (see start). An original-file download (a video Apple's player can't play) is the built-in
             // player's from the start.

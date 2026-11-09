@@ -190,6 +190,9 @@ public final class LibraryIndex {
     var hiddenCards: [Int64: Int] = [:]
     /// put.io, for reading and sending positions (`LibraryIndex+Positions`).
     var putioService: (any PutioService)? { putio }
+    /// The main profile: put.io's start-from and other servers' played state are read and positions are sent back.
+    /// Another profile: only its own positions (put.io, Plex and Jellyfin keep one watch state per account).
+    public private(set) var followsSharedWatchState = true
 
     public init(store: LocalStore, cache: LibraryCache = LibraryCache(fileURL: nil), maxFolders: Int = 2000, parallelism: Int = 6) {
         self.store = store
@@ -658,12 +661,17 @@ public final class LibraryIndex {
         }
     }
 
-    /// The newest known position; put.io's list value when nothing else is known.
-    public func resumeSeconds(for entry: LibraryEntry) -> Int { positions[entry.id]?.seconds ?? entry.startFrom }
+    /// The newest known position; put.io's list value when nothing else is known (the main profile's: another
+    /// profile starts from the beginning).
+    public func resumeSeconds(for entry: LibraryEntry) -> Int {
+        positions[entry.id]?.seconds ?? (followsSharedWatchState ? entry.startFrom : 0)
+    }
 
     /// Same, for a file known only by its id.
     public func resumeSeconds(fileID: Int64) -> Int {
-        positions[fileID]?.seconds ?? entries.first { $0.id == fileID }?.startFrom ?? 0
+        if let seconds = positions[fileID]?.seconds { return seconds }
+        guard followsSharedWatchState else { return 0 }
+        return entries.first { $0.id == fileID }?.startFrom ?? 0
     }
 
     /// The video's length when the player (here or on another device) has seen it.
@@ -692,14 +700,31 @@ public final class LibraryIndex {
 
     /// A position saved on this device: the newest there is, waiting to reach put.io (`markSent`). `watched`: it
     /// reached the end (`Watched`; `seconds` is 0 then). Other sources' positions never wait: the player reports them
-    /// to their source itself (`PlaybackSession`).
+    /// to their source itself (`PlaybackSession`). Nor do another profile's: put.io's position is the main profile's.
     public func noteProgress(fileID: Int64, seconds: Int, now: Date = Date(), watched: Bool = false) {
         positions[fileID] = WatchProgress.merged(positions[fileID], WatchProgress(seconds: seconds, at: now, source: .device,
                                                                                   watchedAt: now,
-                                                                                  pending: SourceID.isPutio(fileID),
+                                                                                  pending: followsSharedWatchState && SourceID.isPutio(fileID),
                                                                                   finishedAt: watched ? now : nil))
         touchCount += 1
         touchedOrder[fileID] = touchCount
+        Task { await persist() }
+    }
+
+    /// The active profile's watch state (positions and removed Continue Watching cards). Its log is the app's to fill.
+    public func exportWatchState() -> ProfileWatchState {
+        ProfileWatchState(positions: positions, hiddenCards: hiddenCards)
+    }
+
+    /// Replaces the watch state with a profile's (switching profile). Session-only state (cards touched this
+    /// session, files played outside the library) starts over.
+    public func adoptWatchState(_ state: ProfileWatchState, followsShared: Bool) {
+        positions = state.positions
+        hiddenCards = state.hiddenCards
+        touchedOrder = [:]
+        touchCount = 0
+        playedOutside = [:]
+        followsSharedWatchState = followsShared
         Task { await persist() }
     }
 
