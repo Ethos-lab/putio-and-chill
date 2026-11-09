@@ -160,6 +160,106 @@ struct ProfilesTests {
         #expect(try await ProfileStore(putio: putio).list().isEmpty)
     }
 
+    /// A device whose delete of `id` reached put.io but was never finished here (the app went away meanwhile).
+    static func interruptedDelete(of id: String, putio: FakePutio, directory: URL) async throws {
+        let here = device(putio, directory: directory)
+        putio.listDelay = .milliseconds(100)
+        let deleting = Task { await here.delete(id, now: now) }
+        try await Task.sleep(for: .milliseconds(50))
+        // Signed into another account while put.io was deleting it: the rest of the delete is dropped.
+        here.configure(store: ProfileStore(putio: putio), account: "someone else")
+        await deleting.value
+        putio.listDelay = .zero
+    }
+
+    @Test func aDeleteTheAppDidNotFinishIsCompleted() async throws {
+        let directory = Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let putio = FakePutio()
+        let sara = Self.profile("Sara", icon: .star)
+        await Self.device(putio, directory: directory).add(sara)
+        try await Self.interruptedDelete(of: sara.id, putio: putio, directory: directory)
+        #expect(try await ProfileStore(putio: putio).list().isEmpty)
+        // Still here after a restart, and deleting it again isn't refused.
+        let restarted = Self.device(putio, directory: directory)
+        #expect(restarted.all.map(\.name) == ["Sara"])
+        await restarted.delete(sara.id, now: Self.now)
+        #expect(restarted.all.isEmpty)
+
+        // Or the next refresh forgets it (put.io no longer has it).
+        let kid = Self.profile("Kid", icon: .paw)
+        await restarted.add(kid)
+        try await Self.interruptedDelete(of: kid.id, putio: putio, directory: directory)
+        let again = Self.device(putio, directory: directory)
+        #expect(again.all.map(\.name) == ["Kid"])
+        #expect(await again.refresh(now: Self.now))
+        #expect(again.all.isEmpty)
+        #expect(Self.device(putio, directory: directory).all.isEmpty)
+    }
+
+    @Test func theMainProfileIsNeverDroppedForBeingMissing() async throws {
+        let (here, putio) = make()
+        let me = Self.profile("Me", icon: .popcorn, isMain: true)
+        await here.add(me)
+        for _ in 0..<2 {
+            try await ProfileStore(putio: putio).delete(profileID: me.id)
+            #expect(await here.refresh(now: Self.now))
+            #expect(here.all.map(\.name) == ["Me"])
+            #expect(try await ProfileStore(putio: putio).list().map(\.name) == ["Me"])
+        }
+        // A folder that lists nothing (renamed) doesn't lose it either.
+        putio.add(PutioFile(id: 1, name: "elsewhere", fileType: "FOLDER", parentId: 0), to: 0)
+        let folder = try #require(putio.everything(in: 0).first { $0.name == ProfileStore.folderName })
+        try await putio.moveFiles(ids: [folder.id], to: 1)
+        #expect(await here.refresh(now: Self.now))
+        #expect(await here.refresh(now: Self.now))
+        #expect(here.all.map(\.name) == ["Me"])
+    }
+
+    @Test func anOwedPhotoDoesNotReplaceANewerOneFromAnotherDevice() async throws {
+        let (here, putio) = make()
+        let kid = Self.profile("Kid", icon: .paw)
+        await here.add(kid)
+        let there = Self.device(putio)
+        #expect(await there.refresh(now: Self.now))
+        let mine = Data([0xFF, 0xD8, 1]), theirs = Data([0xFF, 0xD8, 2])
+        putio.failsListing = true
+        await here.setPhoto(mine, for: kid.id, now: Self.now.addingTimeInterval(10))
+        putio.failsListing = false
+        // A save here doesn't send the owed photo blind (nor the profile pointing to it).
+        let uploads = putio.uploads.count
+        await here.save(here.all[0], now: Self.now.addingTimeInterval(15))
+        #expect(putio.uploads.count == uploads)
+        await there.setPhoto(theirs, for: kid.id, now: Self.now.addingTimeInterval(20))
+        #expect(await here.refresh(now: Self.now.addingTimeInterval(30)))
+        #expect(here.photos[kid.id] == theirs)
+        #expect(here.all[0].picture.photoAt == Self.now.addingTimeInterval(20))
+        #expect(try await ProfileStore(putio: putio).photo(profileID: kid.id) == theirs)
+        #expect(await there.refresh(now: Self.now.addingTimeInterval(40)))
+        #expect(there.photos[kid.id] == theirs)
+        // Nothing is owed any more: the next refresh leaves put.io's photo alone.
+        #expect(await here.refresh(now: Self.now.addingTimeInterval(50)))
+        #expect(try await ProfileStore(putio: putio).photo(profileID: kid.id) == theirs)
+    }
+
+    @Test func anOwedRemovalDoesNotDeleteANewerPhotoFromAnotherDevice() async throws {
+        let (here, putio) = make()
+        let kid = Self.profile("Kid", icon: .paw)
+        await here.add(kid)
+        await here.setPhoto(Data([0xFF, 0xD8, 1]), for: kid.id, now: Self.now.addingTimeInterval(5))
+        let there = Self.device(putio)
+        #expect(await there.refresh(now: Self.now))
+        putio.failsListing = true
+        await here.setPhoto(nil, for: kid.id, now: Self.now.addingTimeInterval(10))
+        putio.failsListing = false
+        let theirs = Data([0xFF, 0xD8, 2])
+        await there.setPhoto(theirs, for: kid.id, now: Self.now.addingTimeInterval(20))
+        #expect(await here.refresh(now: Self.now.addingTimeInterval(30)))
+        #expect(here.photos[kid.id] == theirs)
+        #expect(try await ProfileStore(putio: putio).photo(profileID: kid.id) == theirs)
+        #expect(try await ProfileStore(putio: putio).list().first?.picture.photoAt == Self.now.addingTimeInterval(20))
+    }
+
     @Test func aDeletionIsForgottenAfterThirtyDays() async throws {
         let (here, putio) = make()
         let sara = Self.profile("Sara", icon: .star)

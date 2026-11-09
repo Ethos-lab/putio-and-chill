@@ -41,9 +41,11 @@ public final class Profiles {
     /// Profiles deleted on this device, and when. An upload that was already on its way, or a device that hadn't
     /// heard yet, can put one back in put.io: it's deleted again rather than brought back. Kept for `deletedFor`.
     @ObservationIgnored private var deletedIDs: [String: Date] = [:]
+    /// Deletions waiting on put.io right now (not saved: one the app didn't finish is over, see `refreshOnce`).
+    @ObservationIgnored private var deleting: Set<String> = []
     /// Profiles whose photo change (a new photo, or a removal) hasn't reached put.io yet.
     @ObservationIgnored private var photoUnsent: Set<String> = []
-    /// The `picture.photoAt` of each cached photo, so a newer one is fetched.
+    /// The `picture.photoAt` of each cached photo, so another version is fetched.
     @ObservationIgnored private var photoAt: [String: Date] = [:]
     /// Bumped by `configure`: work that was waiting on put.io for the previous account is dropped.
     @ObservationIgnored private var generation = 0
@@ -94,11 +96,6 @@ public final class Profiles {
         guard let store else { return false }
         let generation = generation
         deletedIDs = deletedIDs.filter { now.timeIntervalSince($0.value) < Self.deletedFor }
-        // Photo changes owed to put.io go first, so a profile isn't sent pointing to a photo that isn't there.
-        for id in photoUnsent.sorted() {
-            await sendPhoto(of: id, store: store, generation: generation)
-            guard generation == self.generation else { return false }
-        }
         // What was known to be in put.io before the listing: a save that lands while it's read isn't in it.
         let savedBefore = savedAt
         let remote: [Profile]
@@ -116,7 +113,11 @@ public final class Profiles {
         var deleteAgain: [String] = []
         for profile in remote {
             // Deleted here; whatever put it back in put.io is undone.
-            if deletedIDs[profile.id] != nil { deleteAgain.append(profile.id); continue }
+            if deletedIDs[profile.id] != nil {
+                deleteAgain.append(profile.id)
+                if deleting.contains(profile.id), let mine = local[profile.id] { merged.append(mine) } else { forget(profile.id) }
+                continue
+            }
             missingOnce.remove(profile.id)
             guard let mine = local[profile.id] else {
                 merged.append(profile)
@@ -135,8 +136,14 @@ public final class Profiles {
         for profile in all where !remoteIDs.contains(profile.id) {
             let id = profile.id
             if deletedIDs[id] != nil {
-                // Being deleted here: `delete` takes it out.
+                // Being deleted here: `delete` takes it out. A delete the app didn't finish (put.io no longer has
+                // the profile, and the user meant it gone): forgotten here.
+                if deleting.contains(id) { merged.append(profile) } else { forget(id) }
+            } else if profile.isMain {
+                // Never dropped for being missing (a renamed folder lists nothing): sent again.
+                missingOnce.remove(id)
                 merged.append(profile)
+                unsent.append(profile)
             } else if savedAt[id] != savedBefore[id] {
                 // Saved while put.io was being read: the listing is older than the save.
                 merged.append(profile)
@@ -157,10 +164,20 @@ public final class Profiles {
         }
         all = Self.sorted(merged)
         if let activeID, !all.contains(where: { $0.id == activeID }) { self.activeID = nil }
+        // An owed photo change is sent only while this device's picture still wins the merge; a newer one set on
+        // another device meanwhile wins instead, and `fetchPhotos` brings it here.
+        for id in photoUnsent where local[id]?.picture.photoAt != all.first(where: { $0.id == id })?.picture.photoAt {
+            photoUnsent.remove(id)
+        }
         saveLocal()
 
         for id in deleteAgain { try? await store.delete(profileID: id) }
         guard generation == self.generation else { return false }
+        // Photos before the profiles, so a profile isn't sent pointing to a photo put.io doesn't have.
+        for id in photoUnsent.sorted() {
+            await sendPhoto(of: id, store: store, generation: generation)
+            guard generation == self.generation else { return false }
+        }
         for profile in unsent where !photoUnsent.contains(profile.id) {
             await upload(profile, store: store, generation: generation)
             guard generation == self.generation else { return false }
@@ -186,10 +203,10 @@ public final class Profiles {
         // Kept before the upload, so a refresh meanwhile merges into it rather than being overwritten after.
         keep(saving)
         let generation = generation
-        if photoUnsent.contains(saving.id) {
-            // Not sent pointing to a photo put.io doesn't have.
-            guard await sendPhoto(of: saving.id, store: store, generation: generation) else { return }
-        }
+        // A photo change still owed: sending it blind could replace a newer photo from another device, so it waits for
+        // the next refresh (which checks put.io's copy first), and so does the profile (not sent pointing to a photo
+        // put.io doesn't have).
+        guard !photoUnsent.contains(saving.id) else { return }
         if await upload(saving, store: store, generation: generation) { problem = nil }
         if generation == self.generation { saveLocal() }
     }
@@ -252,10 +269,13 @@ public final class Profiles {
 
     /// Removes a profile from put.io, then here (its copy and photo). The main profile can't be deleted.
     public func delete(_ id: String, now: Date = Date()) async {
-        guard let store, let profile = all.first(where: { $0.id == id }), !profile.isMain, deletedIDs[id] == nil else { return }
+        guard let store, let profile = all.first(where: { $0.id == id }), !profile.isMain, !deleting.contains(id) else { return }
         let generation = generation
-        // Marked first: an upload of it that lands meanwhile is undone rather than recorded.
-        deletedIDs[id] = now
+        // Marked first: an upload of it that lands meanwhile is undone rather than recorded. One the app didn't finish
+        // (still listed in `deletedIDs`) can be tried again.
+        deletedIDs[id] = deletedIDs[id] ?? now
+        deleting.insert(id)
+        defer { deleting.remove(id) }
         saveLocal()
         do { try await store.delete(profileID: id) } catch {
             // Left in place: put.io still has it, so it would come back on the next refresh anyway.
@@ -277,6 +297,8 @@ public final class Profiles {
     /// then the profile. A change that can't be sent now is sent by the next `refresh` or save of the profile.
     public func setPhoto(_ jpeg: Data?, for id: String, now: Date = Date()) async {
         guard var profile = all.first(where: { $0.id == id }) else { return }
+        // To the millisecond, as the profile file will carry it, so the cached photo's date matches it.
+        let now = (try? Self.iso8601.parse(now.formatted(Self.iso8601))) ?? now
         profile.picture.photoAt = jpeg == nil ? nil : now
         profile.identityAt = now
         if let jpeg { storePhoto(jpeg, of: id, at: now) } else { removePhoto(of: id) }
@@ -317,14 +339,15 @@ public final class Profiles {
         return true
     }
 
-    /// Fetches the photos whose `photoAt` is newer than the cached one; drops the ones a profile no longer has.
+    /// Fetches the photos whose `photoAt` differs from the cached one; drops the ones a profile no longer has.
     private func fetchPhotos(store: ProfileStore, generation: Int) async {
         for profile in all where !photoUnsent.contains(profile.id) {
             guard let wanted = profile.picture.photoAt else {
                 if photos[profile.id] != nil || photoAt[profile.id] != nil { removePhoto(of: profile.id) }
                 continue
             }
-            if let cached = photoAt[profile.id], cached >= wanted { continue }
+            // Another version than the cached one (newer, or an older one that won the merge) is fetched.
+            if photoAt[profile.id] == wanted { continue }
             // A photo that can't be fetched now is tried again on the next refresh.
             guard let data = try? await store.photo(profileID: profile.id), generation == self.generation,
                   all.contains(where: { $0.id == profile.id }), !photoUnsent.contains(profile.id) else { continue }
