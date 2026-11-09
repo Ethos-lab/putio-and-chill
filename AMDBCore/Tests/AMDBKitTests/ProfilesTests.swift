@@ -894,6 +894,126 @@ struct AppProfilesTests {
         #expect(await mainInPutio(putio) == mainBefore)
     }
 
+    /// With iCloud Keychain on: the pre-profile My List and plays are in the main profile's shared items. Given to a
+    /// new profile, they stay its own: the main profile, applied here later (and at the next launch), shows none of
+    /// them and never writes them into its file, and the shared items are left as they are.
+    @Test func historyGivenToANewProfileStaysTheirs() async throws {
+        let putio = FakePutio()
+        putio.accountUserID = 42
+        let first = makeApp(putio, keychain: InMemoryWatchLogStore())
+        await first.startProfiles(now: Self.now)
+        let mainBefore = try #require(await mainInPutio(putio))
+
+        let keychain = InMemoryWatchLogStore()
+        let defaults = testDefaults()
+        let store = LocalStore(fileURL: nil)
+        let second = makeApp(putio, keychain: keychain, defaults: defaults, store: store)
+        await second.syncWatchLog()
+        let played = Self.now.addingTimeInterval(-3600)
+        second.watchLog.record(WatchLogEntry(fileID: 9, seconds: 300, at: played))
+        await second.myList.toggle(Self.heat)
+        second.library.noteProgress(fileID: 9, seconds: 300, now: played)
+        await second.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(second.hasUnclaimedHistory)
+        let sara = sara(second)
+        await second.profiles.add(sara)
+        #expect(await second.claimHistory(for: sara.id))
+        await second.pickProfile(sara.id)
+        #expect(second.myList.items.map(\.tmdbID) == [7])
+        #expect(second.library.resumeSeconds(fileID: 9) == 300)
+
+        await second.switchProfile(to: mainBefore.id)
+        #expect(second.myList.items.isEmpty)
+        #expect(second.watchLog.entries.isEmpty)
+        #expect(second.library.resumeSeconds(fileID: 9) == 0)
+        await second.myList.sync()
+        await second.syncWatchLog()
+        #expect(second.myList.items.isEmpty)
+        #expect(second.library.resumeSeconds(fileID: 9) == 0)
+        await second.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(60))
+        let main = try #require(await mainInPutio(putio))
+        #expect(main.myList.isEmpty)
+        #expect(main.watch.log.isEmpty)
+        #expect(main.watch.positions[9] == nil)
+        let saved = try #require(await profileInPutio(sara.id, putio))
+        #expect(MyListLog.titles(saved.myList).map(\.tmdbID) == [7])
+        #expect(saved.watch.log.map(\.fileID) == [9])
+        // The shared items aren't edited (another device may be the main profile's).
+        #expect(MyListLog.titles(MyListLog.decode(keychain.read(account: MyListLog.account))).map(\.tmdbID) == [7])
+        #expect(WatchLog.decode(keychain.read(account: "watchlog.42")).map(\.fileID) == [9])
+
+        // The next launch opens as main without an apply: still hidden.
+        let relaunched = makeApp(putio, keychain: keychain, defaults: defaults, store: store)
+        await relaunched.myList.load()
+        await relaunched.syncWatchLog()
+        #expect(relaunched.myList.items.isEmpty)
+        #expect(relaunched.watchLog.entries.isEmpty)
+        // Saved to main later, on any device: it shows.
+        await relaunched.myList.toggle(Self.heat)
+        #expect(relaunched.myList.items.map(\.tmdbID) == [7])
+    }
+
+    /// A start still reading put.io when the history is given away doesn't hold it again (and the pick then doesn't
+    /// put it into main as well).
+    @Test func aStartUnderWayDoesNotHoldTheHistoryAgain() async throws {
+        let putio = FakePutio()
+        let first = makeApp(putio)
+        await first.startProfiles(now: Self.now)
+        let sara = sara(first)
+        await first.profiles.add(sara)
+        let mainBefore = try #require(await mainInPutio(putio))
+
+        let directory = ProfilesTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let defaults = testDefaults()
+        let store = LocalStore(fileURL: nil)
+        let before = makeApp(putio, defaults: defaults, store: store, directory: directory)
+        await before.myList.toggle(Self.heat)
+        await before.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(before.hasUnclaimedHistory)
+
+        putio.listDelay = .milliseconds(500)
+        let app = makeApp(putio, defaults: defaults, store: store, directory: directory)
+        await app.myList.load()
+        #expect(app.hasUnclaimedHistory)
+        let start = Task { await app.startProfiles(now: Self.now.addingTimeInterval(20)) }
+        await Task.yield()
+        #expect(await app.claimHistory(for: sara.id))
+        await start.value
+        #expect(!app.hasUnclaimedHistory)
+        putio.listDelay = .zero
+        await app.pickProfile(sara.id)
+        #expect(app.myList.items.map(\.tmdbID) == [7])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await mainInPutio(putio) == mainBefore)
+    }
+
+    @Test func claimingWithNothingUnclaimedSaysSo() async throws {
+        let app = makeApp()
+        await app.startProfiles(now: Self.now)
+        let main = try #require(app.profiles.all.first)
+        #expect(!(await app.claimHistory(for: main.id)))
+    }
+
+    /// A joining device's first launch: Home's check doesn't send its pre-profile positions while the start decides
+    /// whose they are.
+    @Test func noPositionIsSentWhileTheStartDecides() async throws {
+        let putio = FakePutio()
+        let first = makeApp(putio)
+        await first.startProfiles(now: Self.now)
+        let second = makeApp(putio)
+        await second.myList.toggle(Self.heat)
+        second.library.noteProgress(fileID: 5, seconds: 700)
+        putio.listDelay = .milliseconds(300)
+        let start = Task { await second.startProfiles(now: Self.now.addingTimeInterval(10)) }
+        await Task.yield()
+        await second.refreshContinueWatching()
+        await start.value
+        await second.refreshContinueWatching()
+        #expect(second.hasUnclaimedHistory)
+        #expect(!putio.startFromSets.contains { $0.fileID == 5 })
+    }
+
     /// Two devices that already picked here, the second launching (Apple TV) with its copies of the profiles.
     func launchWithCopies(_ putio: FakePutio, configure: (FakePutio) -> Void) async throws
         -> (app: AppModel, sara: Profile, directory: URL) {

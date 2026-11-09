@@ -10,6 +10,9 @@ public final class MyList {
     public private(set) var items: [SavedTitle] = []
     /// The synced item: `MyListLog.account` for the main profile (and without profiles), "mylist.<profileID>" for another.
     @ObservationIgnored public private(set) var account: String
+    /// Saves and removals not shown (by title id, up to the date given): this device's history given to another
+    /// profile. The synced item keeps them (other devices share it); a later change to the title shows again.
+    @ObservationIgnored public private(set) var hidden: [String: Date] = [:]
     @ObservationIgnored private let store: LocalStore
     @ObservationIgnored private let synced: (any WatchLogStore)?
     @ObservationIgnored private let now: () -> Date
@@ -34,7 +37,17 @@ public final class MyList {
     /// The list as dated changes (the synced log, plus titles here it never heard of): what a profile keeps.
     public func changes() -> [MyListChange] {
         let stored = synced.map { MyListLog.decode($0.read(account: account)) } ?? []
-        return MyListLog.merged(stored, MyListLog.untracked(items, in: stored), now: now())
+        return shown(MyListLog.merged(stored, MyListLog.untracked(items, in: stored), now: now()))
+    }
+
+    /// Hides these changes from here on (`hidden`); the list shows without them at the next `use`, `load` or sync.
+    public func hide(_ changes: [String: Date]) {
+        hidden = changes
+    }
+
+    private func shown(_ log: [MyListChange]) -> [MyListChange] {
+        guard !hidden.isEmpty else { return log }
+        return log.filter { change in hidden[change.title.id].map { change.at > $0 } ?? true }
     }
 
     /// Switches to another person's list (a profile's): its synced item, with `changes` (the profile's copy) merged
@@ -45,9 +58,9 @@ public final class MyList {
             let stored = MyListLog.decode(synced.read(account: account))
             let log = MyListLog.merged(stored, changes, now: now())
             if log != stored, let data = MyListLog.encode(log) { synced.write(data, account: account) }
-            items = MyListLog.titles(log)
+            items = MyListLog.titles(shown(log))
         } else {
-            items = MyListLog.titles(MyListLog.merged(changes, [], now: now()))
+            items = MyListLog.titles(shown(MyListLog.merged(changes, [], now: now())))
         }
         let snapshot = items
         await store.update { $0.myList = snapshot }
@@ -80,7 +93,7 @@ public final class MyList {
         let stored = MyListLog.decode(synced.read(account: account))
         let log = MyListLog.merged(stored, MyListLog.untracked(items, in: stored) + (change.map { [$0] } ?? []), now: now())
         if log != stored, let data = MyListLog.encode(log) { synced.write(data, account: account) }
-        items = MyListLog.titles(log)
+        items = MyListLog.titles(shown(log))
         let snapshot = items
         await store.update { $0.myList = snapshot }
     }

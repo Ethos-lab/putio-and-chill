@@ -179,6 +179,8 @@ public final class AppModel {
     /// account which already had profiles. The first pick gives them to a profile (`claimHistory`); until then they
     /// stay out of put.io and out of every profile.
     public internal(set) var hasUnclaimedHistory = false
+    /// The history was given to a profile this session (`claimHistoryNow`): a start still running doesn't hold it again.
+    @ObservationIgnored var historyClaimed = false
     /// Who's watching? at every launch (Apple TV), not only the first time on the device.
     #if os(tvOS)
     @ObservationIgnored public var asksWhoIsWatchingEveryLaunch = true
@@ -305,6 +307,8 @@ public final class AppModel {
         resetStaleProfileAtLaunch(record: record, account: account)
         // Still nobody's since the last launch: held back from put.io before its profiles start, too.
         if account != nil, appliedProfileID == nil, defaults.bool(forKey: Self.unclaimedHistoryKey) { holdUnclaimedHistory() }
+        // Opening as the main profile (no apply at launch): what this device gave another profile stays out of view.
+        hideGivenHistory(showingMain: appliedIsMain, main: profiles.all.first(where: \.isMain))
     }
 
     /// The sources searched: the file's, without the ones switched off in Settings.
@@ -513,6 +517,9 @@ public final class AppModel {
     func continueWatchingCheck(minInterval: TimeInterval, now: Date) -> Task<Void, Never>? {
         // put.io's steps skip themselves without put.io; Up Next works for every source.
         guard library.isConnected else { return nil }
+        // A device holding no profile yet, while its profiles start: whether what it has is the main profile's (and
+        // its unsent positions go to put.io) or waits for a pick isn't known yet. The start's own check follows.
+        if profilesStart != nil, appliedProfileID == nil { return nil }
         if let running = positionsCheck { return running }
         if let last = lastPositionsCheck, now.timeIntervalSince(last) < minInterval { return nil }
         lastPositionsCheck = now

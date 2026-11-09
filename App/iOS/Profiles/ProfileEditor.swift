@@ -27,6 +27,9 @@ struct ProfileEditor: View {
     @State private var confirmDelete = false
     /// "Start with this device's watch history" (off: it goes into the main profile at the first pick).
     @State private var takesHistory = false
+    /// Added, but the history couldn't be moved to it: Save tries that again (the profile isn't added twice).
+    @State private var addedID: String?
+    @State private var historyProblem: String?
     @FocusState private var nameFocused: Bool
 
     init(profile: Profile?, tookHistory: ((String) -> Void)? = nil) {
@@ -36,7 +39,7 @@ struct ProfileEditor: View {
         _icon = State(initialValue: profile.map { ProfileIcon.named($0.picture.icon) } ?? .popcorn)
     }
 
-    private var nameProblem: String? { app.profiles.nameProblem(name, excluding: profile?.id) }
+    private var nameProblem: String? { app.profiles.nameProblem(name, excluding: profile?.id ?? addedID) }
 
     private var shownPhoto: Data? {
         if photoChanged { return newPhoto }
@@ -179,6 +182,10 @@ struct ProfileEditor: View {
                 .font(.footnote)
                 .foregroundStyle(.white.opacity(0.7))
                 .fixedSize(horizontal: false, vertical: true)
+            if let historyProblem {
+                Text(historyProblem).font(.footnote).foregroundStyle(Theme.poor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(16)
         .glassRounded(16)
@@ -312,6 +319,8 @@ struct ProfileEditor: View {
                 profiles.keep(updated)
                 await profiles.save(updated, now: now)
             }
+        } else if let addedID {
+            id = addedID
         } else {
             let new = Profile(name: trimmed, icon: icon, isMain: false, settings: app.settings.personal, now: now)
             id = new.id
@@ -319,11 +328,16 @@ struct ProfileEditor: View {
             // Refused (six already, added on another device meanwhile): the problem shows here.
             guard profiles.all.contains(where: { $0.id == id }) else { return }
         }
-        if photoChanged { await profiles.setPhoto(newPhoto, for: id, now: now) }
-        let took = profile == nil && takesHistory && app.hasUnclaimedHistory
-        if took { await app.claimHistory(for: id) }
+        if photoChanged, addedID == nil { await profiles.setPhoto(newPhoto, for: id, now: now) }
+        let takes = profile == nil && takesHistory
+        // Picked only once it really has the history; otherwise the editor stays, and Save tries again.
+        if takes, !(await app.claimHistory(for: id)) {
+            addedID = id
+            historyProblem = "Couldn't move this device's history. Try again."
+            return
+        }
         dismiss()
-        if took { tookHistory?(id) }
+        if takes { tookHistory?(id) }
     }
 
     private func delete() async {

@@ -42,6 +42,14 @@ public struct WatchLogEntry: Codable, Sendable, Equatable {
     }
 }
 
+/// One play: its file and when.
+public struct WatchLogKey: Codable, Sendable, Hashable {
+    public var fileID: Int64
+    public var at: Date
+    public init(fileID: Int64, at: Date) { self.fileID = fileID; self.at = at }
+    public init(_ entry: WatchLogEntry) { self.init(fileID: entry.fileID, at: entry.at) }
+}
+
 public enum WatchLog {
     /// Plays kept: enough for Continue Watching, small enough for one Keychain item.
     public static let limit = 40
@@ -97,8 +105,15 @@ public final class InMemoryWatchLogStore: WatchLogStore, @unchecked Sendable {
 public final class WatchLogSync {
     private let store: (any WatchLogStore)?
     public let deviceName: String
-    /// Merged log, newest first.
-    public private(set) var entries: [WatchLogEntry] = []
+    /// Merged log, newest first, as the item has it (written back whole).
+    private var merged: [WatchLogEntry] = []
+    /// Plays not shown: this device's history given to another profile (`AppModel.claimHistory`). The item keeps
+    /// them (other devices share it).
+    public private(set) var hidden: Set<WatchLogKey> = []
+    /// The log, newest first, without the hidden plays.
+    public var entries: [WatchLogEntry] {
+        hidden.isEmpty ? merged : merged.filter { !hidden.contains(WatchLogKey($0)) }
+    }
     /// The put.io account's item; nil until the account is known (plays wait in `entries` meanwhile).
     public private(set) var account: String?
     private var unsaved = false
@@ -115,7 +130,7 @@ public final class WatchLogSync {
     public func use(account: String?) {
         guard account != self.account else { return }
         // Plays recorded before the account was known belong to it; another account's never carry over.
-        if self.account != nil || account == nil { entries = []; unsaved = false }
+        if self.account != nil || account == nil { merged = []; unsaved = false }
         self.account = account
         if unsaved { sync() }
     }
@@ -127,12 +142,16 @@ public final class WatchLogSync {
         return entries
     }
 
+    public func hide(_ keys: Set<WatchLogKey>) {
+        hidden = keys
+    }
+
     /// A play on this device (playback paused or stopped, the app left, the video ended).
     public func record(_ entry: WatchLogEntry) {
         guard store != nil else { return }
         var entry = entry
         entry.device = entry.device ?? deviceName
-        entries = WatchLog.merged(entries, [entry])
+        merged = WatchLog.merged(merged, [entry])
         unsaved = true
         sync()
     }
@@ -146,8 +165,8 @@ public final class WatchLogSync {
     private func sync() {
         guard let store, let account else { return }
         let stored = WatchLog.decode(store.read(account: account))
-        entries = WatchLog.merged(entries, stored)
-        if entries != stored, let data = WatchLog.encode(entries) { store.write(data, account: account) }
+        merged = WatchLog.merged(merged, stored)
+        if merged != stored, let data = WatchLog.encode(merged) { store.write(data, account: account) }
         unsaved = false
     }
 }

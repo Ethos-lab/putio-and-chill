@@ -31,13 +31,12 @@ struct TVRootView: View {
     /// A Top Shelf link that came while Who's watching? was up: opened after the pick.
     @State private var parkedLink: DeepLink?
 
-    /// Who's watching? at launch, over the tabs (which keep loading behind it). Before put.io's profiles are read
+    /// Who's watching? at launch, over the tabs (which keep loading behind it); links wait for the pick while it's up
+    /// (the sidebar's Switch Profile page is a page like any other: links open over it). Before put.io's profiles are read
     /// `needsPicker` goes by this TV's copies: the picker is up at once, rather than Home for a moment and Top Shelf
     /// links opening as whoever watched last.
     private var launchPicker: Bool { router.picking || app.needsPicker }
 
-    /// Who's watching? is up at launch (the sidebar's Switch Profile page is a page like any other: links open over it).
-    private var pickerUp: Bool { launchPicker || app.needsPicker }
 
     private var showsWelcome: Bool {
         if Self.signedInAtLaunch == nil { Self.signedInAtLaunch = app.isSignedIn }
@@ -92,7 +91,7 @@ struct TVRootView: View {
                     if router.tab == .profiles { router.tab = .home }
                 }
                 // Links that came while Who's watching? was up open once a profile is picked.
-                .onChange(of: pickerUp) { _, up in
+                .onChange(of: launchPicker) { _, up in
                     if !up, let link = parkedLink {
                         parkedLink = nil
                         Task { await open(link) }
@@ -337,13 +336,13 @@ struct TVRootView: View {
     private func open(_ link: DeepLink?) async {
         guard let link, app.isSignedIn else { return }
         // Nothing opens over Who's watching?: a video would play as whoever was applied. The link waits for the pick.
-        guard !pickerUp else {
+        guard !launchPicker else {
             parkedLink = link
             return
         }
         if app.library.entries.isEmpty { await app.library.loadCached() }
         // Up meanwhile (profiles started while the library was read).
-        guard !pickerUp else {
+        guard !launchPicker else {
             parkedLink = link
             return
         }

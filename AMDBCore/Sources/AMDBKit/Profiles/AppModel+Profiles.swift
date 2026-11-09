@@ -35,6 +35,8 @@ extension AppModel {
     static let applyPendingKey = "amdb.profile.applyPending"
     /// Set while this device's history waits for its first pick (`hasUnclaimedHistory`), so a relaunch keeps it aside.
     static let unclaimedHistoryKey = "amdb.profile.unclaimedHistory"
+    /// Per account (`.<account>`): what this device gave another profile (`GivenHistory`).
+    static let givenHistoryKey = "amdb.profile.givenHistory"
 
     /// "Who's watching?" should show: on Apple TV until a profile is picked this launch; on iPhone, iPad and Mac until
     /// one was ever picked on this device. Also with one profile (a second person is invited to add theirs), and when
@@ -117,9 +119,13 @@ extension AppModel {
     /// followed shows, subtitle choices; a new profile also the settings, searches and IMDb link (the main profile
     /// keeps its own, as when a device joined before). Taken by the main profile, positions put.io wasn't sent yet
     /// are still sent; taken by another, they're its own and never go to put.io, and main stays as put.io has it.
-    public func claimHistory(for profileID: String, now: Date = Date()) async {
-        guard let kept = await claimHistoryNow(for: profileID, now: now) else { return }
+    /// False when there was nothing to give, or it couldn't be taken now (the history stays unclaimed). Kept here
+    /// when put.io can't be reached (sent with the next save).
+    @discardableResult
+    public func claimHistory(for profileID: String, now: Date = Date()) async -> Bool {
+        guard let kept = await claimHistoryNow(for: profileID, now: now) else { return false }
         await profiles.save(kept, now: now)
+        return true
     }
 
     /// The claim, kept in the local copy (nil: nothing to claim, or a profile was being applied meanwhile).
@@ -139,6 +145,8 @@ extension AppModel {
         let kept = latest == target ? captured : Profiles.asSaved(Profile.merged(latest, captured, now: now))
         profiles.keep(kept)
         releaseUnclaimedHistory()
+        historyClaimed = true
+        if !kept.isMain { keepGivenHistory() }
         if kept.isMain {
             // As before profiles: the positions put.io wasn't sent yet are sent.
             library.holdSharedWatchState(false)
@@ -183,6 +191,50 @@ extension AppModel {
         userDefaults.removeObject(forKey: Self.unclaimedHistoryKey)
     }
 
+    // MARK: - History given to another profile
+
+    /// The pre-profile My List and plays live in iCloud Keychain items that are the main profile's (`mylist`,
+    /// `watchlog.<account>`), shared with the user's other devices, so they're never edited. What this device gave
+    /// another profile is remembered here instead, and hidden while the main profile is the app's, unless main's own
+    /// file has it; so it never comes back to main on this device, nor goes into main's file from here.
+    struct GivenHistory: Codable {
+        /// My List changes by title id, up to the date given.
+        var myList: [String: Date] = [:]
+        var log: Set<WatchLogKey> = []
+    }
+
+    func givenHistory(account: String?) -> GivenHistory? {
+        guard let account, let data = userDefaults.data(forKey: "\(Self.givenHistoryKey).\(account)") else { return nil }
+        return try? JSONDecoder().decode(GivenHistory.self, from: data)
+    }
+
+    /// Adds what the app has now (the history just given) to the record.
+    private func keepGivenHistory() {
+        guard let account = profilesAccountKey else { return }
+        var given = givenHistory(account: account) ?? GivenHistory()
+        for change in myList.changes() {
+            given.myList[change.title.id] = max(given.myList[change.title.id] ?? .distantPast, change.at)
+        }
+        given.log.formUnion(watchLog.entries.map(WatchLogKey.init))
+        guard let data = try? JSONEncoder().encode(given) else { return }
+        userDefaults.set(data, forKey: "\(Self.givenHistoryKey).\(account)")
+    }
+
+    /// While the main profile is the app's (`showingMain`), the history given away is hidden, except what `main`'s
+    /// own file has; another profile's own items hide nothing.
+    func hideGivenHistory(showingMain: Bool, main: Profile?) {
+        guard showingMain, let given = givenHistory(account: profilesAccountKey) else {
+            watchLog.hide([])
+            myList.hide([:])
+            return
+        }
+        let ownLog = Set((main?.watch.log ?? []).map(WatchLogKey.init))
+        var ownList: [String: Date] = [:]
+        for change in main?.myList ?? [] { ownList[change.title.id] = max(ownList[change.title.id] ?? .distantPast, change.at) }
+        watchLog.hide(given.log.subtracting(ownLog))
+        myList.hide(given.myList.filter { id, at in (ownList[id] ?? .distantPast) < at })
+    }
+
     /// Watch state or lists of this device's own, worth giving to a profile: positions played here or on the user's
     /// other devices (put.io's alone are the main profile's anyway), recent plays, My List, followed shows.
     func deviceHasHistory() async -> Bool {
@@ -191,7 +243,8 @@ extension AppModel {
             || !myList.items.isEmpty || !snapshot.myList.isEmpty || !snapshot.followedShows.isEmpty
     }
 
-    /// Waits for `task`, or `limit` at most (the task goes on).
+    /// Waits for `task`, or `limit` at most (the task goes on). The wait on `task` itself can't be cancelled (a
+    /// task's value never is): it lingers until the task ends, then does nothing.
     static func wait(for task: Task<Void, Never>, atMost limit: Duration) async {
         let gate = WaitGate()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -343,6 +396,8 @@ extension AppModel {
         recordApplied()
         // Its own log of recent plays before anything plays. Without the put.io account yet, plays wait in the log
         // and go to this profile's item once `syncWatchLog` knows it.
+        // Before its items are read: the history this device gave another profile isn't main's.
+        hideGivenHistory(showingMain: profile.isMain, main: profile)
         let account = watchLogBase.map { profileWatchLogAccount(base: $0) }
         if watchLog.account != account {
             watchLog.use(account: nil)
@@ -484,8 +539,9 @@ extension AppModel {
                account == profilesAccountGeneration, !captured.sameContent(as: local) {
                 await profiles.save(captured, now: now)
             }
-        } else if appliedProfileID == nil, profiles.rememberedID == nil, !hasUnclaimedHistory, await deviceHasHistory(),
-                  account == profilesAccountGeneration, appliedProfileID == nil {
+        } else if appliedProfileID == nil, profiles.rememberedID == nil, !hasUnclaimedHistory, !historyClaimed,
+                  givenHistory(account: profilesAccountKey) == nil, await deviceHasHistory(),
+                  account == profilesAccountGeneration, appliedProfileID == nil, !hasUnclaimedHistory, !historyClaimed {
             // A device that never had profiles joins: what it has waits for the first pick, which gives it to a
             // profile (`claimHistory`; the main profile when nobody takes it). Until then it's nobody's.
             holdUnclaimedHistory()
@@ -596,6 +652,7 @@ extension AppModel {
         profileSaveLoop = nil
         profilesStarted = false
         profilePicked = false
+        if accountChanged { historyClaimed = false }
         watchLogBase = nil
         profilesAccountKey = tokens.read(.putio).map { Self.profilesAccountKey(token: $0, defaults: userDefaults) }
         profiles.configure(store: putio.map { ProfileStore(putio: $0) }, account: profilesAccountKey)
@@ -615,6 +672,13 @@ extension AppModel {
         let old = profilesAccountKey
         guard learned != old else { return }
         profiles.adopt(account: learned)
+        // What this device gave away, recorded under the key used until now.
+        if let old, let data = userDefaults.data(forKey: "\(Self.givenHistoryKey).\(old)") {
+            if userDefaults.data(forKey: "\(Self.givenHistoryKey).\(learned)") == nil {
+                userDefaults.set(data, forKey: "\(Self.givenHistoryKey).\(learned)")
+            }
+            userDefaults.removeObject(forKey: "\(Self.givenHistoryKey).\(old)")
+        }
         profilesAccountKey = learned
         let record = Self.appliedRecord(in: userDefaults)
         if let record, record.account == old {
