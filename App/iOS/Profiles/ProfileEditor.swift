@@ -4,9 +4,11 @@ import PhotosUI
 import SwiftUI
 
 /// Adds a profile (`profile` nil) or edits one: its name, and its picture (a photo, or one of the icons). Save writes
-/// it to put.io at once.
+/// it to put.io at once. A new profile can start with this device's watch history while no profile has it yet.
 struct ProfileEditor: View {
     let profile: Profile?
+    /// A new profile took this device's history (`AppModel.claimHistory`): whoever added it is the one watching.
+    var tookHistory: ((String) -> Void)?
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
@@ -23,10 +25,13 @@ struct ProfileEditor: View {
     @State private var nameEdited = false
     @State private var saving = false
     @State private var confirmDelete = false
+    /// "Start with this device's watch history" (off: it goes into the main profile at the first pick).
+    @State private var takesHistory = false
     @FocusState private var nameFocused: Bool
 
-    init(profile: Profile?) {
+    init(profile: Profile?, tookHistory: ((String) -> Void)? = nil) {
         self.profile = profile
+        self.tookHistory = tookHistory
         _name = State(initialValue: profile?.name ?? "")
         _icon = State(initialValue: profile.map { ProfileIcon.named($0.picture.icon) } ?? .popcorn)
     }
@@ -45,6 +50,7 @@ struct ProfileEditor: View {
                 VStack(spacing: 30) {
                     pictureHeader
                     nameField
+                    if profile == nil, app.hasUnclaimedHistory { historySwitch }
                     iconGrid
                     if let profile, !profile.isMain { deleteButton }
                     if let problem = app.profiles.problem {
@@ -161,6 +167,32 @@ struct ProfileEditor: View {
             }
         }
         .onChange(of: name) { _, _ in nameEdited = true }
+    }
+
+    private var historySwitch: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Start with this device's watch history", isOn: $takesHistory)
+                .font(.subheadline.weight(.semibold))
+                .tint(Theme.good)
+                .accessibilityIdentifier("profile-take-history")
+            Text("Continue Watching, watched marks and My List from this \(Self.deviceName) go to this profile instead of \(mainName).")
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.7))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .glassRounded(16)
+    }
+
+    private var mainName: String { app.profiles.all.first(where: \.isMain)?.name ?? "the main profile" }
+
+    static var deviceName: String {
+        #if targetEnvironment(macCatalyst)
+        return "Mac"
+        #else
+        if ProcessInfo.processInfo.isiOSAppOnMac { return "Mac" }
+        return UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        #endif
     }
 
     private var iconGrid: some View {
@@ -288,7 +320,10 @@ struct ProfileEditor: View {
             guard profiles.all.contains(where: { $0.id == id }) else { return }
         }
         if photoChanged { await profiles.setPhoto(newPhoto, for: id, now: now) }
+        let took = profile == nil && takesHistory && app.hasUnclaimedHistory
+        if took { await app.claimHistory(for: id) }
         dismiss()
+        if took { tookHistory?(id) }
     }
 
     private func delete() async {
@@ -298,14 +333,11 @@ struct ProfileEditor: View {
         let wasActive = app.profiles.activeID == profile.id
         // Its video's last save goes into it (about to be gone), not into the profile switched to next.
         if wasActive { await PlayerCoordinator.endBeforeProfileSwitch() }
-        await app.profiles.delete(profile.id)
-        // Still there: put.io couldn't be reached (the problem shows here).
-        guard !app.profiles.all.contains(where: { $0.id == profile.id }) else { return }
-        // Deleted the profile in use: the app goes on as the main profile rather than as nobody.
-        if wasActive, let main = app.profiles.all.first(where: \.isMain) {
-            await app.switchProfile(to: main.id)
-            await EpisodeAlertScheduler.reschedule(app)
-        }
+        // The profile the app holds (in use, or held at launch before the pick) gives way to the main one, never
+        // left as the app's state; at launch Who's watching? goes on asking. False: put.io couldn't be reached (the
+        // problem shows here).
+        guard await app.deleteProfile(profile.id) else { return }
+        if wasActive { await EpisodeAlertScheduler.reschedule(app) }
         dismiss()
     }
 }

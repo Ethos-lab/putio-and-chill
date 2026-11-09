@@ -603,7 +603,9 @@ struct AppProfilesTests {
         #expect(MyListLog.titles(main.myList).map(\.tmdbID) == [7])
         #expect(MyListLog.titles(main.followed).map(\.tmdbID) == [95396])
         #expect(main.settings.audioLanguage == "de")
-        #expect(!app.needsPicker)
+        // Asked once on this device, also with one profile; the device's data was main's anyway.
+        #expect(app.needsPicker)
+        #expect(!app.hasUnclaimedHistory)
         // Nothing changed on the device…
         #expect(app.myList.items.map(\.tmdbID) == [7])
         #expect(app.library.resumeSeconds(fileID: 5) == 700)
@@ -692,26 +694,290 @@ struct AppProfilesTests {
         #expect(!app.needsPicker)
     }
 
-    /// iPhone, iPad and Mac: a device that never picked a profile asks, and works as the main profile meanwhile.
-    /// What it had before profiles joins the main profile.
-    @Test func aNewDeviceAsksWhoIsWatching() async throws {
+    // MARK: Who's watching? with one profile; this device's history
+
+    /// Waits a little for what the app does without waiting (an upload after a switch).
+    func eventually(_ condition: () async -> Bool) async -> Bool {
+        for _ in 0..<300 {
+            if await condition() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    /// The main profile as put.io has it (read as another device would).
+    func mainInPutio(_ putio: FakePutio) async -> Profile? {
+        let there = ProfilesTests.device(putio)
+        guard await there.refresh(now: Self.now) else { return nil }
+        return there.all.first { $0.isMain }
+    }
+
+    func profileInPutio(_ id: String, _ putio: FakePutio) async -> Profile? {
+        let there = ProfilesTests.device(putio)
+        guard await there.refresh(now: Self.now) else { return nil }
+        return there.all.first { $0.id == id }
+    }
+
+    /// A second device of an account that already has profiles, with its own My List and a position put.io wasn't
+    /// sent yet (from before profiles), once its profiles have started.
+    func joiningDevice(_ putio: FakePutio, defaults: UserDefaults = testDefaults()) async -> AppModel {
+        let app = makeApp(putio, defaults: defaults)
+        await app.myList.toggle(Self.heat)
+        app.library.noteProgress(fileID: 5, seconds: 700)
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        return app
+    }
+
+    /// iPhone, iPad and Mac ask the first time on each device, also with one profile, then remember the pick.
+    @Test func oneProfileAsksTheFirstTimeOnADevice() async throws {
+        let putio = FakePutio()
+        let defaults = testDefaults()
+        let app = makeApp(putio, defaults: defaults)
+        await app.startProfiles(now: Self.now)
+        #expect(app.profiles.all.count == 1)
+        #expect(app.needsPicker)
+        #expect(!app.hasUnclaimedHistory)
+
+        // Not picked yet: asked again.
+        let again = makeApp(putio, defaults: defaults)
+        await again.startProfiles(now: Self.now.addingTimeInterval(5))
+        #expect(again.needsPicker)
+        let main = try #require(again.profiles.all.first)
+        await again.pickProfile(main.id)
+        #expect(!again.needsPicker)
+
+        let relaunched = makeApp(putio, defaults: defaults)
+        #expect(!relaunched.needsPicker)
+        await relaunched.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(!relaunched.needsPicker)
+        #expect(relaunched.profiles.active?.id == main.id)
+    }
+
+    /// Apple TV asks at every launch, also with one profile.
+    @Test func appleTVAsksEveryLaunchWithOneProfile() async throws {
+        let putio = FakePutio()
+        let defaults = testDefaults()
+        let app = makeApp(putio, defaults: defaults)
+        app.asksWhoIsWatchingEveryLaunch = true
+        await app.startProfiles(now: Self.now)
+        #expect(app.needsPicker)
+        let main = try #require(app.profiles.all.first)
+        await app.pickProfile(main.id)
+        #expect(!app.needsPicker)
+
+        let relaunched = makeApp(putio, defaults: defaults)
+        relaunched.asksWhoIsWatchingEveryLaunch = true
+        await relaunched.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(relaunched.needsPicker)
+    }
+
+    /// A device joining an account that has profiles: what it had is nobody's until the first pick, and goes into the
+    /// main profile when main is picked, its unsent positions still sent to put.io.
+    @Test func aJoiningDevicesHistoryGoesIntoMainWhenMainIsPicked() async throws {
+        let putio = FakePutio()
+        let first = makeApp(putio)
+        await first.startProfiles(now: Self.now)
+        let mainBefore = try #require(await mainInPutio(putio))
+
+        let second = await joiningDevice(putio)
+        #expect(second.hasUnclaimedHistory)
+        #expect(second.needsPicker)
+        // Nothing goes anywhere before the pick.
+        await second.refreshContinueWatching()
+        await second.saveActiveProfileIfChanged()
+        #expect(!putio.startFromSets.contains { $0.fileID == 5 })
+        #expect(await mainInPutio(putio) == mainBefore)
+
+        await second.pickProfile(mainBefore.id)
+        #expect(!second.hasUnclaimedHistory)
+        #expect(!second.needsPicker)
+        #expect(second.myList.items.map(\.tmdbID) == [7])
+        #expect(second.library.resumeSeconds(fileID: 5) == 700)
+        await second.refreshContinueWatching()
+        #expect(putio.startFromSets.contains { $0.fileID == 5 && $0.seconds == 700 })
+        #expect(await eventually {
+            guard let main = await mainInPutio(putio) else { return false }
+            return MyListLog.titles(main.myList).map(\.tmdbID) == [7] && main.watch.positions[5]?.seconds == 700
+        })
+    }
+
+    /// Picking another profile without taking the history: it goes into the main profile, as before profiles.
+    @Test func pickingAnotherProfileLeavesThisDevicesHistoryInMain() async throws {
         let putio = FakePutio()
         let first = makeApp(putio)
         await first.startProfiles(now: Self.now)
         let sara = sara(first)
         await first.profiles.add(sara)
 
-        let second = makeApp(putio)
-        await second.myList.toggle(Self.heat)
-        await second.startProfiles(now: Self.now.addingTimeInterval(10))
-        #expect(second.needsPicker)
-        #expect(second.profiles.active?.isMain == true)
-        let main = try #require(second.profiles.active)
-        #expect(MyListLog.titles(main.myList).map(\.tmdbID) == [7])
-        await second.switchProfile(to: sara.id)
-        #expect(!second.needsPicker)
+        let second = await joiningDevice(putio)
+        #expect(second.hasUnclaimedHistory)
+        await second.pickProfile(sara.id)
+        #expect(!second.hasUnclaimedHistory)
         #expect(second.profiles.active?.id == sara.id)
         #expect(second.myList.items.isEmpty)
+        #expect(second.library.resumeSeconds(fileID: 5) == 0)
+        #expect(await eventually { putio.startFromSets.contains { $0.fileID == 5 && $0.seconds == 700 } })
+        #expect(await eventually {
+            guard let main = await mainInPutio(putio) else { return false }
+            return MyListLog.titles(main.myList).map(\.tmdbID) == [7] && main.watch.positions[5]?.seconds == 700
+        })
+        let saved = try #require(await profileInPutio(sara.id, putio))
+        #expect(saved.myList.isEmpty && saved.watch.positions.isEmpty)
+    }
+
+    /// "Start with this device's watch history": the new profile takes it, main stays exactly as put.io has it, and
+    /// nothing of it is sent to put.io.
+    @Test func aNewProfileCanTakeThisDevicesHistory() async throws {
+        let putio = FakePutio()
+        let first = makeApp(putio)
+        await first.startProfiles(now: Self.now)
+        let mainBefore = try #require(await mainInPutio(putio))
+
+        let second = await joiningDevice(putio)
+        let sara = sara(second)
+        await second.profiles.add(sara)
+        await second.claimHistory(for: sara.id)
+        #expect(!second.hasUnclaimedHistory)
+        await second.pickProfile(sara.id)
+        #expect(second.profiles.active?.id == sara.id)
+        #expect(second.myList.items.map(\.tmdbID) == [7])
+        #expect(second.library.resumeSeconds(fileID: 5) == 700)
+        #expect(second.library.pendingPositions.isEmpty)
+        await second.refreshContinueWatching()
+        let saved = try #require(await profileInPutio(sara.id, putio))
+        #expect(MyListLog.titles(saved.myList).map(\.tmdbID) == [7])
+        #expect(saved.watch.positions[5]?.seconds == 700)
+        #expect(await mainInPutio(putio) == mainBefore)
+        #expect(!putio.startFromSets.contains { $0.fileID == 5 })
+
+        // The main profile later: put.io's, without this device's history.
+        await second.switchProfile(to: mainBefore.id)
+        #expect(second.myList.items.isEmpty)
+        #expect(second.library.resumeSeconds(fileID: 5) == 0)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!putio.startFromSets.contains { $0.fileID == 5 })
+    }
+
+    /// Quitting before anyone picked: the history is still nobody's at the next launch, and still this device's.
+    @Test func thisDevicesHistoryWaitsAcrossALaunch() async throws {
+        let putio = LibraryIndexTests.tree()
+        let first = makeApp(putio)
+        await first.startProfiles(now: Self.now)
+        let mainBefore = try #require(await mainInPutio(putio))
+
+        let defaults = testDefaults()
+        let store = LocalStore(fileURL: nil)
+        let cache = LibraryCache(fileURL: nil)
+        let before = makeApp(putio, defaults: defaults, store: store, cache: cache)
+        await before.library.refresh()
+        await before.myList.toggle(Self.heat)
+        before.library.noteProgress(fileID: 11, seconds: 300)
+        await before.library.persist()
+        await before.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(before.hasUnclaimedHistory)
+
+        let app = makeApp(putio, defaults: defaults, store: store, cache: cache)
+        // Held back from put.io before its profiles start, too.
+        #expect(app.hasUnclaimedHistory)
+        #expect(!app.library.followsSharedWatchState)
+        await app.startProfiles(now: Self.now.addingTimeInterval(20))
+        #expect(app.hasUnclaimedHistory)
+        #expect(app.needsPicker)
+        #expect(await mainInPutio(putio) == mainBefore)
+        await app.myList.load()
+        let sara = sara(app)
+        await app.profiles.add(sara)
+        await app.claimHistory(for: sara.id)
+        let saved = try #require(await profileInPutio(sara.id, putio))
+        #expect(MyListLog.titles(saved.myList).map(\.tmdbID) == [7])
+        #expect(saved.watch.positions[11]?.seconds == 300)
+        #expect(await mainInPutio(putio) == mainBefore)
+    }
+
+    /// Two devices that already picked here, the second launching (Apple TV) with its copies of the profiles.
+    func launchWithCopies(_ putio: FakePutio, configure: (FakePutio) -> Void) async throws
+        -> (app: AppModel, sara: Profile, directory: URL) {
+        let directory = ProfilesTests.temporaryDirectory()
+        let defaults = testDefaults()
+        let before = makeApp(putio, defaults: defaults, directory: directory)
+        before.asksWhoIsWatchingEveryLaunch = true
+        await before.startProfiles(now: Self.now)
+        let main = try #require(before.profiles.all.first)
+        await before.pickProfile(main.id)
+        let sara = sara(before)
+        await before.profiles.add(sara)
+
+        configure(putio)
+        let app = makeApp(putio, defaults: defaults, directory: directory)
+        app.asksWhoIsWatchingEveryLaunch = true
+        return (app, sara, directory)
+    }
+
+    /// Apple TV: a pick made while put.io is slow goes ahead from this TV's copies after a short wait, and the start,
+    /// when it finishes, keeps it (it doesn't ask again or apply another profile).
+    @Test func aPickWhilePutioIsSlowIsKept() async throws {
+        let putio = FakePutio()
+        let (app, sara, directory) = try await launchWithCopies(putio) { $0.listDelay = .seconds(2) }
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // From this TV's copies, before put.io answers.
+        #expect(app.needsPicker)
+        let start = Task { await app.startProfiles(now: Self.now.addingTimeInterval(10)) }
+        await Task.yield()
+        let took = await ContinuousClock().measure { await app.pickProfile(sara.id, wait: .milliseconds(100)) }
+        #expect(took < .seconds(1))
+        #expect(app.profiles.active?.id == sara.id)
+        #expect(app.settings.audioLanguage == "fr")
+        #expect(!app.needsPicker)
+        await start.value
+        #expect(app.profiles.active?.id == sara.id)
+        #expect(app.settings.audioLanguage == "fr")
+        #expect(!app.needsPicker)
+    }
+
+    @Test func aPickWorksOfflineFromThisDevicesCopies() async throws {
+        let putio = FakePutio()
+        let (app, sara, directory) = try await launchWithCopies(putio) { $0.failsListing = true }
+        defer { try? FileManager.default.removeItem(at: directory) }
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(app.needsPicker)
+        await app.pickProfile(sara.id)
+        #expect(app.profiles.active?.id == sara.id)
+        #expect(app.settings.audioLanguage == "fr")
+        #expect(!app.needsPicker)
+    }
+
+    /// At launch the profile the app still holds is deleted from Who's watching?: the app gives up its state for the
+    /// main profile's, and goes on asking. Later (picked), deleting the one in use switches to main.
+    @Test func deletingTheProfileTheAppHoldsFallsBackToMain() async throws {
+        let putio = FakePutio()
+        let defaults = testDefaults()
+        let before = makeApp(putio, defaults: defaults)
+        before.asksWhoIsWatchingEveryLaunch = true
+        await before.startProfiles(now: Self.now)
+        let sara = sara(before)
+        await before.profiles.add(sara)
+        await before.pickProfile(sara.id)
+        await before.myList.toggle(Self.heat)
+        await before.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(1))
+
+        let app = makeApp(putio, defaults: defaults)
+        app.asksWhoIsWatchingEveryLaunch = true
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(app.settings.audioLanguage == "fr")
+        #expect(await app.deleteProfile(sara.id))
+        #expect(app.profiles.all.count == 1)
+        #expect(app.needsPicker)
+        #expect(app.settings.audioLanguage != "fr")
+        #expect(app.library.followsSharedWatchState)
+        #expect(app.myList.items.isEmpty)
+
+        var other = Profile(name: "Sam", icon: .moon, isMain: false, settings: app.settings.personal, now: Self.now)
+        other.settings.audioLanguage = "es"
+        await app.profiles.add(other)
+        await app.pickProfile(other.id)
+        #expect(await app.deleteProfile(other.id))
+        #expect(app.profiles.active?.isMain == true)
+        #expect(!app.needsPicker)
     }
 
     // MARK: Leaks at sign-out, launch and account change

@@ -26,18 +26,15 @@ struct TVRootView: View {
     /// Whether a library was there when the app started: a TV that had one before this version never sees the welcome.
     @MainActor private static var signedInAtLaunch: Bool?
 
-    /// Until this launch's profiles have started (put.io read): a TV that had 2+ profiles shows Who's watching? from
-    /// its own copies at once, rather than Home for a moment and Top Shelf links opening as whoever watched last.
-    @State private var awaitingProfiles = true
     /// A profile was picked in the launch picker and the switch is under way.
     @State private var switchingHere = false
     /// A Top Shelf link that came while Who's watching? was up: opened after the pick.
     @State private var parkedLink: DeepLink?
 
-    /// Who's watching? at launch, over the tabs (which keep loading behind it).
-    private var launchPicker: Bool {
-        router.picking || (awaitingProfiles && app.profiles.isEnabled && app.profiles.all.count > 1)
-    }
+    /// Who's watching? at launch, over the tabs (which keep loading behind it). Before put.io's profiles are read
+    /// `needsPicker` goes by this TV's copies: the picker is up at once, rather than Home for a moment and Top Shelf
+    /// links opening as whoever watched last.
+    private var launchPicker: Bool { router.picking || app.needsPicker }
 
     /// Who's watching? is up at launch (the sidebar's Switch Profile page is a page like any other: links open over it).
     private var pickerUp: Bool { launchPicker || app.needsPicker }
@@ -427,11 +424,9 @@ struct TVRootView: View {
         await app.library.loadCached()
         TVTopShelfPublisher.publish(app.library)
         Task {
-            // The profile first (its positions and lists; with 2+ profiles "Who's watching?" picks it), then
-            // positions saved on other devices since last time, without waiting for a library update.
+            // The profiles first ("Who's watching?" picks one), then positions saved on other devices since last
+            // time, without waiting for a library update.
             await app.startProfiles()
-            // Read (or put.io unreachable): from here only the app asking shows Who's watching? at launch.
-            awaitingProfiles = false
             await app.refreshContinueWatching(minInterval: 30)
         }
         await app.myList.load()

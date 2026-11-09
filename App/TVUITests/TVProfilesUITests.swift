@@ -97,6 +97,25 @@ final class TVProfilesUITests: XCTestCase {
         shot("tv-profiles-6-home-as-kids")
     }
 
+    /// With one profile Apple TV still asks at launch (a second person is invited to add theirs): the profile and
+    /// Add Profile; picking it goes in.
+    func testAsksWithOneProfile() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoWhoIsWatching", "-demoScreen", "library"]
+        app.launch()
+        let title = app.staticTexts["Who's watching?"]
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "asks at launch with one profile")
+        XCTAssertTrue(app.descendants(matching: .any)["profile-add"].exists, "Add Profile beside it")
+        sleep(2)
+        press(.right)
+        XCTAssertEqual(focusedLabel(app), "Add Profile")
+        press(.left)
+        XCTAssertNotNil(focusedLabel(app))
+        shot("tv-profiles-0-one-profile")
+        press(.select)
+        XCTAssertTrue(title.waitForNonExistence(timeout: 15), "picked: the app")
+    }
+
     /// The editor of a profile other than main: the name, the twelve icons, Save, Cancel and Delete.
     func testEditor() {
         let app = XCUIApplication()

@@ -259,10 +259,11 @@ public final class Profiles {
     }
 
     /// Makes `id` this device's profile; remembered per put.io account so another account doesn't inherit it.
-    public func setActive(_ id: String?) {
+    /// `remember: false`: in use without being picked (Who's watching? still asks at the next launch).
+    public func setActive(_ id: String?, remember: Bool = true) {
         guard id == nil || all.contains(where: { $0.id == id }) else { return }
         activeID = id
-        guard let key = activeKey else { return }
+        guard remember, let key = activeKey else { return }
         if let id { defaults.set(id, forKey: key) } else { defaults.removeObject(forKey: key) }
     }
 

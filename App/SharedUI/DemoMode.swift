@@ -4,8 +4,10 @@ import Foundation
 
 /// `-demo` swaps in fake services so every screen can be exercised without credentials.
 /// `-demoScreen title|title-resume|show|versions|search|library|movies|player|profiles` opens a screen at launch
-/// (Apple TV also `profile-edit`). `-demoProfiles`: the demo put.io holds three profiles (on Apple TV, Who's watching?
-/// at launch).
+/// (also `profile-add`; Apple TV also `profile-edit`). `-demoProfiles`: the demo put.io holds three profiles (on Apple TV,
+/// Who's watching? at launch). `-demoWhoIsWatching`: Who's watching? with the demo's one profile too (without it the
+/// demo opens straight into the app). `-demoUnclaimedHistory`: this device's history waits for a profile, so Add
+/// Profile offers "Start with this device's watch history".
 enum DemoMode {
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }
 
@@ -51,6 +53,8 @@ enum DemoMode {
     }
 
     static var hasProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoProfiles") }
+    static var asksWithOneProfile: Bool { ProcessInfo.processInfo.arguments.contains("-demoWhoIsWatching") }
+    static var hasUnclaimedHistory: Bool { ProcessInfo.processInfo.arguments.contains("-demoUnclaimedHistory") }
 
     @MainActor static func makeModel() -> AppModel {
         let putio = DemoPutio()
@@ -85,6 +89,8 @@ enum DemoMode {
                              profilesDirectory: nil)
         // The demo put.io has no AMDB folder anyway; never move anything in it.
         model.mergesOldFolders = false
+        model.asksWithOneProfile = hasProfiles || asksWithOneProfile || hasUnclaimedHistory
+        if hasUnclaimedHistory { model.showsUnclaimedHistoryForDemo() }
         // One finished and one running download, so the Downloads screens have something to show.
         Task {
             await model.downloads.upsert(DownloadRecord(fileID: 2, title: "Severance", posterPath: nil, tmdbID: 95396, kind: .tv,

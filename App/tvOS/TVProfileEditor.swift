@@ -3,10 +3,11 @@ import SwiftUI
 
 /// Adds a profile (`profile` nil) or edits one on Apple TV: its name and one of the icons. A photo chosen on another
 /// device shows (there's no photo picking on TV); picking an icon replaces it, as on iPhone. Save writes it to put.io
-/// at once. `appAsks`: opened from Who's watching? at launch, before anyone was picked.
+/// at once. A new profile can start with this TV's watch history while no profile has it yet.
 struct TVProfileEditor: View {
     let profile: Profile?
-    var appAsks = false
+    /// A new profile took this TV's history (`AppModel.claimHistory`): whoever added it is the one watching.
+    var tookHistory: ((String) -> Void)?
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
@@ -17,15 +18,17 @@ struct TVProfileEditor: View {
     @State private var nameEdited = false
     @State private var saving = false
     @State private var confirmDelete = false
+    /// "Start with this device's watch history" (off: it goes into the main profile at the first pick).
+    @State private var takesHistory = false
     @FocusState private var focus: Field?
 
     private enum Field: Hashable { case name, icon(ProfileIcon), save }
 
     private static let iconSize: CGFloat = 120
 
-    init(profile: Profile?, appAsks: Bool = false) {
+    init(profile: Profile?, tookHistory: ((String) -> Void)? = nil) {
         self.profile = profile
-        self.appAsks = appAsks
+        self.tookHistory = tookHistory
         _name = State(initialValue: profile?.name ?? "")
         _icon = State(initialValue: profile.map { ProfileIcon.named($0.picture.icon) } ?? .popcorn)
     }
@@ -37,8 +40,10 @@ struct TVProfileEditor: View {
         return app.profiles.photos[profile.id]
     }
 
+    private var offersHistory: Bool { profile == nil && app.hasUnclaimedHistory }
+
     var body: some View {
-        VStack(spacing: 56) {
+        VStack(spacing: offersHistory ? 40 : 56) {
             Text(profile == nil ? "Add Profile" : "Edit Profile")
                 .font(.system(size: 56, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
@@ -46,12 +51,14 @@ struct TVProfileEditor: View {
                 nameColumn
                 iconGrid
             }
+            if offersHistory { historySwitch }
             buttons
             if let problem = app.profiles.problem {
                 Text(problem).font(.system(size: 26)).foregroundStyle(Theme.poor).multilineTextAlignment(.center)
             }
         }
-        .disabled(saving)
+        // While saving, presses do nothing (each action checks `saving`) rather than everything being disabled:
+        // a disabled Save would drop focus.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             ZStack {
@@ -125,6 +132,7 @@ struct TVProfileEditor: View {
         // A photo is the picture while there is one: no icon is ringed then.
         let selected = choice == icon && shownPhoto == nil
         return Button {
+            guard !saving else { return }
             icon = choice
             if profile?.picture.photoAt != nil { photoRemoved = true }
         } label: {
@@ -139,6 +147,33 @@ struct TVProfileEditor: View {
         .accessibilityIdentifier("profile-icon-\(choice.rawValue)")
     }
 
+    /// A toggle button: On gives this TV's history to the new profile instead of the main one.
+    private var historySwitch: some View {
+        VStack(spacing: 14) {
+            Button {
+                guard !saving else { return }
+                takesHistory.toggle()
+            } label: {
+                HStack(spacing: 18) {
+                    Text("Start with this device's watch history")
+                    Text(takesHistory ? "On" : "Off").fontWeight(.bold)
+                }
+            }
+            .tvPill()
+            .accessibilityValue(takesHistory ? "On" : "Off")
+            .accessibilityIdentifier("profile-take-history")
+            Text("Continue Watching, watched marks and My List from this Apple TV go to this profile instead of \(mainName).")
+                .font(.system(size: 24))
+                .foregroundStyle(TVMetrics.secondaryText)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 1100)
+        }
+        .frame(maxWidth: .infinity)
+        .focusSection()
+    }
+
+    private var mainName: String { app.profiles.all.first(where: \.isMain)?.name ?? "the main profile" }
+
     private var buttons: some View {
         HStack(spacing: 30) {
             Button { Task { await save() } } label: {
@@ -148,11 +183,11 @@ struct TVProfileEditor: View {
             .disabled(nameProblem != nil)
             .focused($focus, equals: .save)
             .accessibilityIdentifier("profile-save")
-            Button("Cancel") { dismiss() }
+            Button("Cancel") { if !saving { dismiss() } }
                 .tvPill()
                 .accessibilityIdentifier("profile-cancel")
             if let profile, !profile.isMain {
-                Button(role: .destructive) { confirmDelete = true } label: {
+                Button(role: .destructive) { if !saving { confirmDelete = true } } label: {
                     Label("Delete Profile", systemImage: "trash")
                 }
                 .tvPill()
@@ -222,22 +257,22 @@ struct TVProfileEditor: View {
             guard profiles.all.contains(where: { $0.id == id }) else { return }
         }
         if photoRemoved { await profiles.setPhoto(nil, for: id, now: now) }
+        let took = profile == nil && takesHistory && app.hasUnclaimedHistory
+        if took { await app.claimHistory(for: id) }
         dismiss()
+        if took { tookHistory?(id) }
     }
 
     private func delete() async {
-        guard let profile else { return }
+        guard let profile, !saving else { return }
         saving = true
         defer { saving = false }
-        // The profile in use, deleted from the picker opened to change it: the app goes on as the main profile rather
-        // than as nobody. At launch nobody is in use yet, so Who's watching? just goes on asking.
-        let switchesToMain = !appAsks && app.profiles.activeID == profile.id
         // The last video's closing save goes into it (about to be gone), not into the main profile.
-        if switchesToMain { await TVPlaybackCoordinator.endBeforeProfileSwitch() }
-        await app.profiles.delete(profile.id)
-        // Still there: put.io couldn't be reached (the problem shows here).
-        guard !app.profiles.all.contains(where: { $0.id == profile.id }) else { return }
-        if switchesToMain, let main = app.profiles.all.first(where: \.isMain) { await app.switchProfile(to: main.id) }
+        if app.profiles.activeID == profile.id { await TVPlaybackCoordinator.endBeforeProfileSwitch() }
+        // The profile the app holds gives way to the main one, never left as the app's state: switched to when it
+        // was in use; at launch (held from last time) only applied, and Who's watching? goes on asking. False:
+        // put.io couldn't be reached (the problem shows here).
+        guard await app.deleteProfile(profile.id) else { return }
         dismiss()
     }
 }

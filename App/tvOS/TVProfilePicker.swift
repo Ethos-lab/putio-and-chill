@@ -46,6 +46,8 @@ struct TVProfilePicker: View {
                 HStack {
                     Button(managing ? "Done" : "Manage Profiles") { setManaging(!managing) }
                         .tvPill()
+                        // Not while a pick is under way (focus is on the avatar picked, so nothing drops it).
+                        .disabled(switchingTo != nil)
                         .focused($focused, equals: Self.manageID)
                         .accessibilityIdentifier(Self.manageID)
                 }
@@ -64,12 +66,15 @@ struct TVProfilePicker: View {
         .onExitCommand(perform: asks ? { setManaging(false) } : nil)
         // Back on the page later: Who's watching?, not still managing.
         .onDisappear { if !asks { managing = false } }
-        .fullScreenCover(item: $editing) { TVProfileEditor(profile: $0.profile, appAsks: asks) }
+        // A new profile that took this TV's history is the one watching: picked as it's saved.
+        .fullScreenCover(item: $editing) { TVProfileEditor(profile: $0.profile, tookHistory: { pick($0) }) }
         .animation(.snappy, value: managing)
         .animation(.snappy, value: app.profiles.all.map(\.id))
         .task {
             // `-demoScreen profile-edit`: the editor of the first profile other than main.
             if DemoMode.screen == "profile-edit", let profile = app.profiles.all.first(where: { !$0.isMain }) { editing = .edit(profile) }
+            // `-demoScreen profile-add`: Add Profile (with `-demoUnclaimedHistory`, its history switch).
+            if DemoMode.screen == "profile-add", asks { editing = .new }
         }
     }
 
@@ -100,9 +105,8 @@ struct TVProfilePicker: View {
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
-                        if managing { editBadge }
+                        if managing { editBadge } else if current { inUseBadge }
                     }
-                    .overlay { if current, !managing { Circle().strokeBorder(.white, lineWidth: 5).padding(-10) } }
             }
         }
         .buttonStyle(TVProfileTileStyle())
@@ -123,6 +127,17 @@ struct TVProfilePicker: View {
             .background(.white, in: Circle())
             .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
             .transition(.scale.combined(with: .opacity))
+    }
+
+    /// The profile in use (Switch Profile page): a check, unlike focus's ring, so the two never look alike.
+    private var inUseBadge: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 28, weight: .heavy))
+            .foregroundStyle(.black)
+            .frame(width: 60, height: 60)
+            .background(.white, in: Circle())
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+            .accessibilityHidden(true)
     }
 
     private var addTile: some View {
@@ -150,23 +165,28 @@ struct TVProfilePicker: View {
     }
 
     private func tap(_ profile: Profile) {
+        // A pick under way: nothing else takes a press, Manage Profiles' edit buttons neither.
+        guard switchingTo == nil else { return }
         if managing {
             editing = .edit(profile)
             return
         }
+        pick(profile.id)
+    }
+
+    private func pick(_ id: String) {
         guard switchingTo == nil else { return }
-        switchingTo = profile.id
+        switchingTo = id
         Task {
-            // At launch the picker shows this TV's copies before put.io's are read: the pick waits for them (a start
-            // already under way is waited for; none, and one starts).
-            await app.startProfiles()
             // At launch it's always a pick (even of the profile the app still holds); later, only another profile.
-            let switches = asks || app.needsPicker || profile.id != app.profiles.activeID
-            if switches, app.profiles.all.contains(where: { $0.id == profile.id }) {
+            let switches = asks || app.needsPicker || id != app.profiles.activeID
+            if switches {
                 switching?()
                 // The last video's closing save goes into its own profile, not the next one.
                 await TVPlaybackCoordinator.endBeforeProfileSwitch()
-                await app.switchProfile(to: profile.id)
+                // At launch the picker shows this TV's copies before put.io's are read: the pick waits for them a
+                // moment, then goes ahead from the copies (put.io slow or down), and the start keeps it.
+                await app.pickProfile(id)
             }
             switchingTo = nil
             finish()
@@ -174,7 +194,7 @@ struct TVProfilePicker: View {
     }
 }
 
-/// An avatar with its name, lifting and glowing while focused.
+/// An avatar with its name, lifting, ringed and glowing while focused: it stands out over the bright poster wall.
 private struct TVProfileTile<Avatar: View>: View {
     let name: String
     @ViewBuilder let avatar: Avatar
@@ -183,7 +203,9 @@ private struct TVProfileTile<Avatar: View>: View {
     var body: some View {
         VStack(spacing: 22) {
             avatar
-                .shadow(color: focused ? .white.opacity(0.35) : .black.opacity(0.5), radius: 30, y: focused ? 0 : 12)
+                .overlay { if focused { Circle().strokeBorder(.white, lineWidth: 4) } }
+                .shadow(color: focused ? .white.opacity(0.9) : .black.opacity(0.5), radius: focused ? 40 : 30, y: focused ? 0 : 12)
+                .shadow(color: focused ? .white.opacity(0.5) : .clear, radius: 12)
             Text(name)
                 .font(.system(size: 32, weight: .semibold))
                 .foregroundStyle(focused ? .white : .white.opacity(0.7))

@@ -33,9 +33,14 @@ struct ProfilePicker: View {
         .overlay(alignment: .topTrailing) {
             if let close { closeButton(close) }
         }
-        .sheet(item: $editing) { ProfileEditor(profile: $0.profile) }
+        // A new profile that took this device's history is the one watching: picked as it's saved.
+        .sheet(item: $editing) { ProfileEditor(profile: $0.profile, tookHistory: { pick($0) }) }
         .animation(.snappy, value: managing)
         .animation(.snappy, value: app.profiles.all.map(\.id))
+        .task {
+            // `-demoScreen profile-add`: Add Profile (with `-demoUnclaimedHistory`, its history switch).
+            if DemoMode.screen == "profile-add" { editing = .new }
+        }
     }
 
     private func content(width: CGFloat) -> some View {
@@ -168,20 +173,26 @@ struct ProfilePicker: View {
     }
 
     private func tap(_ profile: Profile) {
+        guard switchingTo == nil else { return }
         if managing {
             editing = .edit(profile)
             return
         }
+        pick(profile.id)
+    }
+
+    private func pick(_ id: String) {
         guard switchingTo == nil else { return }
-        switchingTo = profile.id
+        switchingTo = id
         Task {
             // Already the one in use (and picked): nothing to switch.
-            let switches = profile.id != app.profiles.activeID || app.needsPicker
+            let switches = id != app.profiles.activeID || app.needsPicker
             if switches {
                 switching?()
                 // A video still in Picture in Picture would save its position into the next profile.
                 await PlayerCoordinator.endBeforeProfileSwitch()
-                await app.switchProfile(to: profile.id)
+                // put.io slow at launch: goes ahead from this device's copies after a moment.
+                await app.pickProfile(id)
             }
             switchingTo = nil
             finish()

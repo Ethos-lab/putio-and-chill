@@ -33,11 +33,16 @@ extension AppModel {
     /// Set while a profile is being applied: the app quitting before it finished leaves half one profile's state, half
     /// another's, so the next launch starts clean (`resetStaleProfileAtLaunch`).
     static let applyPendingKey = "amdb.profile.applyPending"
+    /// Set while this device's history waits for its first pick (`hasUnclaimedHistory`), so a relaunch keeps it aside.
+    static let unclaimedHistoryKey = "amdb.profile.unclaimedHistory"
 
-    /// "Who's watching?" should show: on Apple TV while 2+ profiles and none picked this launch; on iPhone, iPad and
-    /// Mac while 2+ profiles and none was ever picked on this device. Also when the active profile went away.
+    /// "Who's watching?" should show: on Apple TV until a profile is picked this launch; on iPhone, iPad and Mac until
+    /// one was ever picked on this device. Also with one profile (a second person is invited to add theirs), and when
+    /// the active profile went away. Before put.io's profiles are read, this device's copies tell.
     public var needsPicker: Bool {
-        profilesStarted && profiles.isEnabled && profiles.all.count > 1 && (!profilePicked || profiles.activeID == nil)
+        guard profiles.isEnabled, !profiles.all.isEmpty, profiles.all.count > 1 || asksWithOneProfile else { return false }
+        guard profilesStarted else { return !profilePicked && (asksWhoIsWatchingEveryLaunch || profiles.rememberedID == nil) }
+        return !profilePicked || profiles.activeID == nil
     }
 
     /// The IMDb watchlist link in use: the active profile's for a profile other than the main one, else the token.
@@ -59,7 +64,12 @@ extension AppModel {
 
     /// Makes `profile` the app's: its watch state, personal settings, lists, IMDb link.
     public func apply(_ profile: Profile) async {
-        let generation = applyNow(profile)
+        await apply(profile, remember: true)
+    }
+
+    /// `remember: false`: in use, but not picked (Who's watching? asks again at the next launch).
+    func apply(_ profile: Profile, remember: Bool) async {
+        let generation = applyNow(profile, remember: remember)
         await finishApplying(profile, generation: generation)
     }
 
@@ -67,16 +77,130 @@ extension AppModel {
     /// open: its positions would land in the next profile.
     public func switchProfile(to id: String) async {
         guard profiles.all.contains(where: { $0.id == id }) else { return }
+        // This device's history nobody took goes into the main profile, as before profiles, so nothing is lost. Kept
+        // here at once, uploaded after the switch.
+        var claimed: Profile?
+        if hasUnclaimedHistory, let main = profiles.all.first(where: \.isMain) {
+            // (Not claimed: a profile was being applied meanwhile. The history stays, and so does the picker.)
+            guard let kept = await claimHistoryNow(for: main.id, now: Date()) else { return }
+            claimed = kept
+        }
         profilePicked = true
         // Kept here at once; uploaded after the switch, so the next profile doesn't wait for put.io.
         let previous = await keepActiveProfileIfChanged(now: Date())
-        // The main profile's positions put.io wasn't sent yet: sent (in the background) before another profile's
-        // replace them here.
-        if appliedIsMain, appliedProfileID != id { sendPendingInBackground() }
         guard let target = profiles.all.first(where: { $0.id == id }) else { return }
+        // The main profile's positions put.io wasn't sent yet: sent (in the background) before another profile's
+        // replace them here. (Staying with main, they stay pending and are sent once it's applied.)
+        if appliedIsMain, !target.isMain { sendPendingInBackground() }
         await apply(target)
         // Not recorded as the applied profile's save: that's the new profile now.
         if let previous { Task { await profiles.save(previous) } }
+        if let claimed, claimed.id != previous?.id { Task { await profiles.save(claimed) } }
+    }
+
+    /// A profile picked on Who's watching?. A start still reading put.io is waited for only `wait` at most: then the
+    /// switch goes ahead from this device's copies, and that start, when it finishes, keeps the pick.
+    public func pickProfile(_ id: String, wait: Duration = .seconds(3)) async {
+        guard profiles.all.contains(where: { $0.id == id }) else { return }
+        let wasPicked = profilePicked
+        // Before waiting: a start under way doesn't ask again or apply another profile when it finishes.
+        profilePicked = true
+        // Joins the start under way, or starts one when the last couldn't (nothing once started).
+        let start = Task { await self.startProfiles() }
+        await Self.wait(for: start, atMost: wait)
+        await switchProfile(to: id)
+        // Didn't happen (the profile went away meanwhile): Who's watching? asks again.
+        if profiles.activeID != id || appliedProfileID != id { profilePicked = wasPicked }
+    }
+
+    /// Gives this device's history (`hasUnclaimedHistory`) to `profileID` and saves it: positions, plays, My List,
+    /// followed shows, subtitle choices; a new profile also the settings, searches and IMDb link (the main profile
+    /// keeps its own, as when a device joined before). Taken by the main profile, positions put.io wasn't sent yet
+    /// are still sent; taken by another, they're its own and never go to put.io, and main stays as put.io has it.
+    public func claimHistory(for profileID: String, now: Date = Date()) async {
+        guard let kept = await claimHistoryNow(for: profileID, now: now) else { return }
+        await profiles.save(kept, now: now)
+    }
+
+    /// The claim, kept in the local copy (nil: nothing to claim, or a profile was being applied meanwhile).
+    func claimHistoryNow(for id: String, now: Date) async -> Profile? {
+        guard hasUnclaimedHistory, let target = profiles.all.first(where: { $0.id == id }) else { return nil }
+        let account = profilesAccountGeneration
+        let baseline = target.isMain ? ProfileBaseline(id: id, followed: [], settings: nil, recentSearches: nil) : nil
+        guard var captured = await capture(into: target, baseline: baseline, now: now)?.profile,
+              account == profilesAccountGeneration, hasUnclaimedHistory else { return nil }
+        // The link the app used was this device's (the main profile has its own, the synced token).
+        if !target.isMain, captured.imdbLink == nil, let link = tokens.read(.imdb) {
+            captured.imdbLink = link
+            captured.imdbLinkAt = ProfileFile.rounded(now)
+        }
+        // A refresh during the capture may have merged another device's changes into the local copy: kept too.
+        let latest = profiles.all.first { $0.id == id } ?? target
+        let kept = latest == target ? captured : Profiles.asSaved(Profile.merged(latest, captured, now: now))
+        profiles.keep(kept)
+        releaseUnclaimedHistory()
+        if kept.isMain {
+            // As before profiles: the positions put.io wasn't sent yet are sent.
+            library.holdSharedWatchState(false)
+        } else {
+            // The positions here are that profile's now: never sent to put.io, and not the main profile's to hold if
+            // it's applied first. Until that profile is applied, a launch starts clean (its copy has them).
+            appliedIsMain = false
+            userDefaults.set(true, forKey: Self.applyPendingKey)
+        }
+        if profilesStarted, profileSaveLoop == nil { startProfileSaveLoop() }
+        return kept
+    }
+
+    /// Deletes a profile from put.io, then here. When the app holds it, the main profile takes over: switched to once
+    /// someone picked (it was in use), else only applied, and Who's watching? goes on asking. False when put.io
+    /// couldn't be reached (the profile stays).
+    @discardableResult
+    public func deleteProfile(_ id: String) async -> Bool {
+        let held = appliedProfileID == id || profiles.activeID == id
+        await profiles.delete(id)
+        guard !profiles.all.contains(where: { $0.id == id }) else { return false }
+        guard held, let main = profiles.all.first(where: \.isMain) else { return true }
+        if profilePicked { await switchProfile(to: main.id) } else { await apply(main, remember: false) }
+        return true
+    }
+
+    /// The demo (`-demoUnclaimedHistory`): as on a device that joined an account with profiles, so Add Profile offers
+    /// the history switch. Nothing is held back or kept for the next launch.
+    public func showsUnclaimedHistoryForDemo() {
+        hasUnclaimedHistory = true
+    }
+
+    /// This device's history waits for the first pick: kept aside (also across launches), out of put.io meanwhile.
+    func holdUnclaimedHistory() {
+        hasUnclaimedHistory = true
+        userDefaults.set(true, forKey: Self.unclaimedHistoryKey)
+        library.holdSharedWatchState(true)
+    }
+
+    func releaseUnclaimedHistory() {
+        hasUnclaimedHistory = false
+        userDefaults.removeObject(forKey: Self.unclaimedHistoryKey)
+    }
+
+    /// Watch state or lists of this device's own, worth giving to a profile: positions played here or on the user's
+    /// other devices (put.io's alone are the main profile's anyway), recent plays, My List, followed shows.
+    func deviceHasHistory() async -> Bool {
+        let snapshot = await store.snapshot
+        return library.exportWatchState().positions.values.contains { $0.source != .putio } || !watchLog.entries.isEmpty
+            || !myList.items.isEmpty || !snapshot.myList.isEmpty || !snapshot.followedShows.isEmpty
+    }
+
+    /// Waits for `task`, or `limit` at most (the task goes on).
+    static func wait(for task: Task<Void, Never>, atMost limit: Duration) async {
+        let gate = WaitGate()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            gate.continuation = continuation
+            gate.tasks = [
+                Task { @MainActor in await task.value; gate.open() },
+                Task { @MainActor in try? await Task.sleep(for: limit); gate.open() },
+            ]
+        }
     }
 
     /// Reads put.io's profiles; the first time (none anywhere) makes the main profile from today's data. Picks the
@@ -194,7 +318,7 @@ extension AppModel {
     /// The part of applying that can't wait: watch state, settings, which Keychain items are used. Returns the
     /// generation `finishApplying` checks (another profile applied meanwhile wins).
     /// - Parameter remember: `false` leaves the remembered pick alone (falling back to the main profile at sign-out:
-    ///   the next sign-in to that account goes back to the profile picked).
+    ///   the next sign-in to that account goes back to the profile picked; applied at launch before anyone picked).
     @discardableResult
     func applyNow(_ profile: Profile, remember: Bool = true) -> Int {
         profileGeneration += 1
@@ -224,7 +348,7 @@ extension AppModel {
             watchLog.use(account: nil)
             if let account { watchLog.use(account: account) }
         }
-        if remember { profiles.setActive(profile.id) }
+        profiles.setActive(profile.id, remember: remember)
         lastSavedProfile = profile
         profileBaseline = ProfileBaseline(profile)
         configureIMDb()
@@ -246,7 +370,8 @@ extension AppModel {
         guard generation == profileGeneration else { return }
         await episodeAlerts.load()
         guard generation == profileGeneration else { return }
-        await syncWatchLog()
+        // put.io's account not known yet (put.io slow): looked up without holding up the switch.
+        if watchLog.account == nil, watchLogBase == nil { Task { await syncWatchLog() } } else { await syncWatchLog() }
         // The saved library's positions are this profile's too; then nothing is half done.
         await library.saveWatchState()
         guard generation == profileGeneration else { return }
@@ -343,6 +468,7 @@ extension AppModel {
         let read = await profiles.refresh(now: now)
         guard account == profilesAccountGeneration else { return }
 
+        var madeMain = false
         if profiles.all.isEmpty {
             // Unread: put.io may have a main profile already, so none is made blind; the next start tries again.
             guard read else { return }
@@ -351,41 +477,48 @@ extension AppModel {
             guard let first = await capture(into: main, baseline: nil, now: now)?.profile,
                   account == profilesAccountGeneration else { return }
             await profiles.add(first)
+            madeMain = true
         } else if let id = appliedProfileID, let local = profiles.all.first(where: { $0.id == id }) {
             // What changed here since its last save (the app may have quit first) goes into its profile.
             if let captured = await capture(into: local, baseline: profileBaseline, now: now)?.profile,
                account == profilesAccountGeneration, !captured.sameContent(as: local) {
                 await profiles.save(captured, now: now)
             }
-        } else if appliedProfileID == nil, let main = profiles.all.first(where: \.isMain) {
-            // A device that never had profiles joins: its positions and lists go into the main profile, whose
-            // settings and searches stay as they are.
-            let joining = ProfileBaseline(id: main.id, followed: [], settings: nil, recentSearches: nil)
-            if let captured = await capture(into: main, baseline: joining, now: now)?.profile,
-               account == profilesAccountGeneration, !captured.sameContent(as: main) {
-                await profiles.save(captured, now: now)
-            }
+        } else if appliedProfileID == nil, profiles.rememberedID == nil, !hasUnclaimedHistory, await deviceHasHistory(),
+                  account == profilesAccountGeneration, appliedProfileID == nil {
+            // A device that never had profiles joins: what it has waits for the first pick, which gives it to a
+            // profile (`claimHistory`; the main profile when nobody takes it). Until then it's nobody's.
+            holdUnclaimedHistory()
         }
         // (A profile applied here that's gone from put.io: what the app holds of it is replaced below.)
         guard account == profilesAccountGeneration, !profiles.all.isEmpty else { return }
 
-        let remembered = profiles.rememberedID
-        #if os(tvOS)
-        // Apple TV asks who's watching at every launch.
-        let asks = profiles.all.count > 1
-        #else
-        let asks = false
-        #endif
-        profilePicked = profiles.all.count <= 1 || (!asks && remembered != nil)
-        if !asks, let id = remembered ?? profiles.all.first(where: \.isMain)?.id ?? profiles.all.first?.id,
-           let pick = profiles.all.first(where: { $0.id == id }) {
-            // Positions this device played as the main profile that put.io wasn't sent yet: sent first.
-            if pick.isMain, appliedIsMain { await library.sendPending() }
-            await apply(pick)
+        // Picked on Who's watching? meanwhile (from this device's copies): that pick stands. With the history
+        // unclaimed nothing is applied: the pick decides whose it is.
+        if !profilePicked, !hasUnclaimedHistory {
+            let remembered = asksWhoIsWatchingEveryLaunch ? nil : profiles.rememberedID
+            let main = profiles.all.first(where: \.isMain) ?? profiles.all.first
+            // The main profile made from this device's data is applied on every device (Who's watching? asks once
+            // anyway); otherwise iPhone, iPad and Mac go on as the profile picked last, or as main until one is.
+            // Apple TV keeps what it holds until the pick.
+            let pick = madeMain ? main
+                : asksWhoIsWatchingEveryLaunch ? nil
+                : remembered.flatMap { id in profiles.all.first { $0.id == id } } ?? main
+            if let pick {
+                if remembered != nil, !madeMain { profilePicked = true }
+                let generation = profileGeneration
+                // Positions this device played as the main profile that put.io wasn't sent yet: sent first.
+                if pick.isMain, appliedIsMain { await library.sendPending() }
+                // A profile picked meanwhile stands.
+                if generation == profileGeneration, account == profilesAccountGeneration {
+                    await apply(pick, remember: remembered != nil && !madeMain)
+                }
+            }
         }
         guard account == profilesAccountGeneration else { return }
         profilesStarted = true
-        startProfileSaveLoop()
+        // Not while the history is nobody's: there's no profile to save (the first pick starts it).
+        if !hasUnclaimedHistory { startProfileSaveLoop() }
     }
 
     private func startProfileSaveLoop() {
@@ -405,6 +538,11 @@ extension AppModel {
     func leaveProfiles(now: Date = Date()) {
         guard profiles.isEnabled else { return }
         profilesAccountGeneration += 1
+        // The history that waited for a pick is the app's own again; the next account's start decides anew.
+        if hasUnclaimedHistory {
+            releaseUnclaimedHistory()
+            library.holdSharedWatchState(false)
+        }
         // That account's log of recent plays isn't the next one's.
         watchLogBase = nil
         if let id = appliedProfileID, applyingProfile == 0, let local = profiles.all.first(where: { $0.id == id }) {
@@ -445,6 +583,8 @@ extension AppModel {
     func resetStaleProfileAtLaunch(record: (account: String, id: String, isMain: Bool)?, account: String?) {
         let stale = record.map { !$0.isMain && $0.account != account } ?? false
         guard stale || userDefaults.bool(forKey: Self.applyPendingKey) else { return }
+        // Nothing of this device's is left to give a profile.
+        userDefaults.removeObject(forKey: Self.unclaimedHistoryKey)
         resetToMainOrDefaults(nil, withoutPutio: true)
     }
 
@@ -494,5 +634,18 @@ extension AppModel {
             hash = hash &* 0x0000_0100_0000_01b3
         }
         return String(hash, radix: 16)
+    }
+}
+
+/// One wait that ends at whichever comes first (`AppModel.wait(for:atMost:)`).
+@MainActor
+private final class WaitGate {
+    var continuation: CheckedContinuation<Void, Never>?
+    var tasks: [Task<Void, Never>] = []
+
+    func open() {
+        continuation?.resume()
+        continuation = nil
+        for task in tasks { task.cancel() }
     }
 }

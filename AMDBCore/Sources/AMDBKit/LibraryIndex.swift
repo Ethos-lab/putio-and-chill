@@ -734,6 +734,13 @@ public final class LibraryIndex {
         ProfileWatchState(positions: positions, hiddenCards: hiddenCards)
     }
 
+    /// This device's history waits for a profile (`AppModel.hasUnclaimedHistory`): put.io's and the servers' watch
+    /// state is neither read nor sent meanwhile (it may become another profile's). The positions stay as they are,
+    /// those put.io wasn't sent yet still flagged, for whichever profile takes them.
+    func holdSharedWatchState(_ held: Bool) {
+        followsSharedWatchState = !held
+    }
+
     /// The saved positions are another profile's (a reset away from it): not read back from here on.
     func ignoreCachedWatchState() {
         ignoresCachedWatchState = true

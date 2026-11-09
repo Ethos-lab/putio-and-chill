@@ -172,8 +172,22 @@ public final class AppModel {
     public let profiles: Profiles
     /// Profiles were read and one picked (or the picker is up) since put.io was connected.
     var profilesStarted = false
-    /// Someone chose the profile on this device (or there was nothing to choose): no "Who's watching?".
+    /// Someone chose the profile on this device (this launch on Apple TV, ever on iPhone, iPad and Mac): no
+    /// "Who's watching?". Set at the pick, so a start still reading put.io keeps it.
     var profilePicked = false
+    /// This device's watch state and lists from before profiles that no profile has yet: a device that joined an
+    /// account which already had profiles. The first pick gives them to a profile (`claimHistory`); until then they
+    /// stay out of put.io and out of every profile.
+    public internal(set) var hasUnclaimedHistory = false
+    /// Who's watching? at every launch (Apple TV), not only the first time on the device.
+    #if os(tvOS)
+    @ObservationIgnored public var asksWhoIsWatchingEveryLaunch = true
+    #else
+    @ObservationIgnored public var asksWhoIsWatchingEveryLaunch = false
+    #endif
+    /// Who's watching? also with one profile (so a second person is invited to add theirs). Off in the demo without
+    /// `-demoProfiles`, whose screens and tests open straight into the app.
+    @ObservationIgnored public var asksWithOneProfile = true
     /// The profile whose watch state, lists and settings the app holds (nil: none yet, the app's own data). Kept
     /// across launches with `appliedIsMain`, so the app starts as that profile before put.io is read.
     @ObservationIgnored var appliedProfileID: String?
@@ -289,6 +303,8 @@ public final class AppModel {
         registry.migrateTokensToDeviceOnly()
         rebuild()
         resetStaleProfileAtLaunch(record: record, account: account)
+        // Still nobody's since the last launch: held back from put.io before its profiles start, too.
+        if account != nil, appliedProfileID == nil, defaults.bool(forKey: Self.unclaimedHistoryKey) { holdUnclaimedHistory() }
     }
 
     /// The sources searched: the file's, without the ones switched off in Settings.
