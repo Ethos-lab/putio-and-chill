@@ -68,7 +68,9 @@ enum DemoMode {
         let model = AppModel(tokens: InMemoryTokenStore(tokens),
                              defaults: UserDefaults(suiteName: "amdb.demo") ?? .standard,
                              store: LocalStore(fileURL: nil), factory: factory, bundledTraktClientID: "demo",
-                             bundledOpenSubtitlesKey: "demo", searchSourcesTransport: DemoSourcesFile())
+                             bundledOpenSubtitlesKey: "demo", searchSourcesTransport: DemoSourcesFile(),
+                             // Profiles live in memory only: the demo never leaves files behind.
+                             profilesDirectory: nil)
         // The demo put.io has no AMDB folder anyway; never move anything in it.
         model.mergesOldFolders = false
         // One finished and one running download, so the Downloads screens have something to show.

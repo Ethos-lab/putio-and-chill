@@ -194,9 +194,11 @@ public final class Profiles {
         saveLocal()
     }
 
-    /// Saves the profile to put.io (merging with the local copy first); keeps the merged copy.
-    public func save(_ profile: Profile, now: Date = Date()) async {
-        guard let store, deletedIDs[profile.id] == nil else { return }
+    /// Saves the profile to put.io (merging with the local copy first); keeps the merged copy. Returns whether it
+    /// reached put.io (false: kept here, sent by a later save or refresh).
+    @discardableResult
+    public func save(_ profile: Profile, now: Date = Date()) async -> Bool {
+        guard let store, deletedIDs[profile.id] == nil else { return false }
         var saving = all.first { $0.id == profile.id }.map { Profile.merged($0, profile, now: now) } ?? profile
         saving.updatedAt = max(saving.updatedAt, now)
         // As put.io will have it (dates to the millisecond), so the next refresh compares like with like.
@@ -207,9 +209,11 @@ public final class Profiles {
         // A photo change still owed: sending it blind could replace a newer photo from another device, so it waits for
         // the next refresh (which checks put.io's copy first), and so does the profile (not sent pointing to a photo
         // put.io doesn't have).
-        guard !photoUnsent.contains(saving.id) else { return }
-        if await upload(saving, store: store, generation: generation) { problem = nil }
+        guard !photoUnsent.contains(saving.id) else { return false }
+        let sent = await upload(saving, store: store, generation: generation)
+        if sent { problem = nil }
         if generation == self.generation { saveLocal() }
+        return sent
     }
 
     /// Uploads a copy of a profile and records it as being in put.io. A profile deleted here while the upload was on
@@ -435,7 +439,7 @@ public final class Profiles {
     }
 
     /// The profile as put.io will have it after a save (dates to the millisecond).
-    private static func asSaved(_ profile: Profile) -> Profile {
+    static func asSaved(_ profile: Profile) -> Profile {
         (try? ProfileFile.decode(ProfileFile.encode(profile))) ?? profile
     }
 

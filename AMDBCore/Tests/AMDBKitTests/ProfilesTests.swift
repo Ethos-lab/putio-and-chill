@@ -496,3 +496,218 @@ struct ProfilesTests {
         #expect(here.all.isEmpty && here.activeID == nil && here.rememberedID == nil)
     }
 }
+
+/// Profiles in the app: switching, saving, the main profile.
+@MainActor
+struct AppProfilesTests {
+    static let now = ProfilesTests.now
+    static let heat = CatalogItem(tmdbID: 7, mediaType: .movie, title: "Heat")
+    static let severance = show(95396, "Severance")
+    static let mainLink = "https://www.imdb.com/user/ur12345678/watchlist"
+    static let saraLink = "https://www.imdb.com/user/ur87654321/watchlist"
+
+    /// An app on one device signed in to the (fake) put.io, with its profiles kept in memory.
+    func makeApp(_ putio: FakePutio = FakePutio(), tokens: [TokenKey: String] = [.putio: "p", .tmdb: "t"],
+                 keychain: (any WatchLogStore)? = nil) -> AppModel {
+        let factory = ServiceFactory(makePutio: { _ in putio }, makeCatalog: { _ in FakeCatalog() }, makeProvider: { _ in nil },
+                                     imdbLists: IMDbWatchlistTests.FakeList(), imdbHistory: WatchHistoryTests.FakeHistory())
+        return AppModel(tokens: InMemoryTokenStore(tokens), defaults: testDefaults(), store: LocalStore(fileURL: nil),
+                        factory: factory, watchLogStore: keychain, profilesDirectory: nil)
+    }
+
+    func sara(_ app: AppModel) -> Profile {
+        var sara = Profile(name: "Sara", icon: .star, isMain: false, settings: app.settings.personal, now: Self.now)
+        sara.settings.audioLanguage = "fr"
+        return sara
+    }
+
+    @Test func switchingSwapsMyListPositionsAndSettings() async throws {
+        let app = makeApp()
+        await app.startProfiles(now: Self.now)
+        let main = try #require(app.profiles.active)
+        await app.myList.toggle(Self.heat)
+        app.library.noteProgress(fileID: 5, seconds: 700)
+        let sara = sara(app)
+        await app.profiles.add(sara)
+
+        await app.switchProfile(to: sara.id)
+        #expect(app.myList.items.isEmpty)
+        #expect(app.library.resumeSeconds(fileID: 5) == 0)
+        #expect(app.settings.audioLanguage == "fr")
+        #expect(!app.library.followsSharedWatchState)
+
+        await app.switchProfile(to: main.id)
+        #expect(app.myList.items.map(\.tmdbID) == [7])
+        #expect(app.library.resumeSeconds(fileID: 5) == 700)
+        #expect(app.settings.audioLanguage == main.settings.audioLanguage)
+        #expect(app.library.followsSharedWatchState)
+        #expect(app.profiles.rememberedID == main.id)
+    }
+
+    /// Otherwise the 30-second check would upload the profile every time.
+    @Test func capturesWithNothingNewAreTheSameAndAreNotSavedAgain() async throws {
+        let putio = FakePutio()
+        let app = makeApp(putio, keychain: InMemoryWatchLogStore())
+        await app.startProfiles(now: Self.now)
+        let applied = try #require(app.profiles.active)
+        let first = await app.captureProfile(into: applied, now: Self.now.addingTimeInterval(60.000_1))
+        let second = await app.captureProfile(into: applied, now: Self.now.addingTimeInterval(90.000_7))
+        #expect(first.sameContent(as: applied))
+        #expect(second.sameContent(as: first))
+
+        // Dates finer than a millisecond, as the app has them (the file keeps milliseconds).
+        let played = Date(timeIntervalSince1970: 1_800_000_100.123456)
+        await app.myList.toggle(Self.heat)
+        await app.episodeAlerts.setFollowing(Self.severance, true)
+        await app.store.update { $0.recentSearches = ["heat"] }
+        app.library.noteProgress(fileID: 5, seconds: 700, now: played)
+        app.watchLog.record(WatchLogEntry(fileID: 5, seconds: 700, at: played))
+        #expect(!(await app.captureProfile(into: applied, now: Self.now.addingTimeInterval(95))).sameContent(as: applied))
+
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(100.000_3))
+        let saved = try #require(app.profiles.active)
+        #expect(saved.watch.positions[5]?.seconds == 700)
+        #expect(saved.watch.log.map(\.fileID) == [5])
+        #expect(MyListLog.titles(saved.myList).map(\.tmdbID) == [7])
+        #expect(MyListLog.titles(saved.followed).map(\.tmdbID) == [95396])
+        #expect(saved.recentSearches == ["heat"])
+        let third = await app.captureProfile(into: saved, now: Self.now.addingTimeInterval(130.000_9))
+        let fourth = await app.captureProfile(into: saved, now: Self.now.addingTimeInterval(160.000_2))
+        #expect(third.sameContent(as: saved))
+        #expect(fourth.sameContent(as: third))
+        let uploads = putio.uploads.count
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(190))
+        #expect(putio.uploads.count == uploads)
+    }
+
+    @Test func theMainProfileIsMadeFromTodaysDataOnFirstStart() async throws {
+        let putio = FakePutio()
+        let app = makeApp(putio)
+        await app.myList.toggle(Self.heat)
+        app.library.noteProgress(fileID: 5, seconds: 700)
+        await app.episodeAlerts.setFollowing(Self.severance, true)
+        var settings = app.settings
+        settings.audioLanguage = "de"
+        app.updateSettings(settings)
+
+        await app.startProfiles(now: Self.now)
+        #expect(app.profiles.all.count == 1)
+        let main = try #require(app.profiles.active)
+        #expect(main.isMain)
+        #expect(main.name == "me")
+        #expect(main.picture.icon == ProfileIcon.popcorn.rawValue)
+        #expect(main.watch.positions[5]?.seconds == 700)
+        #expect(MyListLog.titles(main.myList).map(\.tmdbID) == [7])
+        #expect(MyListLog.titles(main.followed).map(\.tmdbID) == [95396])
+        #expect(main.settings.audioLanguage == "de")
+        #expect(!app.needsPicker)
+        // Nothing changed on the device…
+        #expect(app.myList.items.map(\.tmdbID) == [7])
+        #expect(app.library.resumeSeconds(fileID: 5) == 700)
+        #expect(app.episodeAlerts.followed.map(\.tmdbID) == [95396])
+        #expect(app.settings.audioLanguage == "de")
+        // …and every device sees it in put.io.
+        let there = ProfilesTests.device(putio)
+        #expect(await there.refresh(now: Self.now))
+        #expect(there.all.map(\.name) == ["me"])
+        #expect(there.all.first?.watch.positions[5]?.seconds == 700)
+    }
+
+    @Test func anotherProfileHasItsOwnWatchLogAndMyListItems() async throws {
+        let putio = FakePutio()
+        putio.accountUserID = 42
+        let keychain = InMemoryWatchLogStore()
+        let app = makeApp(putio, keychain: keychain)
+        await app.startProfiles(now: Self.now)
+        await app.syncWatchLog()
+        #expect(app.watchLog.account == "watchlog.42")
+        let sara = sara(app)
+        await app.profiles.add(sara)
+
+        await app.switchProfile(to: sara.id)
+        // Before anything plays.
+        #expect(app.watchLog.account == "watchlog.42.\(sara.id)")
+        app.watchLog.record(WatchLogEntry(fileID: 9, seconds: 300, at: Self.now))
+        await app.myList.toggle(Self.heat)
+        #expect(WatchLog.decode(keychain.read(account: "watchlog.42")).isEmpty)
+        #expect(WatchLog.decode(keychain.read(account: "watchlog.42.\(sara.id)")).map(\.fileID) == [9])
+        #expect(MyListLog.decode(keychain.read(account: "mylist")).isEmpty)
+        #expect(MyListLog.titles(MyListLog.decode(keychain.read(account: "mylist.\(sara.id)"))).map(\.tmdbID) == [7])
+
+        let main = try #require(app.profiles.all.first { $0.isMain })
+        await app.switchProfile(to: main.id)
+        #expect(app.watchLog.account == "watchlog.42")
+        #expect(app.myList.items.isEmpty)
+    }
+
+    @Test func anotherProfilesIMDbLinkLeavesTheTokenAlone() async throws {
+        let app = makeApp(tokens: [.putio: "p", .tmdb: "t", .imdb: Self.mainLink])
+        await app.startProfiles(now: Self.now)
+        #expect(app.imdbLink == Self.mainLink)
+        let main = try #require(app.profiles.active)
+        let sara = sara(app)
+        await app.profiles.add(sara)
+
+        await app.switchProfile(to: sara.id)
+        #expect(app.imdbLink == nil)
+        #expect(!app.imdbWatchlist.isConnected)
+        #expect(await app.connectIMDb(Self.saraLink) == nil)
+        #expect(app.token(.imdb) == Self.mainLink)
+        #expect(app.imdbLink == Self.saraLink)
+        #expect(app.profiles.active?.imdbLink == Self.saraLink)
+        #expect(app.imdbWatchlist.isConnected)
+
+        app.disconnectIMDb()
+        #expect(app.imdbLink == nil)
+        #expect(app.token(.imdb) == Self.mainLink)
+
+        #expect(await app.connectIMDb(Self.saraLink) == nil)
+        await app.switchProfile(to: main.id)
+        #expect(app.imdbLink == Self.mainLink)
+        await app.switchProfile(to: sara.id)
+        #expect(app.imdbLink == Self.saraLink)
+    }
+
+    /// Without put.io there are no profiles: the app is one person again, the main profile.
+    @Test func signingOutAsAnotherProfileGoesBackToTheMainOne() async throws {
+        let app = makeApp(tokens: [.putio: "p", .tmdb: "t", .imdb: Self.mainLink])
+        await app.startProfiles(now: Self.now)
+        await app.myList.toggle(Self.heat)
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(1))
+        let sara = sara(app)
+        await app.profiles.add(sara)
+        await app.switchProfile(to: sara.id)
+        #expect(app.myList.items.isEmpty)
+
+        app.signOutOfPutio()
+        #expect(!app.profiles.isEnabled)
+        #expect(app.library.followsSharedWatchState)
+        #expect(app.settings.audioLanguage != "fr")
+        #expect(app.imdbLink == Self.mainLink)
+        for _ in 0..<20 where app.myList.items.isEmpty { await Task.yield() }
+        #expect(app.myList.items.map(\.tmdbID) == [7])
+        #expect(!app.needsPicker)
+    }
+
+    /// iPhone, iPad and Mac: a device that never picked a profile asks, and works as the main profile meanwhile.
+    /// What it had before profiles joins the main profile.
+    @Test func aNewDeviceAsksWhoIsWatching() async throws {
+        let putio = FakePutio()
+        let first = makeApp(putio)
+        await first.startProfiles(now: Self.now)
+        let sara = sara(first)
+        await first.profiles.add(sara)
+
+        let second = makeApp(putio)
+        await second.myList.toggle(Self.heat)
+        await second.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(second.needsPicker)
+        #expect(second.profiles.active?.isMain == true)
+        let main = try #require(second.profiles.active)
+        #expect(MyListLog.titles(main.myList).map(\.tmdbID) == [7])
+        await second.switchProfile(to: sara.id)
+        #expect(!second.needsPicker)
+        #expect(second.profiles.active?.id == sara.id)
+        #expect(second.myList.items.isEmpty)
+    }
+}

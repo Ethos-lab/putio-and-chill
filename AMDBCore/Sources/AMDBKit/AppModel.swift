@@ -127,7 +127,7 @@ public struct ServiceFactory: Sendable {
 public final class AppModel {
     public private(set) var putio: (any PutioService)?
     public private(set) var catalog: (any CatalogService)?
-    public private(set) var settings: AppSettings
+    public internal(set) var settings: AppSettings
     public private(set) var hasRatings = false
     /// OpenSubtitles search is available: the user added their own OpenSubtitles API key (the app ships none).
     public private(set) var hasSubtitleSearch = false
@@ -168,8 +168,32 @@ public final class AppModel {
     public let playbackEngines: PlaybackEngineMemory
     /// Recent plays shared with the user's other Apple devices through iCloud Keychain (off in demo mode and tests).
     public let watchLog: WatchLogSync
-    @ObservationIgnored private var positionsCheck: Task<Void, Never>?
-    @ObservationIgnored private var lastPositionsCheck: Date?
+    /// The household's profiles (stored in put.io); see `AppModel+Profiles`.
+    public let profiles: Profiles
+    /// Profiles were read and one picked (or the picker is up) since put.io was connected.
+    var profilesStarted = false
+    /// Someone chose the profile on this device (or there was nothing to choose): no "Who's watching?".
+    var profilePicked = false
+    /// The profile whose watch state, lists and settings the app holds (nil: none yet, the app's own data). Kept
+    /// across launches with `appliedIsMain`, so the app starts as that profile before put.io is read.
+    @ObservationIgnored var appliedProfileID: String?
+    @ObservationIgnored var appliedIsMain = true
+    /// The applied profile as last applied or saved to put.io: the 30-second check saves when the app differs.
+    @ObservationIgnored var lastSavedProfile: Profile?
+    /// What the app showed when its state last went into the profile's local copy (`ProfileBaseline`).
+    @ObservationIgnored var profileBaseline: ProfileBaseline?
+    /// Bumped when a profile is applied: a capture that spanned one is thrown away.
+    @ObservationIgnored var profileGeneration = 0
+    /// Profiles being applied right now (their lists not all in place yet): nothing is captured meanwhile.
+    @ObservationIgnored var applyingProfile = 0
+    /// Bumped when put.io is connected, disconnected or another account: profile work for the old one stops.
+    @ObservationIgnored var profilesAccountGeneration = 0
+    @ObservationIgnored var profilesStart: Task<Void, Never>?
+    @ObservationIgnored var profileSaveLoop: Task<Void, Never>?
+    /// put.io's watch log account (`WatchLog.account(for:)`), the main profile's; another profile's adds its id.
+    @ObservationIgnored var watchLogBase: String?
+    @ObservationIgnored var positionsCheck: Task<Void, Never>?
+    @ObservationIgnored var lastPositionsCheck: Date?
     @ObservationIgnored private var upNextLookups: Set<EpisodeKey> = []
     @ObservationIgnored private var filesChangedRefresh: Task<Void, Never>?
     /// Whether the one-time merge of the old AMDB folders runs (off in demo mode, which has no real put.io).
@@ -179,9 +203,9 @@ public final class AppModel {
     /// The services were built once (at launch): a put.io token differing after that is an account change.
     @ObservationIgnored private var hasBuilt = false
 
-    @ObservationIgnored private let tokens: any TokenStore
-    @ObservationIgnored private let userDefaults: UserDefaults
-    @ObservationIgnored private let factory: ServiceFactory
+    @ObservationIgnored let tokens: any TokenStore
+    @ObservationIgnored let userDefaults: UserDefaults
+    @ObservationIgnored let factory: ServiceFactory
     @ObservationIgnored private var searcher: any ReleaseSearching = ReleaseAggregator(providers: [])
     /// The user's search sources, from search-sources.json in their put.io.
     public let searchSources: SourcesFileLoader
@@ -208,9 +232,10 @@ public final class AppModel {
                 libraryCache: LibraryCache = LibraryCache(fileURL: nil), latestFeedURL: URL? = nil, watchHistoryURL: URL? = nil,
                 watchLogStore: (any WatchLogStore)? = nil, deviceName: String = "This device",
                 searchSourcesTransport: any HTTPTransport = URLSessionTransport(),
-                folderAccess: (any FolderAccessing)? = nil) {
+                folderAccess: (any FolderAccessing)? = nil, profilesDirectory: URL? = StorageLocation.directory) {
         self.tokens = tokens
         watchLog = WatchLogSync(store: watchLogStore, deviceName: deviceName)
+        profiles = Profiles(defaults: defaults, directory: profilesDirectory)
         self.userDefaults = defaults
         playbackEngines = PlaybackEngineMemory(defaults: defaults)
         self.store = store
@@ -234,12 +259,18 @@ public final class AppModel {
         if current != loaded { current.save(to: defaults) }
         settings = current
         library = LibraryIndex(store: store, cache: libraryCache)
+        // The app starts as the profile it held when it was last open (its lists and positions are what's kept here).
+        let applied = Self.appliedProfile(in: defaults)
+        appliedProfileID = applied?.id
+        appliedIsMain = applied?.isMain ?? true
+        if !appliedIsMain { library.adoptWatchState(ProfileWatchState(), followsShared: false) }
         transfers = TransferMonitor(store: store)
         registry = SourceRegistry(
             tokens: tokens, store: store, defaults: defaults, factory: factory, library: library, deviceName: deviceName,
             appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0",
             folderAccess: folderAccess)
-        myList = MyList(store: store, synced: watchLogStore)
+        myList = MyList(store: store, synced: watchLogStore,
+                        account: applied.map { Self.myListAccount(profileID: $0.id, isMain: $0.isMain) } ?? MyListLog.account)
         downloads = DownloadsIndex(store: store)
         latestFeed = LatestFeed(fileURL: latestFeedURL)
         imdbWatchlist = IMDbWatchlistModel(store: store)
@@ -384,8 +415,17 @@ public final class AppModel {
         } catch {
             return "Couldn't reach IMDb. Try again in a moment."
         }
-        tokens.write(link.trimmingCharacters(in: .whitespacesAndNewlines), for: .imdb)
-        rebuild()
+        let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !appliedIsMain, appliedProfileID != nil {
+            guard var profile = appliedOtherProfile else { return "Couldn't save the link to this profile. Try again in a moment." }
+            // Another profile's own watchlist: the main profile's link (the synced token) stays as it is.
+            profile.imdbLink = link
+            profile.imdbLinkAt = ProfileFile.rounded(Date())
+            await saveProfileLink(profile)
+        } else {
+            tokens.write(link, for: .imdb)
+            rebuild()
+        }
         await imdbWatchlist.load(force: true)
         Task { await loadWatchHistory(force: true) }
         return nil
@@ -400,8 +440,23 @@ public final class AppModel {
     }
 
     public func disconnectIMDb() {
+        if var profile = appliedOtherProfile {
+            profile.imdbLink = nil
+            profile.imdbLinkAt = ProfileFile.rounded(Date())
+            // Gone at once; the upload follows.
+            profiles.keep(profile)
+            configureIMDb()
+            Task { await saveProfileLink(profile) }
+            return
+        }
         tokens.write(nil, for: .imdb)
         rebuild()
+    }
+
+    /// The IMDb watchlist and history follow the link in use (`imdbLink`).
+    func configureIMDb() {
+        imdbWatchlist.configure(link: imdbLink, service: factory.imdbLists, catalog: catalog)
+        watchHistory.configure(link: imdbLink, service: factory.imdbHistory, catalog: catalog)
     }
 
     /// Updates the library from put.io when automatic updates are on and it's older than the chosen interval
@@ -424,13 +479,17 @@ public final class AppModel {
     /// put.io for the current position of the files that matter (`LibraryIndex.positionCandidates`). Skipped when the
     /// last check was under `minInterval` seconds ago; a check already running is waited for instead.
     public func refreshContinueWatching(minInterval: TimeInterval = 0, now: Date = Date()) async {
+        guard let task = continueWatchingCheck(minInterval: minInterval, now: now) else { return }
+        await task.value
+        if positionsCheck == task { positionsCheck = nil }
+    }
+
+    /// The check `refreshContinueWatching` waits for: the one running, or a new one (nil when it's not due).
+    func continueWatchingCheck(minInterval: TimeInterval, now: Date) -> Task<Void, Never>? {
         // put.io's steps skip themselves without put.io; Up Next works for every source.
-        guard library.isConnected else { return }
-        if let running = positionsCheck {
-            await running.value
-            return
-        }
-        if let last = lastPositionsCheck, now.timeIntervalSince(last) < minInterval { return }
+        guard library.isConnected else { return nil }
+        if let running = positionsCheck { return running }
+        if let last = lastPositionsCheck, now.timeIntervalSince(last) < minInterval { return nil }
         lastPositionsCheck = now
         let task = Task {
             await library.sendPending()
@@ -439,8 +498,7 @@ public final class AppModel {
             await findUpNext(now: now)
         }
         positionsCheck = task
-        await task.value
-        if positionsCheck == task { positionsCheck = nil }
+        return task
     }
 
     /// Asks TMDB what comes after each show's just-watched episode, for Continue Watching's Up Next cards (until it
@@ -456,19 +514,25 @@ public final class AppModel {
     }
 
     /// Reads the shared list of recent plays (and writes back what only this device had). It's kept per put.io
-    /// account, so the account is looked up first.
+    /// account and per profile (`profileWatchLogAccount`), so the account is looked up first.
     public func syncWatchLog() async {
         guard watchLog.isEnabled, let putio else { return }
         if watchLog.account == nil {
-            guard let info = try? await putio.accountInfo() else { return }
-            watchLog.use(account: WatchLog.account(for: info))
+            if watchLogBase == nil {
+                guard let info = try? await putio.accountInfo() else { return }
+                watchLogBase = WatchLog.account(for: info)
+            }
+            // Looked up after the wait: a profile applied meanwhile gets its own log, never the one before it.
+            guard watchLog.account == nil, let base = watchLogBase else { return }
+            watchLog.use(account: profileWatchLogAccount(base: base))
         }
         library.noteOtherDevices(watchLog.pull())
     }
 
-    /// The app is leaving the screen: anything the shared list didn't get yet is written now.
+    /// The app is leaving the screen: anything the shared list didn't get yet is written now, and the profile is saved.
     public func appWillLeave() {
         watchLog.flush()
+        Task { await saveActiveProfileIfChanged() }
     }
 
     /// What "Organize library" would move, using `layout` (the Settings being edited).
@@ -762,7 +826,8 @@ public final class AppModel {
     private func rebuild() {
         // Another put.io account (or none): its own list of recent plays, looked up again by the next check.
         let putioChanged = hasBuilt && lastTokens[.putio] != tokens.read(.putio)
-        if lastTokens[.putio] != tokens.read(.putio) {
+        let putioTokenChanged = lastTokens[.putio] != tokens.read(.putio)
+        if putioTokenChanged {
             // Its own search sources too (read again once the app is ready); not at launch, when the copy kept is theirs.
             if !lastTokens.isEmpty { searchSources.forgetFile() }
             watchLog.use(account: nil)
@@ -788,8 +853,9 @@ public final class AppModel {
         storage.configure(putio: putio)
         conversions.configure(putio: putio)
         episodeAlerts.configure(catalog: catalog)
-        imdbWatchlist.configure(link: tokens.read(.imdb), service: factory.imdbLists, catalog: catalog)
-        watchHistory.configure(link: tokens.read(.imdb), service: factory.imdbHistory, catalog: catalog)
+        // Only when put.io itself changed: settings saves (a profile being applied among them) leave profiles alone.
+        if putioTokenChanged { configureProfiles(accountChanged: putioChanged) }
+        configureIMDb()
         transfers.configure(putio: putio, library: library)
         transfers.layout = FolderLayout(settings: settings)
         transfers.room.isEnabled = settings.makeRoom

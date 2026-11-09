@@ -54,7 +54,11 @@ struct TVRootView: View {
                 .overlay(alignment: .topTrailing) { readyNotice }
                 .overlay(alignment: .topTrailing) { messageNotice }
                 .task { await startUp() }
-                .task(id: app.putio == nil) { username = try? await app.putio?.accountInfo().username }
+                .task(id: app.putio == nil) {
+                    // Signed in later: its profiles start then (at launch, `startUp` already started them).
+                    if app.putio != nil { Task { await app.startProfiles() } }
+                    username = try? await app.putio?.accountInfo().username
+                }
                 .onChange(of: app.library.entries) { _, _ in TVTopShelfPublisher.publish(app.library) }
                 // Also when only a position changed (e.g. watched further on the iPhone), or an Up Next card did.
                 .onChange(of: TVTopShelfPublisher.signature(app.library)) { _, _ in
@@ -78,6 +82,8 @@ struct TVRootView: View {
                 Task {
                     // Connections made on the iPhone (IMDb, ratings) reach the TV through iCloud Keychain.
                     if app.reloadSyncedTokens() { await app.imdbWatchlist.load(force: true) }
+                    // Profiles that couldn't start (put.io unreachable at launch) start now; nothing once they have.
+                    Task { await app.startProfiles() }
                     // Watched on another device meanwhile: Continue Watching shows it now, not at the next update.
                     Task { await app.refreshContinueWatching() }
                     await app.refreshLatestFeed(force: true)
@@ -335,8 +341,12 @@ struct TVRootView: View {
         }
         await app.library.loadCached()
         TVTopShelfPublisher.publish(app.library)
-        // Positions saved on other devices since last time, without waiting for a library update.
-        Task { await app.refreshContinueWatching() }
+        Task {
+            // The profile first (its positions and lists; with 2+ profiles "Who's watching?" picks it), then
+            // positions saved on other devices since last time, without waiting for a library update.
+            await app.startProfiles()
+            await app.refreshContinueWatching(minInterval: 30)
+        }
         await app.myList.load()
         await app.transfers.restore()
         Task { await app.refreshLatestFeed(force: true) }

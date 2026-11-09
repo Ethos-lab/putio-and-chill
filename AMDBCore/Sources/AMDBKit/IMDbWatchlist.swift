@@ -27,6 +27,8 @@ public final class IMDbWatchlistModel {
     public func configure(link: String?, service: any IMDbListService, catalog: (any CatalogService)?) {
         let newRef = link.flatMap(IMDbListRef.parse)
         if newRef != ref { lastLoaded = nil }
+        // Another watchlist (another profile's): the old one's titles don't show while the new one loads.
+        if newRef != ref, ref != nil { items = []; problem = nil }
         ref = newRef
         self.service = service
         self.catalog = catalog

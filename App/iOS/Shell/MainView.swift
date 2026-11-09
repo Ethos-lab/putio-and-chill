@@ -76,8 +76,12 @@ struct MainView: View {
             wireEvents()
             // The saved library first, so Home and Library fill instantly; put.io is checked afterwards.
             await app.library.loadCached()
-            // Positions saved on other devices since last time, without waiting for a library update.
-            Task { await app.refreshContinueWatching() }
+            Task {
+                // The profile first (its positions and lists), then positions saved on other devices since last
+                // time, without waiting for a library update. Applying the main profile already started that check.
+                await app.startProfiles()
+                await app.refreshContinueWatching(minInterval: 30)
+            }
             await app.myList.load()
             await app.downloads.load()
             downloader.restore()
@@ -106,6 +110,10 @@ struct MainView: View {
             }
         }
         .onChange(of: app.transfers.tracked) { _, tracked in liveActivities.sync(tracked) }
+        // put.io connected later (from Settings): its profiles start then.
+        .onChange(of: app.putio != nil) { _, connected in
+            if connected { Task { await app.startProfiles() } }
+        }
         // Also when only a position changed (e.g. watched further on another device), or an Up Next card did.
         .onChange(of: WidgetPublisher.signature(app.library)) { _, _ in
             Task { await WidgetPublisher.publish(app.library) }
@@ -127,6 +135,8 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             openPendingLink()
             if app.reloadSyncedTokens() { Task { await app.imdbWatchlist.load(force: true) } }
+            // Profiles that couldn't start (put.io unreachable at launch) start now; nothing once they have.
+            Task { await app.startProfiles() }
             // Watched on another device meanwhile: Continue Watching shows it now, not at the next library update.
             Task { await app.refreshContinueWatching() }
             // Saved to or removed from My List on another device.

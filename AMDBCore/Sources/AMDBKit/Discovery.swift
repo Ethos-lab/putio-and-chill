@@ -8,19 +8,49 @@ import Observation
 @Observable @MainActor
 public final class MyList {
     public private(set) var items: [SavedTitle] = []
+    /// The synced item: `MyListLog.account` for the main profile (and without profiles), "mylist.<profileID>" for another.
+    @ObservationIgnored public private(set) var account: String
     @ObservationIgnored private let store: LocalStore
     @ObservationIgnored private let synced: (any WatchLogStore)?
     @ObservationIgnored private let now: () -> Date
 
-    public init(store: LocalStore, synced: (any WatchLogStore)? = nil, now: @escaping () -> Date = Date.init) {
+    public init(store: LocalStore, synced: (any WatchLogStore)? = nil, account: String = MyListLog.account,
+                now: @escaping () -> Date = Date.init) {
         self.store = store
         self.synced = synced
+        self.account = account
         self.now = now
     }
 
     public func load() async {
-        items = await store.snapshot.myList
+        let account = account
+        let saved = await store.snapshot.myList
+        // Another profile's list was put in place meanwhile: these titles were the old one's.
+        guard account == self.account else { return }
+        items = saved
         await sync()
+    }
+
+    /// The list as dated changes (the synced log, plus titles here it never heard of): what a profile keeps.
+    public func changes() -> [MyListChange] {
+        let stored = synced.map { MyListLog.decode($0.read(account: account)) } ?? []
+        return MyListLog.merged(stored, MyListLog.untracked(items, in: stored), now: now())
+    }
+
+    /// Switches to another person's list (a profile's): its synced item, with `changes` (the profile's copy) merged
+    /// in so the list shows at once, even before iCloud Keychain brings the item to this device.
+    public func use(account: String, changes: [MyListChange]) async {
+        self.account = account
+        if let synced {
+            let stored = MyListLog.decode(synced.read(account: account))
+            let log = MyListLog.merged(stored, changes, now: now())
+            if log != stored, let data = MyListLog.encode(log) { synced.write(data, account: account) }
+            items = MyListLog.titles(log)
+        } else {
+            items = MyListLog.titles(MyListLog.merged(changes, [], now: now()))
+        }
+        let snapshot = items
+        await store.update { $0.myList = snapshot }
     }
 
     public func contains(_ item: CatalogItem) -> Bool { items.contains { $0.id == SavedTitle(item).id } }
@@ -47,9 +77,9 @@ public final class MyList {
             await store.update { $0.myList = snapshot }
             return
         }
-        let stored = MyListLog.decode(synced.read(account: MyListLog.account))
+        let stored = MyListLog.decode(synced.read(account: account))
         let log = MyListLog.merged(stored, MyListLog.untracked(items, in: stored) + (change.map { [$0] } ?? []), now: now())
-        if log != stored, let data = MyListLog.encode(log) { synced.write(data, account: MyListLog.account) }
+        if log != stored, let data = MyListLog.encode(log) { synced.write(data, account: account) }
         items = MyListLog.titles(log)
         let snapshot = items
         await store.update { $0.myList = snapshot }
