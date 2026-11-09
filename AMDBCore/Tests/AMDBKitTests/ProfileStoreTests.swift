@@ -1,3 +1,4 @@
+import AMDBCore
 import Foundation
 import Testing
 @testable import AMDBKit
@@ -65,5 +66,39 @@ struct ProfileStoreTests {
         let putio = FakePutio()
         putio.failsListing = true
         await #expect(throws: (any Error).self) { try await ProfileStore(putio: putio).list() }
+    }
+
+    @Test func aCorruptNewestFileFallsBackToTheOlderOneWhichIsKept() async throws {
+        let putio = FakePutio()
+        let store = ProfileStore(putio: putio)
+        let sara = Self.profile("Sara")
+        let folder = try await putio.createFolder(name: ProfileStore.folderName, parentID: 0).id
+        _ = try await putio.uploadFile(try ProfileFile.encode(sara), name: "\(sara.id).json", parentID: folder)
+        _ = try await putio.uploadFile(Data("garbage".utf8), name: "\(sara.id) (1).json", parentID: folder)
+        #expect(try await store.list().map(\.name) == ["Sara"])
+        #expect(putio.names(in: folder) == ["\(sara.id) (1).json", "\(sara.id).json"])
+    }
+
+    @Test func aTransportFailureReadingAFileThrows() async throws {
+        let putio = FakePutio()
+        let store = ProfileStore(putio: putio)
+        try await store.save(Self.profile("Kid"))
+        let folder = try await Self.folderID(putio)
+        let file = try #require(try await putio.listFiles(parentID: folder).files.first)
+        putio.failingData = [file.id]
+        await #expect(throws: (any Error).self) { try await store.list() }
+    }
+
+    @Test func aSaveLeavesANewerCopyUploadedMeanwhile() async throws {
+        let putio = FakePutio()
+        let store = ProfileStore(putio: putio)
+        let sara = Self.profile("Sara")
+        try await store.save(sara)
+        let folder = try await Self.folderID(putio)
+        // Another device's later upload (a higher id).
+        putio.add(PutioFile(id: 9_999_999, name: "\(sara.id) (1).json", fileType: "TEXT", parentId: folder), to: folder)
+        try await store.save(sara)
+        #expect(putio.names(in: folder).contains("\(sara.id) (1).json"))
+        #expect(putio.names(in: folder).count == 2)
     }
 }

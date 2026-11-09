@@ -11,8 +11,9 @@ public struct ProfileStore: Sendable {
 
     public init(putio: any PutioService) { self.putio = putio }
 
-    /// Every profile in put.io (none when the folder doesn't exist). Two files for one profile: the newest is read
-    /// and the others are deleted. Unreadable files are skipped.
+    /// Every profile in put.io (none when the folder doesn't exist). Per profile the newest file that reads wins;
+    /// only files older than the winner are deleted, so a copy is never deleted before a newer one has decoded.
+    /// A file that can't be decoded (or is too big, or vanished) is skipped; put.io being unreachable throws.
     public func list() async throws -> [Profile] {
         guard let folder = try await folder() else { return [] }
         let files = try await putio.listFiles(parentID: folder.id).files
@@ -25,12 +26,14 @@ public struct ProfileStore: Sendable {
         var profiles: [Profile] = []
         var extras: [Int64] = []
         for group in groups.values {
-            let newest = Self.newestFirst(group)
-            extras += newest.dropFirst().map(\.id)
-            // One bad file shouldn't hide everyone else's profile.
-            guard let data = try? await putio.fileData(id: newest[0].id, maxBytes: ProfileFile.maxBytes),
-                  let profile = try? ProfileFile.decode(data) else { continue }
-            profiles.append(profile)
+            let ordered = Self.newestFirst(group)
+            for (index, file) in ordered.enumerated() {
+                guard let data = try await Self.readable({ try await putio.fileData(id: file.id, maxBytes: ProfileFile.maxBytes) }),
+                      let profile = try? ProfileFile.decode(data) else { continue }
+                profiles.append(profile)
+                extras += ordered.dropFirst(index + 1).map(\.id)
+                break
+            }
         }
         if !extras.isEmpty { try? await putio.deleteFiles(ids: extras) }
         return profiles
@@ -53,8 +56,10 @@ public struct ProfileStore: Sendable {
     public func photo(profileID: String) async throws -> Data? {
         guard let folder = try await folder() else { return nil }
         let files = try await putio.listFiles(parentID: folder.id).files
-        guard let newest = Self.newestFirst(Self.files(of: profileID, ending: ".jpg", in: files)).first else { return nil }
-        return try await putio.fileData(id: newest.id, maxBytes: Self.maxPhotoBytes)
+        for file in Self.newestFirst(Self.files(of: profileID, ending: ".jpg", in: files)) {
+            if let data = try await Self.readable({ try await putio.fileData(id: file.id, maxBytes: Self.maxPhotoBytes) }) { return data }
+        }
+        return nil
     }
 
     /// Deletes the profile's file and photo.
@@ -76,11 +81,12 @@ public struct ProfileStore: Sendable {
         return try await putio.createFolder(name: Self.folderName, parentID: 0)
     }
 
-    /// Deletes the other files of this profile (the listing is taken after the upload, so a duplicate that put.io
-    /// renamed is included). A failed delete leaves a stale copy that `list` resolves later, so it isn't fatal.
+    /// Deletes the copies of this profile older than the file just uploaded (put.io ids increase; the listing is
+    /// taken after the upload, so a duplicate that put.io renamed is included). A newer copy, uploaded meanwhile by
+    /// another device, stays. A failed delete leaves a stale copy that `list` resolves later, so it isn't fatal.
     private func deleteOthers(of id: String, ending suffix: String, keeping keptID: Int64, in folder: PutioFile) async throws {
         let files = try await putio.listFiles(parentID: folder.id).files
-        let stale = Self.files(of: id, ending: suffix, in: files).map(\.id).filter { $0 != keptID }
+        let stale = Self.files(of: id, ending: suffix, in: files).map(\.id).filter { $0 < keptID }
         if !stale.isEmpty { try? await putio.deleteFiles(ids: stale) }
     }
 
@@ -98,8 +104,16 @@ public struct ProfileStore: Sendable {
         return UUID(uuidString: prefix) == nil ? nil : prefix.lowercased()
     }
 
-    /// ISO timestamps compare correctly as strings.
+    /// Reads a file: nil when it is too big or has vanished (skip it), an error when put.io couldn't be reached.
+    private static func readable(_ read: () async throws -> Data) async throws -> Data? {
+        do { return try await read() } catch let AppError.decoding(_, _) { return nil } catch let AppError.http(_, status) where status == 404 { return nil }
+    }
+
+    /// ISO timestamps compare correctly as strings; put.io ids increase, so a higher id breaks a tie.
     private static func newestFirst(_ files: [PutioFile]) -> [PutioFile] {
-        files.sorted { ($0.updatedAt ?? $0.createdAt ?? "") > ($1.updatedAt ?? $1.createdAt ?? "") }
+        files.sorted {
+            let (a, b) = ($0.updatedAt ?? $0.createdAt ?? "", $1.updatedAt ?? $1.createdAt ?? "")
+            return a != b ? a > b : $0.id > $1.id
+        }
     }
 }

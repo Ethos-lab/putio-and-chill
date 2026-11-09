@@ -144,7 +144,11 @@ final class FakePutio: PutioService, @unchecked Sendable {
         }
     }
 
+    /// Reading these files fails like a dropped connection.
+    var failingData: Set<Int64> = []
+
     func fileData(id: Int64, maxBytes: Int64) async throws -> Data {
+        if lock.withLock({ failingData.contains(id) }) { throw AppError.transport("offline") }
         guard let data = lock.withLock({ contents[id] }) else { throw AppError.http(service: "putio", status: 404) }
         guard Int64(data.count) <= maxBytes else { throw AppError.decoding(service: "putio", detail: "too big") }
         return data
