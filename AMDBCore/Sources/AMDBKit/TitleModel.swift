@@ -25,6 +25,8 @@ public final class TitleModel {
     public private(set) var detail: TitleDetail?
     public private(set) var episodes: [Episode] = []
     public private(set) var selectedSeason: Int?
+    /// A season was picked by hand (or asked for by an Up Next card): following the watched season stops.
+    @ObservationIgnored private var seasonChosen = false
     public private(set) var error: AppError?
     /// A load is under way (the first, or "Try Again" after an error).
     public private(set) var isLoading = false
@@ -70,14 +72,10 @@ public final class TitleModel {
             }
             if item.mediaType == .tv, let first = loaded.seasons.first?.number {
                 // The season asked for (an Up Next card), else the one being watched or up next, else the first.
-                let watching: Int? = switch library.watchingCard(tmdbID: item.tmdbID) {
-                case let .resume(entry)?: entry.match?.season
-                case let .upNext(card)?: card.season
-                case nil: nil
-                }
-                let wanted = [focus?.season, watching].compactMap { $0 }
-                let start = wanted.first { season in loaded.seasons.contains { $0.number == season } } ?? first
-                await selectSeason(start)
+                let asked = (focus?.season).flatMap { season in loaded.seasons.contains { $0.number == season } ? season : nil }
+                if asked != nil { seasonChosen = true }
+                let watching = watchingSeason.flatMap { season in loaded.seasons.contains { $0.number == season } ? season : nil }
+                await show(season: asked ?? watching ?? first)
             }
         } catch let failure as AppError {
             error = failure
@@ -86,7 +84,30 @@ public final class TitleModel {
         }
     }
 
+    /// The season of the episode being watched or up next (nil when nothing of the show has been watched).
+    public var watchingSeason: Int? {
+        switch library.watchingCard(tmdbID: item.tmdbID) {
+        case let .resume(entry)?: entry.match?.season
+        case let .upNext(card)?: card.season
+        case nil: nil
+        }
+    }
+
+    /// Moves to the season being watched once it's known (the page can open before the library has worked out
+    /// where you are), unless a season was picked by hand or asked for.
+    public func followWatchingSeason() async {
+        guard !seasonChosen, let seasons = detail?.seasons, let season = watchingSeason, season != selectedSeason,
+              seasons.contains(where: { $0.number == season }) else { return }
+        await show(season: season)
+    }
+
+    /// A season picked by hand: the page stays on it.
     public func selectSeason(_ number: Int) async {
+        seasonChosen = true
+        await show(season: number)
+    }
+
+    private func show(season number: Int) async {
         selectedSeason = number
         episodeRatings = [:]
         async let loadedRatings = seasonRatings(number)

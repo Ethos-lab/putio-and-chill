@@ -437,6 +437,8 @@ struct TVEpisodes: View {
         .seasonQuestion($seasonQuestion) { asked, note in
             if let season = asked.target.season { openVersions(season, asked.target.episode, note: note) }
         }
+        // Opened before the library knew where you are: move to the season being watched once it's known.
+        .task(id: "\(model.watchingSeason ?? 0)-\(model.detail != nil)") { await model.followWatchingSeason() }
         .alert(deleting.count == 1 ? "Delete this episode from put.io?" : "Delete \(deleting.count) files from put.io?",
                isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } })) {
             Button("Cancel", role: .cancel) {}

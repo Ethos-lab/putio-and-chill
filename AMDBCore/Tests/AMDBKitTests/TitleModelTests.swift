@@ -199,4 +199,25 @@ import Testing
         #expect(model.isSeasonWatched(1))
         #expect(!model.isSeasonWatched(2))
     }
+
+    /// Opened before the library knows where you are: the page starts on Season 1, then moves to the season being
+    /// watched once that's known. A season you picked yourself stays.
+    @Test func showMovesToTheSeasonBeingWatchedOnceKnown() async {
+        let store = LocalStore(fileURL: nil)
+        let library = LibraryIndex(store: store)
+        library.configure(putio: FakePutio(), catalog: Self.catalog)
+        let model = TitleModel(item: Self.severance, catalog: Self.catalog, library: library, transfers: TransferMonitor(store: store))
+        await model.load()
+        #expect(model.selectedSeason == 1)
+        await library.record(file: PutioFile(id: 21, name: "Severance.S02E04.mkv", fileType: "VIDEO", startFrom: 1250),
+                             match: LibraryMatch(tmdbID: 95396, mediaType: .tv, season: 2, episode: 4, confidence: 1))
+        #expect(model.watchingSeason == 2)
+        await model.followWatchingSeason()
+        #expect(model.selectedSeason == 2)
+        #expect(model.episodes.map(\.number) == [4])
+        // Picked by hand: it stays.
+        await model.selectSeason(1)
+        await model.followWatchingSeason()
+        #expect(model.selectedSeason == 1)
+    }
 }

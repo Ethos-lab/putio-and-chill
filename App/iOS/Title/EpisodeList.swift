@@ -47,6 +47,8 @@ struct EpisodeList: View {
             }
         }
         .padding(.horizontal, Metrics.gutter(sizeClass))
+        // Opened before the library knew where you are: move to the season being watched once it's known.
+        .task(id: "\(model.watchingSeason ?? 0)-\(model.detail != nil)") { await model.followWatchingSeason() }
     }
 
     private func seasonMenu(_ seasons: [SeasonSummary]) -> some View {

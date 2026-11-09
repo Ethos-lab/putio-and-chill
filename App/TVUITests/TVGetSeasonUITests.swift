@@ -39,12 +39,10 @@ final class TVGetSeasonUITests: XCTestCase {
         let remote = XCUIRemote.shared
         remote.press(.right)
         sleep(1)
-        // Down to the season chips, Season 2 (opened right at launch the page can start on Season 1), then down to
-        // its episodes and Right to E4 (the shelf starts at E1).
+        // Opened right at launch, the page moves to Season 2 by itself once Up Next is known. Down past the season
+        // chips to the episodes, Right to E4 (the shelf starts at E1).
+        sleep(2)
         remote.press(.down); sleep(1)
-        let season2 = app.buttons.matching(NSPredicate(format: "label == 'Season 2'")).firstMatch
-        if !season2.hasFocus { remote.press(.right); sleep(1) }
-        remote.press(.select); sleep(3)
         remote.press(.down); sleep(1)
         for _ in 0..<3 { remote.press(.right); usleep(600_000) }
         sleep(2)
