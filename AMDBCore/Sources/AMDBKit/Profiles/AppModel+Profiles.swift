@@ -1,6 +1,35 @@
 import AMDBCore
 import Foundation
 
+// Profiles in the app: the state, in brief (properties on `AppModel` unless noted).
+//
+// Which profile the app holds
+// - `appliedProfileID` / `appliedIsMain`: whose watch state, lists and settings the app holds (kept across launches,
+//   `appliedRecordKey`); nil: none yet, the app's own data. `appliedIsMain` decides whether put.io's and the servers'
+//   watch state are read and sent (`LibraryIndex.followsSharedWatchState`).
+// - `profiles.activeID`: the profile picked (remembered per account on iPhone, iPad and Mac).
+// - `profilePicked`: someone picked on this device (this launch on Apple TV); false: Who's watching? asks.
+// - `hasUnclaimedHistory`: a joining device's own data, nobody's until the first pick (out of put.io meanwhile);
+//   `historyClaimed`: it was given this session, so a start still running doesn't hold it again.
+//
+// Guards for work that spans an `await`
+// - `profileGeneration`: bumped by every apply; a capture or apply step that spanned one gives up.
+// - `applyingProfile`: applies under way; nothing is captured meanwhile (the app is half one profile, half another).
+// - `profilesAccountGeneration`: bumped when put.io connects, disconnects or changes account; profile work for the
+//   old account stops.
+// - `profilesStart` / `profilesStarted`: the start (first read of put.io) under way / done; `profileReset`: a reset
+//   to one person whose lists aren't in place yet; `applyPendingKey`: an apply the app quit in the middle of.
+//
+// Saving
+// - `profileSaveLoop`: the 30-second check (`saveActiveProfileIfChanged`). `lastProfileMark`: what could change the
+//   profile at the last check (nothing new: nothing captured). `lastProfileSaveAt`: at most one save a minute while
+//   something plays. `lastSavedProfile`: the copy last saved (a capture equal to it isn't uploaded).
+//   `profileBaseline`: what the app showed at the last capture (tells this device's changes from other devices').
+// - `lastProfilesRefresh`: put.io's profiles last read after the start (`refreshProfiles`, at most once a minute
+//   unless Who's watching? opens).
+// - `mainUnsentKey` (UserDefaults, per account): the main profile's positions put.io wasn't sent yet while another
+//   profile is the app's; `mainUnsentSend` sends them. `givenHistoryKey`: what this device gave another profile.
+
 /// What the app holds of the person at a capture (`AppModel.captured`): copies, so the work runs off the main actor.
 struct CapturedState: Sendable {
     var watch: ProfileWatchState

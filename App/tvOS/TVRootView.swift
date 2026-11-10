@@ -107,7 +107,7 @@ struct TVRootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active, app.isSignedIn {
                 TVTopShelfPublisher.publish(app.library, force: true)
-                app.appWillLeave()
+                app.appWillLeave { BackgroundSave.run($0, $1) }
             }
             // Saved to or removed from My List on another device.
             if phase == .active { Task { await app.myList.sync() } }

@@ -75,7 +75,7 @@ struct AMDBApp: App {
                         // iPhone the first one, without a relaunch.
                         Task { await model.registry.checkDocuments() }
                     case .background:
-                        model.appWillLeave()
+                        model.appWillLeave { BackgroundSave.run($0, $1) }
                         BackgroundRefresh.schedule(every: model.settings.libraryUpdateMinutes)
                     default:
                         break

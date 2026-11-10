@@ -574,9 +574,11 @@ public final class AppModel {
     }
 
     /// The app is leaving the screen: anything the shared list didn't get yet is written now, and the profile is saved.
-    public func appWillLeave() {
+    /// `keepAlive` runs the save as work the system lets finish once the app is in the background (the app passes
+    /// `BackgroundSave.run`); by default it's a plain task.
+    public func appWillLeave(keepAlive: (String, @escaping @MainActor () async -> Void) -> Void = { _, work in Task { await work() } }) {
         watchLog.flush()
-        Task { await saveActiveProfileIfChanged() }
+        keepAlive("Save profile") { [weak self] in await self?.saveActiveProfileIfChanged() }
     }
 
     /// What "Organize library" would move, using `layout` (the Settings being edited).

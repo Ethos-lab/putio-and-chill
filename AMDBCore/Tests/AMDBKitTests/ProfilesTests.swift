@@ -704,6 +704,25 @@ struct AppProfilesTests {
         #expect(putio.uploads.count == uploads + 1)
     }
 
+    /// Leaving the app saves the profile in work the system is asked to finish (`BackgroundSave` in the app), so the
+    /// app being suspended doesn't cut the save short.
+    @Test func leavingTheAppSavesTheProfileInWorkKeptAlive() async throws {
+        let putio = FakePutio()
+        let app = makeApp(putio)
+        await app.startProfiles(now: Self.now)
+        app.library.noteProgress(fileID: 5, seconds: 700)
+        let uploads = putio.uploads.count
+        var names: [String] = []
+        var work: Task<Void, Never>?
+        app.appWillLeave { name, save in
+            names.append(name)
+            work = Task { await save() }
+        }
+        await work?.value
+        #expect(names == ["Save profile"])
+        #expect(putio.uploads.count == uploads + 1)
+    }
+
     @Test func theMainProfileIsMadeFromTodaysDataOnFirstStart() async throws {
         let putio = FakePutio()
         let app = makeApp(putio)
