@@ -99,20 +99,37 @@ struct ProfilesTests {
         #expect(restarted.all.isEmpty)
     }
 
-    @Test func aLocalEditIsNotDroppedWhenPutioLacksTheProfile() async throws {
+    /// Deleted on another device after put.io had it: a change made here since doesn't bring it back (neither a
+    /// refresh nor a save sends it); one never sent is still sent.
+    @Test func aLocalEditDoesNotBringBackAProfileDeletedElsewhere() async throws {
         let (here, putio) = make()
         var sara = Self.profile("Sara", icon: .star)
         await here.add(sara)
+        here.setActive(sara.id)
         try await ProfileStore(putio: putio).delete(profileID: sara.id)
-        // Changed here after the copy put.io had: sent again rather than thrown away.
         sara.name = "Sara K"
         sara.identityAt = Self.now.addingTimeInterval(60)
         sara.updatedAt = Self.now.addingTimeInterval(60)
         here.keep(sara)
         #expect(await here.refresh(now: Self.now))
+        #expect(here.all.isEmpty)
+        #expect(here.activeID == nil)
+        #expect(try await ProfileStore(putio: putio).list().isEmpty)
+
+        var kid = Self.profile("Kid", icon: .paw)
+        await here.add(kid)
+        try await ProfileStore(putio: putio).delete(profileID: kid.id)
+        kid.name = "Kid K"
+        #expect(await here.save(kid, now: Self.now.addingTimeInterval(70)) == false)
+        #expect(here.all.isEmpty)
+        #expect(try await ProfileStore(putio: putio).list().isEmpty)
+
+        putio.failsListing = true
+        let offline = Self.profile("Sam", icon: .moon)
+        await here.add(offline)
+        putio.failsListing = false
         #expect(await here.refresh(now: Self.now))
-        #expect(here.all.map(\.name) == ["Sara K"])
-        #expect(try await ProfileStore(putio: putio).list().map(\.name) == ["Sara K"])
+        #expect(try await ProfileStore(putio: putio).list().map(\.name) == ["Sam"])
     }
 
     @Test func aSaveDuringARefreshIsNotDropped() async throws {
@@ -1148,6 +1165,33 @@ struct AppProfilesTests {
         #expect(await app.deleteProfile(other.id))
         #expect(app.profiles.active?.isMain == true)
         #expect(!app.needsPicker)
+    }
+
+    /// Another device deleted the profile this one is on: its next save doesn't bring it back, and the app falls back
+    /// to the main profile.
+    @Test func aProfileDeletedOnAnotherDeviceIsNotBroughtBack() async throws {
+        let putio = FakePutio()
+        let here = makeApp(putio)
+        await here.startProfiles(now: Self.now)
+        let main = try #require(here.profiles.active)
+        var kid = Profile(name: "Kid", icon: .paw, isMain: false, settings: here.settings.personal, now: Self.now)
+        kid.settings.audioLanguage = "fr"
+        await here.profiles.add(kid)
+        await here.switchProfile(to: kid.id)
+        #expect(here.settings.audioLanguage == "fr")
+
+        let there = makeApp(putio)
+        await there.startProfiles(now: Self.now.addingTimeInterval(5))
+        #expect(await there.deleteProfile(kid.id))
+
+        await here.myList.toggle(Self.heat)
+        await here.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(10))
+        #expect(try await ProfileStore(putio: putio).list().map(\.id) == [main.id])
+        #expect(!here.profiles.all.contains { $0.id == kid.id })
+        #expect(here.profiles.active?.id == main.id)
+        #expect(here.library.followsSharedWatchState)
+        #expect(here.settings.audioLanguage != "fr")
+        #expect(here.myList.items.isEmpty)
     }
 
     // MARK: Leaks at sign-out, launch and account change

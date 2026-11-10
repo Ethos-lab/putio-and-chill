@@ -275,7 +275,13 @@ public final class Profiles {
     /// its way is deleted from put.io again (best effort; `refresh` retries). False when it didn't stay in put.io.
     @discardableResult
     private func upload(_ profile: Profile, store: ProfileStore, generation: Int) async -> Bool {
-        do { try await store.save(profile) } catch {
+        // Once in put.io, a profile missing there was deleted on another device: not brought back. (The main profile
+        // can't be deleted: a folder that lists nothing just gets it again.)
+        let mustExist = savedAt[profile.id] != nil && !profile.isMain
+        do { try await store.save(profile, mustExist: mustExist) } catch is ProfileStore.Gone {
+            if generation == self.generation { deletedElsewhere(profile.id) }
+            return false
+        } catch {
             if generation == self.generation { problem = Self.saveProblem }
             return false
         }
@@ -368,6 +374,14 @@ public final class Profiles {
         guard let store else { return }
         guard await sendPhoto(of: id, store: store, generation: generation) else { return }
         await save(profile, now: now)
+    }
+
+    /// Deleted on another device: gone here too (the app falls back from it if it held it).
+    private func deletedElsewhere(_ id: String) {
+        all.removeAll { $0.id == id }
+        forget(id)
+        if activeID == id { setActive(nil) }
+        saveLocal()
     }
 
     // MARK: - Photos

@@ -56,9 +56,19 @@ public struct ProfileStore: Sendable {
         return Listing(profiles: profiles, unreadable: unreadable)
     }
 
-    /// Uploads the profile, then deletes its older file(s).
-    public func save(_ profile: Profile) async throws {
+    /// put.io no longer has the profile a save was told must be there (`save(_:mustExist:)`): deleted elsewhere.
+    public struct Gone: Error {}
+
+    /// Uploads the profile, then deletes its older file(s). `mustExist`: the profile was in put.io, so a save finding
+    /// no file of it (another device deleted it) throws `Gone` rather than bringing it back. A copy is replaced by
+    /// uploading the new one first, so a profile being saved elsewhere always has a file.
+    public func save(_ profile: Profile, mustExist: Bool = false) async throws {
         let data = try ProfileFile.encode(profile)
+        if mustExist {
+            guard let folder = try await folder(),
+                  !Self.files(of: profile.id, ending: ".json", in: try await putio.listFiles(parentID: folder.id).files).isEmpty
+            else { throw Gone() }
+        }
         let folder = try await folderCreatingIfNeeded()
         let uploaded = try await putio.uploadFile(data, name: "\(profile.id).json", parentID: folder.id)
         try await deleteOthers(of: profile.id, ending: ".json", keeping: uploaded.id, in: folder)

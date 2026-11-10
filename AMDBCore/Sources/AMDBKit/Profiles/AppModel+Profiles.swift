@@ -304,6 +304,16 @@ extension AppModel {
         if sent, account == profilesAccountGeneration, appliedProfileID == kept.id {
             lastSavedProfile = profiles.all.first { $0.id == kept.id }
         }
+        if account == profilesAccountGeneration { await fallBackFromDeletedProfile() }
+    }
+
+    /// The profile the app holds was deleted on another device (`Profiles` dropped it): the main profile takes over,
+    /// switched to on iPhone, iPad and Mac; Apple TV asks Who's watching? again.
+    func fallBackFromDeletedProfile() async {
+        guard profilesStarted, applyingProfile == 0, let id = appliedProfileID, !profiles.all.contains(where: { $0.id == id }),
+              let main = profiles.all.first(where: \.isMain) else { return }
+        if asksWhoIsWatchingEveryLaunch { profilePicked = false }
+        await apply(main, remember: profilePicked && !asksWhoIsWatchingEveryLaunch)
     }
 
     /// Captures the applied profile into its local copy when it changed since its last save; returns that copy to
