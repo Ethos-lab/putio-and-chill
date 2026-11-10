@@ -13,6 +13,8 @@ public final class MyList {
     /// Saves and removals not shown (by title id, up to the date given): this device's history given to another
     /// profile. The synced item keeps them (other devices share it); a later change to the title shows again.
     @ObservationIgnored public private(set) var hidden: [String: Date] = [:]
+    /// Bumped whenever the list or its log may have changed (the profile's 30-second check captures only after one).
+    @ObservationIgnored public private(set) var version = 0
     @ObservationIgnored private let store: LocalStore
     @ObservationIgnored private let synced: (any WatchLogStore)?
     @ObservationIgnored private let now: () -> Date
@@ -31,6 +33,7 @@ public final class MyList {
         // Another profile's list was put in place meanwhile: these titles were the old one's.
         guard account == self.account else { return }
         items = saved
+        version &+= 1
         await sync()
     }
 
@@ -43,6 +46,7 @@ public final class MyList {
     /// Hides these changes from here on (`hidden`); the list shows without them at the next `use`, `load` or sync.
     public func hide(_ changes: [String: Date]) {
         hidden = changes
+        version &+= 1
     }
 
     private func shown(_ log: [MyListChange]) -> [MyListChange] {
@@ -54,6 +58,7 @@ public final class MyList {
     /// in so the list shows at once, even before iCloud Keychain brings the item to this device.
     public func use(account: String, changes: [MyListChange]) async {
         self.account = account
+        version &+= 1
         if let synced {
             let stored = MyListLog.decode(synced.read(account: account))
             let log = MyListLog.merged(stored, changes, now: now())
@@ -85,6 +90,7 @@ public final class MyList {
     /// Merges this device's list and `change` with the shared log, writes the log back if that changed it, and makes
     /// the list (here and in `LocalStore`) what the log says.
     private func save(_ change: MyListChange?) async {
+        version &+= 1
         guard let synced else {
             let snapshot = items
             await store.update { $0.myList = snapshot }

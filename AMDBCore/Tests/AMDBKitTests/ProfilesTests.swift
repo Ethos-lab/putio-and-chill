@@ -638,6 +638,72 @@ struct AppProfilesTests {
         #expect(putio.uploads.count == uploads)
     }
 
+    /// The 30-second check captures nothing while nothing changed (a capture of thousands of positions isn't free);
+    /// any change to what a profile holds makes the next check capture.
+    @Test func aCheckWithNothingNewCapturesNothing() async throws {
+        let putio = FakePutio()
+        let app = makeApp(putio, keychain: InMemoryWatchLogStore())
+        await app.startProfiles(now: Self.now)
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(30), throttled: true)
+        let captures = app.profileCaptures
+        for tick in 2...5 { await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(Double(tick) * 30), throttled: true) }
+        #expect(app.profileCaptures == captures)
+
+        var expected = captures
+        let changes: [(String, () async -> Void)] = [
+            ("My List", { await app.myList.toggle(Self.heat) }),
+            ("a position", { app.library.noteProgress(fileID: 5, seconds: 700, now: Self.now) }),
+            ("a play", { app.watchLog.record(WatchLogEntry(fileID: 5, seconds: 700, at: Self.now)) }),
+            ("a followed show", { await app.episodeAlerts.setFollowing(Self.severance, true) }),
+            ("a search", { await app.store.update { $0.recentSearches = ["heat"] } }),
+            ("a setting", {
+                var settings = app.settings
+                settings.audioLanguage = "de"
+                app.updateSettings(settings)
+            }),
+        ]
+        for (index, (what, change)) in changes.enumerated() {
+            await change()
+            let at = Self.now.addingTimeInterval(Double(1000 + index * 100))
+            await app.saveActiveProfileIfChanged(now: at)
+            expected += 1
+            #expect(app.profileCaptures == expected, "\(what)")
+            await app.saveActiveProfileIfChanged(now: at.addingTimeInterval(30))
+            #expect(app.profileCaptures == expected, "\(what), then nothing")
+        }
+        #expect(app.profiles.active?.settings.audioLanguage == "de")
+    }
+
+    /// While something plays (the player saves its position every few seconds), the 30-second check saves the profile
+    /// at most once a minute; a save on its own (leaving, the player closing) isn't held back.
+    @Test func whilePlayingTheProfileIsSavedAtMostOnceAMinute() async throws {
+        let putio = FakePutio()
+        let app = makeApp(putio)
+        await app.startProfiles(now: Self.now)
+        let t = Self.now
+        var uploads = putio.uploads.count
+        func tick(_ seconds: Int, at offset: TimeInterval) async {
+            app.library.noteProgress(fileID: 5, seconds: seconds, now: t.addingTimeInterval(offset - 5))
+            await app.saveActiveProfileIfChanged(now: t.addingTimeInterval(offset), throttled: true)
+        }
+        await tick(100, at: 30)
+        #expect(putio.uploads.count == uploads + 1)
+        uploads = putio.uploads.count
+        await tick(130, at: 60)
+        #expect(putio.uploads.count == uploads, "30 s after the last save")
+        await tick(160, at: 90)
+        #expect(putio.uploads.count == uploads + 1, "a minute after it")
+        uploads = putio.uploads.count
+        app.library.noteProgress(fileID: 5, seconds: 170, now: t.addingTimeInterval(100))
+        await app.saveActiveProfileIfChanged(now: t.addingTimeInterval(110))
+        #expect(putio.uploads.count == uploads + 1, "the player closed")
+        uploads = putio.uploads.count
+        // Stopped playing: the next change is saved at the next check.
+        app.library.noteProgress(fileID: 6, seconds: 50, now: t.addingTimeInterval(115))
+        await app.saveActiveProfileIfChanged(now: t.addingTimeInterval(300), throttled: true)
+        #expect(putio.uploads.count == uploads + 1)
+    }
+
     @Test func theMainProfileIsMadeFromTodaysDataOnFirstStart() async throws {
         let putio = FakePutio()
         let app = makeApp(putio)

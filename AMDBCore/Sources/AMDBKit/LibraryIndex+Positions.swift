@@ -17,6 +17,13 @@ extension LibraryIndex {
         return now.timeIntervalSince(progress.at) < 120
     }
 
+    /// Something is being played on this device, as far as can be told: the player saved a position in the last two
+    /// minutes.
+    public func isPlayingNow(now: Date = Date()) -> Bool {
+        guard let last = lastProgressAt else { return false }
+        return now.timeIntervalSince(last) < 120
+    }
+
     /// Gives `to` (a new version) where `from` (the copy it replaces) was: its position and whether it was watched,
     /// when `from` was watched more recently. Saved for put.io like a position played here (the main profile's only).
     public func carryWatchState(from: Int64, to: Int64, now: Date = Date()) {

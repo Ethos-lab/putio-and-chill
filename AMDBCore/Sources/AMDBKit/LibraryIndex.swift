@@ -180,7 +180,11 @@ public final class LibraryIndex {
     /// it before writing anything: after a sign-out, or another account signing in, what it read is not this account's.
     @ObservationIgnored private(set) var generation = 0
     /// Resume positions, newest wins (`WatchProgress.merged`); kept in the cache and never dropped by an update.
-    var positions: [Int64: WatchProgress] = [:]
+    var positions: [Int64: WatchProgress] = [:] { didSet { watchStateVersion &+= 1 } }
+    /// Bumped by every change to `positions` or `hiddenCards`: the profile's 30-second check captures only after one.
+    @ObservationIgnored public private(set) var watchStateVersion = 0
+    /// When the player last saved a position here (it does every few seconds while playing).
+    @ObservationIgnored public private(set) var lastProgressAt: Date?
     /// Video lengths (seconds) seen by the player, so cards can show how much is left.
     var durations: [Int64: Int] = [:]
     /// Order in which files were watched this session (higher = more recent); a counter, so ties can't happen.
@@ -197,7 +201,7 @@ public final class LibraryIndex {
     /// What TMDB said comes after each show's watched episode (`ContinueWatching`); kept for this session.
     var upNextFound: [EpisodeKey: UpNextFound] = [:]
     /// Files whose Continue Watching card was removed, with what the card showed then (`ContinueWatching.swift`).
-    var hiddenCards: [Int64: Int] = [:]
+    var hiddenCards: [Int64: Int] = [:] { didSet { watchStateVersion &+= 1 } }
     /// put.io, for reading and sending positions (`LibraryIndex+Positions`).
     var putioService: (any PutioService)? { putio }
     /// The main profile: put.io's start-from and other servers' played state are read and positions are sent back.
@@ -726,6 +730,7 @@ public final class LibraryIndex {
                                                                                   finishedAt: watched ? now : nil))
         touchCount += 1
         touchedOrder[fileID] = touchCount
+        lastProgressAt = now
         Task { await persist() }
     }
 

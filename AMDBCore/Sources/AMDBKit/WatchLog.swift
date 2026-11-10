@@ -116,6 +116,8 @@ public final class WatchLogSync {
     }
     /// The put.io account's item; nil until the account is known (plays wait in `entries` meanwhile).
     public private(set) var account: String?
+    /// Bumped whenever `entries` may have changed (the profile's 30-second check captures only after one).
+    public private(set) var version = 0
     private var unsaved = false
 
     /// No store (demo mode, tests): nothing is read or written.
@@ -132,6 +134,7 @@ public final class WatchLogSync {
         // Plays recorded before the account was known belong to it; another account's never carry over.
         if self.account != nil || account == nil { merged = []; unsaved = false }
         self.account = account
+        version &+= 1
         if unsaved { sync() }
     }
 
@@ -143,7 +146,9 @@ public final class WatchLogSync {
     }
 
     public func hide(_ keys: Set<WatchLogKey>) {
+        guard keys != hidden else { return }
         hidden = keys
+        version &+= 1
     }
 
     /// A play on this device (playback paused or stopped, the app left, the video ended).
@@ -152,6 +157,7 @@ public final class WatchLogSync {
         var entry = entry
         entry.device = entry.device ?? deviceName
         merged = WatchLog.merged(merged, [entry])
+        version &+= 1
         unsaved = true
         sync()
     }
@@ -165,7 +171,9 @@ public final class WatchLogSync {
     private func sync() {
         guard let store, let account else { return }
         let stored = WatchLog.decode(store.read(account: account))
+        let before = merged
         merged = WatchLog.merged(merged, stored)
+        if merged != before { version &+= 1 }
         if merged != stored, let data = WatchLog.encode(merged) { store.write(data, account: account) }
         unsaved = false
     }

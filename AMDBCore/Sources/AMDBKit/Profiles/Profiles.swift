@@ -92,13 +92,14 @@ public final class Profiles {
         let oldURL = fileURL
         let oldActive = activeKey
         account = new
-        if let newURL = fileURL, FileManager.default.fileExists(atPath: newURL.path) {
-            if let oldURL { try? FileManager.default.removeItem(at: oldURL) }
+        // On `disk`, after the writes before.
+        let newExists = fileURL.map { url in Self.disk.sync { FileManager.default.fileExists(atPath: url.path) } } ?? false
+        if let oldURL { Self.disk.async { try? FileManager.default.removeItem(at: oldURL) } }
+        if newExists {
             let active = activeID
             loadLocal()
             activeID = active.flatMap { id in all.contains { $0.id == id } ? id : nil }
         } else {
-            if let oldURL { try? FileManager.default.removeItem(at: oldURL) }
             saveLocal()
         }
         if let oldActive, let newActive = activeKey {
@@ -254,10 +255,16 @@ public final class Profiles {
     @discardableResult
     public func save(_ profile: Profile, now: Date = Date()) async -> Bool {
         guard let store, deletedIDs[profile.id] == nil else { return false }
-        var saving = all.first { $0.id == profile.id }.map { Profile.merged($0, profile, now: now) } ?? profile
+        let local = all.first { $0.id == profile.id }
+        var saving = local.map { Profile.merged($0, profile, now: now) } ?? profile
         saving.updatedAt = max(saving.updatedAt, now)
-        // As put.io will have it (dates to the millisecond), so the next refresh compares like with like.
-        saving = Self.asSaved(saving)
+        // As put.io will have it (dates to the millisecond), so the next refresh compares like with like. Off the main
+        // actor (a large profile takes a while to encode).
+        saving = await Self.asSavedOffMain(saving)
+        guard deletedIDs[profile.id] == nil else { return false }
+        // The local copy changed meanwhile (a refresh merged another device's changes): merged in too.
+        let latest = all.first { $0.id == profile.id }
+        if let latest, latest != local { saving = Self.asSaved(Profile.merged(latest, saving, now: now)) }
         // Kept before the upload, so a refresh meanwhile merges into it rather than being overwritten after.
         keep(saving)
         let generation = generation
@@ -464,10 +471,14 @@ public final class Profiles {
     // "deletedIDs": {id: ISO date}, "photoUnsent": [...], "photoAt": {id: ISO date} }. Profiles go through
     // ProfileFile, so fields a newer build wrote survive here too.
 
+    /// Local files are written in order on this queue, off the main actor (encoding every profile takes a while); a
+    /// read waits for the writes before it.
+    private static let disk = DispatchQueue(label: "Profiles.local", qos: .utility)
+
     private func loadLocal() {
         all = []
         clearState()
-        guard let url = fileURL, let data = try? Data(contentsOf: url),
+        guard let url = fileURL, let data = Self.disk.sync(execute: { try? Data(contentsOf: url) }),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
         let profiles = (object["profiles"] as? [[String: Any]] ?? []).compactMap { item -> Profile? in
             guard let data = try? JSONSerialization.data(withJSONObject: item) else { return nil }
@@ -487,21 +498,25 @@ public final class Profiles {
 
     private func saveLocal() {
         guard let url = fileURL else { return }
-        let profiles = all.compactMap { profile -> Any? in
-            guard let data = try? ProfileFile.encode(profile) else { return nil }
-            return try? JSONSerialization.jsonObject(with: data)
+        // Copies of the state now; encoded and written on `disk`.
+        let (all, savedAt, missingOnce, deletedIDs, photoUnsent, photoAt) = (all, savedAt, missingOnce, deletedIDs, photoUnsent, photoAt)
+        Self.disk.async {
+            let profiles = all.compactMap { profile -> Any? in
+                guard let data = try? ProfileFile.encode(profile) else { return nil }
+                return try? JSONSerialization.jsonObject(with: data)
+            }
+            let object: [String: Any] = [
+                "profiles": profiles,
+                "savedAt": savedAt.mapValues(ProfileFile.string(from:)),
+                "missingOnce": missingOnce.sorted(),
+                "deletedIDs": deletedIDs.mapValues(ProfileFile.string(from:)),
+                "photoUnsent": photoUnsent.sorted(),
+                "photoAt": photoAt.mapValues(ProfileFile.string(from:)),
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
         }
-        let object: [String: Any] = [
-            "profiles": profiles,
-            "savedAt": savedAt.mapValues(ProfileFile.string(from:)),
-            "missingOnce": missingOnce.sorted(),
-            "deletedIDs": deletedIDs.mapValues(ProfileFile.string(from:)),
-            "photoUnsent": photoUnsent.sorted(),
-            "photoAt": photoAt.mapValues(ProfileFile.string(from:)),
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
     }
 
     private static func dates(_ value: Any?) -> [String: Date] {
@@ -509,8 +524,13 @@ public final class Profiles {
     }
 
     /// The profile as put.io will have it after a save (dates to the millisecond).
-    static func asSaved(_ profile: Profile) -> Profile {
+    nonisolated static func asSaved(_ profile: Profile) -> Profile {
         (try? ProfileFile.decode(ProfileFile.encode(profile))) ?? profile
+    }
+
+    /// `asSaved`, off the main actor.
+    nonisolated static func asSavedOffMain(_ profile: Profile) async -> Profile {
+        await Task.detached(priority: .utility) { asSaved(profile) }.value
     }
 
     private var fileURL: URL? {

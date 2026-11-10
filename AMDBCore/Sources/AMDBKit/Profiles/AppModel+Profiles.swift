@@ -1,10 +1,21 @@
 import AMDBCore
 import Foundation
 
+/// What the app holds of the person at a capture (`AppModel.captured`): copies, so the work runs off the main actor.
+struct CapturedState: Sendable {
+    var watch: ProfileWatchState
+    var log: [WatchLogEntry]
+    var personal: PersonalSettings
+    var myList: [MyListChange]
+    var followed: [SavedTitle]?
+    var searches: [String]?
+    var subtitleChoices: [Int64: SubtitleChoice]?
+}
+
 /// What the app showed when its state last went into the applied profile's local copy. A capture compares with it to
 /// tell what changed here (a show followed, a setting) from what another device changed in the profile meanwhile, so
 /// this device's older view never undoes a newer change made elsewhere.
-struct ProfileBaseline {
+struct ProfileBaseline: Sendable {
     var id: String
     var followed: [SavedTitle]
     /// nil: whatever the app has counts as unchanged (the profile's are kept).
@@ -298,14 +309,29 @@ extension AppModel {
         if profilesStart == task { profilesStart = nil }
     }
 
+    /// How often the profile is saved at most while something plays (the player saves its position every few seconds).
+    static let playbackSaveInterval: TimeInterval = 60
+
     /// Saves the active profile when it changed since the last save (the 30-second check, leaving, player closed).
-    public func saveActiveProfileIfChanged(now: Date = Date()) async {
+    /// Nothing that can change it changed since the last check (`ProfileChangeMark`): nothing is captured.
+    /// `throttled` (the 30-second check): while something plays, not more than once a minute.
+    public func saveActiveProfileIfChanged(now: Date = Date(), throttled: Bool = false) async {
+        guard profiles.isEnabled, let id = appliedProfileID else { return }
         let account = profilesAccountGeneration
-        guard let kept = await keepActiveProfileIfChanged(now: now) else { return }
+        let mark = await profileChangeMark(id: id)
+        guard account == profilesAccountGeneration, appliedProfileID == id, mark != lastProfileMark else { return }
+        if throttled, library.isPlayingNow(now: now), let last = lastProfileSaveAt,
+           now.timeIntervalSince(last) < Self.playbackSaveInterval { return }
+        guard let kept = await keepActiveProfileIfChanged(now: now) else {
+            if account == profilesAccountGeneration, appliedProfileID == id { lastProfileMark = mark }
+            return
+        }
+        lastProfileSaveAt = now
         let sent = await profiles.save(kept, now: now)
         // Not sent (put.io unreachable): the next check tries again.
         if sent, account == profilesAccountGeneration, appliedProfileID == kept.id {
             lastSavedProfile = profiles.all.first { $0.id == kept.id }
+            lastProfileMark = mark
         }
         if account == profilesAccountGeneration { await fallBackFromDeletedProfile() }
     }
@@ -388,24 +414,46 @@ extension AppModel {
     // MARK: - Capture
 
     /// The app's state merged into `profile`, and what the app showed (the next baseline). Nil when a profile was
-    /// being applied meanwhile (the app's state was half one profile's, half another's).
+    /// being applied meanwhile (the app's state was half one profile's, half another's). The merge and the file
+    /// round trip run off the main actor (a profile can hold thousands of positions).
     func capture(into profile: Profile, baseline: ProfileBaseline?, now: Date) async -> (profile: Profile, seen: ProfileBaseline)? {
         guard applyingProfile == 0 else { return nil }
         let generation = profileGeneration
         let snapshot = await store.snapshot
         guard generation == profileGeneration, applyingProfile == 0 else { return nil }
-        return captureNow(into: profile, baseline: baseline, now: now, followed: snapshot.followedShows,
-                          searches: snapshot.recentSearches, subtitleChoices: snapshot.subtitleChoices)
+        let state = captureState(followed: snapshot.followedShows, searches: snapshot.recentSearches,
+                                 subtitleChoices: snapshot.subtitleChoices)
+        let captured = await Task.detached(priority: .utility) {
+            Self.captured(state, into: profile, baseline: baseline, now: now)
+        }.value
+        guard generation == profileGeneration, applyingProfile == 0 else { return nil }
+        return captured
     }
 
-    /// The capture, with the lists the local store holds passed in (nil: not known here, the profile's are kept).
+    /// The capture at once, on the main actor (signing out), with the lists the local store holds passed in (nil: not
+    /// known here, the profile's are kept).
     func captureNow(into profile: Profile, baseline: ProfileBaseline?, now: Date, followed: [SavedTitle]?,
                     searches: [String]?, subtitleChoices: [Int64: SubtitleChoice]?) -> (profile: Profile, seen: ProfileBaseline) {
+        Self.captured(captureState(followed: followed, searches: searches, subtitleChoices: subtitleChoices),
+                      into: profile, baseline: baseline, now: now)
+    }
+
+    /// What the app holds of the person now (cheap copies: the work is in `captured`).
+    private func captureState(followed: [SavedTitle]?, searches: [String]?,
+                              subtitleChoices: [Int64: SubtitleChoice]?) -> CapturedState {
+        profileCaptures += 1
+        return CapturedState(watch: library.exportWatchState(), log: watchLog.entries, personal: settings.personal,
+                             myList: myList.changes(), followed: followed, searches: searches, subtitleChoices: subtitleChoices)
+    }
+
+    /// The app's state (`state`) merged into `profile`, as put.io will have it, and what the app showed.
+    nonisolated static func captured(_ state: CapturedState, into profile: Profile, baseline: ProfileBaseline?,
+                                     now: Date) -> (profile: Profile, seen: ProfileBaseline) {
         // To the millisecond, as the file has it: a capture with nothing new compares equal to the saved copy.
         let now = ProfileFile.rounded(now)
         let base = baseline?.id == profile.id ? baseline : nil
         var mine = profile
-        mine.watch = library.exportWatchState()
+        mine.watch = state.watch
         // put.io is the main profile's source of truth for its positions: the ones read from it stay out of main's
         // file (each look at put.io would change it otherwise). Played here or on another device, they go in.
         if profile.isMain { mine.watch.positions = mine.watch.positions.filter { $0.value.source != .putio } }
@@ -413,33 +461,34 @@ extension AppModel {
         for (id, here) in mine.watch.positions {
             if let known = profile.watch.positions[id], known.sameProgress(as: here) { mine.watch.positions[id] = known }
         }
-        mine.watch.log = watchLog.entries
+        mine.watch.log = state.log
 
-        let personal = settings.personal
+        let personal = state.personal
         if personal != profile.settings, base == nil || base?.settings.map({ $0 != personal }) == true {
             mine.settings = personal
             // Settings a newer build wrote stay in the file.
             mine.settings.extra = profile.settings.extra
             mine.settingsAt = now
         }
-        mine.myList = myList.changes()
+        mine.myList = state.myList
 
         // Followed shows are a plain list here: what was followed or unfollowed since the baseline becomes dated
         // changes, so a show followed on another device meanwhile isn't removed for not being here.
         let before = base?.followed ?? MyListLog.titles(profile.followed)
-        let followedHere = followed ?? before
+        let followedHere = state.followed ?? before
         let hereIDs = Set(followedHere.map(\.id))
         let beforeIDs = Set(before.map(\.id))
         let follows = followedHere.filter { !beforeIDs.contains($0.id) }.map { MyListChange(title: $0, at: now, removed: false) }
         let unfollows = before.filter { !hereIDs.contains($0.id) }.map { MyListChange(title: $0, at: now, removed: true) }
         mine.followed = MyListLog.merged(profile.followed, follows + unfollows, now: now)
 
+        let searches = state.searches
         let searchedHere = searches.map { searches in
             searches != profile.recentSearches && (base == nil || base?.recentSearches.map { $0 != searches } == true)
         } ?? false
         mine.recentSearches = searchedHere ? searches ?? [] : profile.recentSearches
         // Per file this device's pick wins (a pick changed elsewhere meanwhile is overwritten by an older one here).
-        mine.subtitleChoices = profile.subtitleChoices.merging(subtitleChoices ?? [:]) { _, here in here }
+        mine.subtitleChoices = profile.subtitleChoices.merging(state.subtitleChoices ?? [:]) { _, here in here }
 
         mine.updatedAt = profile.updatedAt
         var result = Profile.merged(profile, mine, now: now)
@@ -451,6 +500,26 @@ extension AppModel {
         let seen = ProfileBaseline(id: profile.id, followed: followedHere, settings: personal,
                                    recentSearches: searches ?? base?.recentSearches ?? profile.recentSearches)
         return (result, seen)
+    }
+
+    /// What can change the applied profile, cheaply compared: the 30-second check captures only when it differs
+    /// from the last check's (a capture of thousands of positions isn't free).
+    struct ProfileChangeMark: Equatable {
+        var profileID: String
+        var watchState: Int
+        var log: Int
+        var myList: Int
+        var settings: PersonalSettings
+        var followed: [SavedTitle]
+        var searches: [String]
+        var subtitleChoices: [Int64: SubtitleChoice]
+    }
+
+    func profileChangeMark(id: String) async -> ProfileChangeMark {
+        let snapshot = await store.snapshot
+        return ProfileChangeMark(profileID: id, watchState: library.watchStateVersion, log: watchLog.version,
+                                 myList: myList.version, settings: settings.personal, followed: snapshot.followedShows,
+                                 searches: snapshot.recentSearches, subtitleChoices: snapshot.subtitleChoices)
     }
 
     // MARK: - Apply
@@ -494,6 +563,7 @@ extension AppModel {
         }
         profiles.setActive(profile.id, remember: remember)
         lastSavedProfile = profile
+        lastProfileMark = nil
         profileBaseline = ProfileBaseline(profile)
         configureIMDb()
         if imdbLink != linkBefore, imdbLink != nil { Task { await imdbWatchlist.load(force: true) } }
@@ -698,7 +768,7 @@ extension AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled, let self else { return }
-                await self.saveActiveProfileIfChanged()
+                await self.saveActiveProfileIfChanged(throttled: true)
             }
         }
     }

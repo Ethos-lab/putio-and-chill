@@ -213,6 +213,12 @@ public final class AppModel {
     /// The last reset to one person (`resetToMainOrDefaults`), until its lists are in place.
     @ObservationIgnored var profileReset: Task<Void, Never>?
     @ObservationIgnored var positionsCheck: Task<Void, Never>?
+    /// The last 30-second check's `ProfileChangeMark` (nil: capture at the next one).
+    @ObservationIgnored var lastProfileMark: ProfileChangeMark?
+    /// When the applied profile was last saved (playback saves it at most once a minute).
+    @ObservationIgnored var lastProfileSaveAt: Date?
+    /// Captures so far (tests: a check with nothing new captures nothing).
+    @ObservationIgnored var profileCaptures = 0
     /// Sending the main profile's positions put.io wasn't sent yet while another profile is the app's (`mainUnsent`).
     @ObservationIgnored var mainUnsentSend: Task<Void, Never>?
     @ObservationIgnored var lastPositionsCheck: Date?
