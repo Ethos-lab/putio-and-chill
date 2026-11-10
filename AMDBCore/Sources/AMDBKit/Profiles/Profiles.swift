@@ -255,15 +255,19 @@ public final class Profiles {
     @discardableResult
     public func save(_ profile: Profile, now: Date = Date()) async -> Bool {
         guard let store, deletedIDs[profile.id] == nil else { return false }
+        let account = generation
         let local = all.first { $0.id == profile.id }
         var saving = local.map { Profile.merged($0, profile, now: now) } ?? profile
         saving.updatedAt = max(saving.updatedAt, now)
         // As put.io will have it (dates to the millisecond), so the next refresh compares like with like. Off the main
         // actor (a large profile takes a while to encode).
         saving = await Self.asSavedOffMain(saving)
-        guard deletedIDs[profile.id] == nil else { return false }
+        // Signed out or another account meanwhile: not this account's to keep.
+        guard account == generation, deletedIDs[profile.id] == nil else { return false }
         // The local copy changed meanwhile (a refresh merged another device's changes): merged in too.
         let latest = all.first { $0.id == profile.id }
+        // Dropped meanwhile (deleted on another device): not brought back.
+        if local != nil, latest == nil { return false }
         if let latest, latest != local { saving = Self.asSaved(Profile.merged(latest, saving, now: now)) }
         // Kept before the upload, so a refresh meanwhile merges into it rather than being overwritten after.
         keep(saving)
