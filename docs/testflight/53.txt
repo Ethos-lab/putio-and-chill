@@ -1,0 +1,16 @@
+Build 53
+
+What's new: profiles
+• "Who's watching?" now opens the app on Apple TV every time, and the first time on each iPhone, iPad and Mac. Pick your profile, or tap Add Profile to make one for someone else in the house.
+• Each profile has its own Continue Watching, watched ticks, resume points, My List, followed shows, IMDb watchlist, languages and playback choices. The library, media servers and Make Room are shared.
+• Your existing history becomes the main profile (named after your put.io account). The main profile still keeps put.io, Plex and Jellyfin in sync as before.
+• On another device, a new profile can "Start with this device's watch history", so someone who already watches on their own iPhone keeps their history.
+• Pick one of 12 icons or a photo (iPhone, iPad, Mac). Switch from your avatar (next to the gear on iPhone, in the tab bar on iPad and Mac, top of the sidebar on Apple TV) or Settings → Profiles.
+• Profiles are saved in your put.io, in a folder called "Putio & Chill Profiles". Please don't delete it.
+
+Also from build 52: Get Season next to Get S1 E2 on Apple TV, and the tick means watched. Show pages now open on the season you're watching.
+
+Please try
+• Add a profile for someone else and watch something on it: your Continue Watching shouldn't change.
+• Use the same profile on two devices and check that it carries over.
+• Tell Amir if a profile ever shows someone else's history.
