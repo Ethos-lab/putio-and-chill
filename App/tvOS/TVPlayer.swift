@@ -148,6 +148,8 @@ final class TVPlaybackCoordinator {
     }
 
     func makeController() -> TVPlayerHostController {
+        // Until it closes, the app's profile doesn't change under it (`finish` → `closeProgress`).
+        app.playerOpened(ObjectIdentifier(self))
         let controller = AVPlayerViewController()
         controller.player = player
         // No languages allowed: Apple's Subtitles button goes away (the Audio one stays), so ours is the only one.
@@ -641,8 +643,10 @@ final class TVPlaybackCoordinator {
         let closeAt = sourceBegun ? max(position, Double(startSeconds)) : position
         let session = session
         let app = app
+        let player = ObjectIdentifier(self)
         Self.lastClose = BackgroundSave.run("Save playback position") {
             if saves, let session { await session.close(seconds: closeAt, duration: duration) }
+            app.playerClosed(player)
             // The profile has where it was left (and the subtitles picked) now, not at the next 30-second check.
             await app.saveActiveProfileIfChanged()
         }

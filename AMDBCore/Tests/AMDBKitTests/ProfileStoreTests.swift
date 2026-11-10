@@ -80,6 +80,17 @@ struct ProfileStoreTests {
         #expect(listing.unreadable == [junk, misnamed])
     }
 
+    /// Two profile folders (two devices made one at once): every device uses the same one, the lowest id.
+    @Test func twoFoldersOfTheSameNameMeanTheOldestOne() async throws {
+        let putio = FakePutio()
+        putio.add(PutioFile(id: 500, name: ProfileStore.folderName, fileType: "FOLDER", parentId: 0), to: 0)
+        putio.add(PutioFile(id: 400, name: ProfileStore.folderName, fileType: "FOLDER", parentId: 0), to: 0)
+        let kid = Self.profile("Kid")
+        try await ProfileStore(putio: putio).save(kid)
+        #expect(putio.names(in: 400) == ["\(kid.id).json"])
+        #expect(putio.names(in: 500).isEmpty)
+    }
+
     @Test func listingFailureThrows() async throws {
         let putio = FakePutio()
         putio.failsListing = true

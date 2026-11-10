@@ -296,6 +296,12 @@ extension AppModel {
         for entry in library.entries where library.resumeSeconds(for: entry) >= Watched.rewatchSeconds && !library.isWatched(entry) {
             ids.insert(entry.id)
         }
+        // Main's progress as put.io knows it (its start-from), whichever profile is the app's: main's file doesn't keep
+        // put.io's positions, and another profile doesn't read them.
+        for entry in library.entries where entry.isPutio && entry.startFrom >= Watched.rewatchSeconds
+            && !(appliedIsMain && library.isWatched(entry)) {
+            ids.insert(entry.id)
+        }
         // The app's profile: the library above is newer than its copy.
         for profile in profiles.all where profile.id != appliedProfileID {
             ids.formUnion(profile.watch.positions.filter { midway($0.value) }.keys)
@@ -359,8 +365,8 @@ extension AppModel {
         let before = id.flatMap { id in profiles.all.first { $0.id == id } }
         let generation = profileGeneration
         guard await profiles.refresh(now: now), account == profilesAccountGeneration else { return }
-        await followDemotedMain()
-        await fallBackFromDeletedProfile()
+        await followDemotedMain(now: now)
+        await fallBackFromDeletedProfile(now: now)
         guard generation == profileGeneration, applyingProfile == 0, let id, appliedProfileID == id, let before,
               let after = profiles.all.first(where: { $0.id == id }), after != before else { return }
         await adoptChangesFromElsewhere(before: before, after: after)
@@ -418,6 +424,8 @@ extension AppModel {
     /// `throttled` (the 30-second check): while something plays, not more than once a minute.
     public func saveActiveProfileIfChanged(now: Date = Date(), throttled: Bool = false) async {
         guard profiles.isEnabled, let id = appliedProfileID else { return }
+        // Deleted on another device (and not left yet: a video was playing): left now if nothing plays.
+        guard profiles.all.contains(where: { $0.id == id }) else { return await fallBackFromDeletedProfile(now: now) }
         let account = profilesAccountGeneration
         let mark = await profileChangeMark(id: id)
         guard account == profilesAccountGeneration, appliedProfileID == id, mark != lastProfileMark else { return }
@@ -434,14 +442,16 @@ extension AppModel {
             lastSavedProfile = profiles.all.first { $0.id == kept.id }
             lastProfileMark = mark
         }
-        if account == profilesAccountGeneration { await fallBackFromDeletedProfile() }
+        if account == profilesAccountGeneration { await fallBackFromDeletedProfile(now: now) }
     }
 
     /// The profile the app holds was deleted on another device (`Profiles` dropped it): the main profile takes over,
-    /// switched to on iPhone, iPad and Mac; Apple TV asks Who's watching? again.
-    func fallBackFromDeletedProfile() async {
-        guard profilesStarted, applyingProfile == 0, let id = appliedProfileID, !profiles.all.contains(where: { $0.id == id }),
-              let main = profiles.all.first(where: \.isMain) else { return }
+    /// switched to on iPhone, iPad and Mac; Apple TV asks Who's watching? again. Never while a video plays (its plays
+    /// would become main's, and go to put.io and main's log): the next check after it stops does it (the player's
+    /// close saves the profile).
+    func fallBackFromDeletedProfile(now: Date = Date()) async {
+        guard profilesStarted, applyingProfile == 0, !isPlaying(now: now), let id = appliedProfileID,
+              !profiles.all.contains(where: { $0.id == id }), let main = profiles.all.first(where: \.isMain) else { return }
         if asksWhoIsWatchingEveryLaunch { profilePicked = false }
         await apply(main, remember: profilePicked && !asksWhoIsWatchingEveryLaunch)
     }
@@ -500,6 +510,7 @@ extension AppModel {
     func sendMainUnsent() async {
         guard let putio, !appliedIsMain else { return }
         for (id, position) in mainUnsent().sorted(by: { $0.value.at < $1.value.at }) {
+            guard !Task.isCancelled, !appliedIsMain else { return }
             do {
                 try await LibraryIndex.send(position.seconds, fileID: id, to: putio)
             } catch AppError.http(_, status: 404) {
@@ -639,8 +650,13 @@ extension AppModel {
         positionsCheck?.cancel()
         positionsCheck = nil
         lastPositionsCheck = nil
-        // Leaving the main profile: its positions put.io wasn't sent yet are kept until it has them.
+        // Leaving the main profile: its positions put.io wasn't sent yet are kept until it has them. Back to main: a
+        // send of them still on its way stops (the library sends them now, and a newer one mustn't be overwritten).
         if appliedIsMain, !profile.isMain { keepMainUnsent() }
+        if profile.isMain {
+            mainUnsentSend?.cancel()
+            mainUnsentSend = nil
+        }
         library.adoptWatchState(watchState(for: profile, restoringUnsent: restoringUnsent), followsShared: profile.isMain)
         library.noteOtherDevices(profile.watch.log)
         var newSettings = settings
@@ -796,7 +812,7 @@ extension AppModel {
         }
         let read = await profiles.refresh(now: now)
         guard account == profilesAccountGeneration else { return }
-        await followDemotedMain()
+        await followDemotedMain(now: now)
         guard account == profilesAccountGeneration else { return }
 
         var madeMain = false
@@ -857,8 +873,9 @@ extension AppModel {
     /// The main profile the app holds lost to another device's made at the same time (`Profiles.demotedMains`): it's
     /// a normal profile now, so the app holds it as one (put.io's watch state is the main profile's), and Who's
     /// watching? decides again.
-    func followDemotedMain() async {
-        guard appliedIsMain, applyingProfile == 0, let id = appliedProfileID,
+    func followDemotedMain(now: Date = Date()) async {
+        // Not mid-video (a later check does it).
+        guard appliedIsMain, applyingProfile == 0, !isPlaying(now: now), let id = appliedProfileID,
               let profile = profiles.all.first(where: { $0.id == id }), !profile.isMain else { return }
         profilePicked = false
         await apply(profile, remember: false)

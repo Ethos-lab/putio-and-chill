@@ -312,7 +312,12 @@ final class FakePutio: PutioService, @unchecked Sendable {
         if missing { throw AppError.http(service: "putio", status: 404) }
         return lock.withLock { savedPositions[fileID] ?? filesByID[fileID]?.startFrom ?? 0 }
     }
+    /// Position saves that take this long, one per save (to cut one short while it's on its way).
+    var saveDelays: [Duration] = []
+
     func setStartFrom(fileID: Int64, seconds: Int) async throws {
+        let delay = lock.withLock { saveDelays.isEmpty ? Duration.zero : saveDelays.removeFirst() }
+        if delay > .zero { try await Task.sleep(for: delay) }
         try lock.withLock {
             if failingSaves > 0 { failingSaves -= 1; throw AppError.transport("offline") }
             startFromSets.append((fileID, seconds))

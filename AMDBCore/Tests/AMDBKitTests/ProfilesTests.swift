@@ -1422,6 +1422,74 @@ struct AppProfilesTests {
         #expect(here.myList.items.isEmpty)
     }
 
+    /// The TV plays as Kid while another device deletes Kid: nothing changes mid-video (Kid's plays never become
+    /// main's, nor reach put.io or main's log); once playback stops, the app falls back to main.
+    @Test func aProfileDeletedElsewhereIsLeftOnlyOncePlaybackStops() async throws {
+        let putio = FakePutio()
+        putio.accountUserID = 42
+        let keychain = InMemoryWatchLogStore()
+        let here = makeApp(putio, keychain: keychain)
+        await here.startProfiles(now: Self.now)
+        await here.syncWatchLog()
+        await here.refreshContinueWatching()
+        let main = try #require(here.profiles.active)
+        let kid = Profile(name: "Kid", icon: .paw, isMain: false, settings: here.settings.personal, now: Self.now)
+        await here.profiles.add(kid)
+        await here.switchProfile(to: kid.id)
+        let there = makeApp(putio)
+        await there.startProfiles(now: Self.now.addingTimeInterval(5))
+        #expect(await there.deleteProfile(kid.id))
+
+        let player = NSObject()
+        here.playerOpened(ObjectIdentifier(player))
+        let t = Date()
+        here.library.noteProgress(fileID: 5, seconds: 700, now: t)
+        await here.saveActiveProfileIfChanged(now: t.addingTimeInterval(1), throttled: true)
+        #expect(!here.profiles.all.contains { $0.id == kid.id })
+        #expect(here.appliedProfileID == kid.id)
+        here.library.noteProgress(fileID: 5, seconds: 760, now: t.addingTimeInterval(30))
+        here.watchLog.record(WatchLogEntry(fileID: 5, seconds: 760, at: t.addingTimeInterval(30)))
+        await here.saveActiveProfileIfChanged(now: t.addingTimeInterval(31), throttled: true)
+        await here.refreshProfiles(force: true, now: t.addingTimeInterval(32))
+        #expect(here.appliedProfileID == kid.id)
+        #expect(!here.library.followsSharedWatchState)
+
+        // The player closes (its last save, then the profile's).
+        here.library.noteProgress(fileID: 5, seconds: 770, now: t.addingTimeInterval(40))
+        here.playerClosed(ObjectIdentifier(player))
+        await here.saveActiveProfileIfChanged(now: t.addingTimeInterval(41))
+        #expect(here.profiles.active?.id == main.id)
+        #expect(here.appliedProfileID == main.id)
+        #expect(here.library.followsSharedWatchState)
+        await here.refreshContinueWatching()
+        #expect(!putio.startFromSets.contains { $0.fileID == 5 })
+        #expect(WatchLog.decode(keychain.read(account: "watchlog.42")).isEmpty)
+    }
+
+    /// A send of main's kept positions that started under another profile is stopped once main is the app's again:
+    /// it can't land after (and over) a newer position main saved meanwhile.
+    @Test func aStaleSendOfMainsPositionsStopsWhenMainIsBack() async throws {
+        let putio = FakePutio()
+        let app = makeApp(putio)
+        await app.startProfiles(now: Self.now)
+        await app.refreshContinueWatching()
+        let main = try #require(app.profiles.active)
+        putio.failingSaves = 100
+        app.library.noteProgress(fileID: 5, seconds: 700)
+        await app.refreshContinueWatching()
+        putio.failingSaves = 0
+        putio.saveDelays = [.milliseconds(500)]
+        let sara = sara(app)
+        await app.profiles.add(sara)
+        await app.switchProfile(to: sara.id)
+        await app.switchProfile(to: main.id)
+        app.library.noteProgress(fileID: 5, seconds: 900)
+        await app.refreshContinueWatching()
+        await app.refreshContinueWatching()
+        await app.mainUnsentSend?.value
+        #expect(try await putio.startFrom(fileID: 5) == 900)
+    }
+
     // MARK: Leaks at sign-out, launch and account change
 
     @Test func signingOutAsAnotherProfileLeavesNoPutioStateForTheNextAccount() async throws {
@@ -1655,5 +1723,21 @@ struct ProfilesAutoCleanTests {
         let due = AutoCleaner.candidates(entries: (1...4).map { movie(Int64($0)) }, finished: finished, olderThanDays: 30,
                                          now: Self.now, inProgress: app.autoCleanInProgress())
         #expect(due.map(\.id) == [3, 4])
+    }
+
+    /// Main is part-way through a movie only as put.io knows it (its start-from): still spared while another profile
+    /// is the app's (main's file doesn't keep put.io's positions).
+    @Test func mainsPutioProgressCountsWhileAnotherProfileIsInUse() async throws {
+        let putio = LibraryIndexTests.tree()
+        let catalog = LibraryIndexTests.catalog
+        let factory = ServiceFactory(makePutio: { _ in putio }, makeCatalog: { _ in catalog }, makeProvider: { _ in nil })
+        let app = AppModel(tokens: InMemoryTokenStore([.putio: "p", .tmdb: "t"]), defaults: testDefaults(),
+                           store: LocalStore(fileURL: nil), factory: factory, profilesDirectory: nil)
+        await app.library.refresh()
+        await app.startProfiles(now: Self.now)
+        let sara = Profile(name: "Sara", icon: .star, isMain: false, settings: app.settings.personal, now: Self.now)
+        await app.profiles.add(sara)
+        await app.switchProfile(to: sara.id)
+        #expect(app.autoCleanInProgress().isSuperset(of: [10, 12]))
     }
 }

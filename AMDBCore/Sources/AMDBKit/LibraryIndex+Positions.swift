@@ -24,6 +24,11 @@ extension LibraryIndex {
         return now.timeIntervalSince(last) < 120
     }
 
+    /// The player closed after its last save: nothing plays here now.
+    func notePlaybackEnded() {
+        lastProgressAt = nil
+    }
+
     /// Gives `to` (a new version) where `from` (the copy it replaces) was: its position and whether it was watched,
     /// when `from` was watched more recently. Saved for put.io like a position played here (the main profile's only).
     public func carryWatchState(from: Int64, to: Int64, now: Date = Date()) {

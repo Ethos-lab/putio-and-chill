@@ -254,6 +254,8 @@ final class PlayerCoordinator {
     }
 
     func start(from seconds: Int, on presenter: UIViewController) {
+        // Until it closes, the app's profile doesn't change under it (`finish` → `closeNow`).
+        app.playerOpened(ObjectIdentifier(self))
         chrome.onClose = { [weak self] in self?.controller.dismiss(animated: true) }
         if let item = titleItem {
             chrome.detailsLabel = item.mediaType == .tv ? "Show details" : "Movie details"
@@ -593,8 +595,10 @@ final class PlayerCoordinator {
         let closeAt = sourceBegun ? max(position, Double(startSeconds)) : position
         let session = session
         let app = app
+        let player = ObjectIdentifier(self)
         Self.lastClose = BackgroundSave.run("Save playback position") {
             if saves { await session.close(seconds: closeAt, duration: duration) }
+            app.playerClosed(player)
             // The profile has where it was left (and the subtitles picked) now, not at the next 30-second check.
             await app.saveActiveProfileIfChanged()
         }

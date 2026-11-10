@@ -573,6 +573,26 @@ public final class AppModel {
         library.noteOtherDevices(watchLog.pull())
     }
 
+    /// Players open now (the app's players tell: `playerOpened` / `playerClosed`).
+    @ObservationIgnored var openPlayers: Set<ObjectIdentifier> = []
+
+    /// A player opened (`player`: its identity). While one is open, the app's profile never changes under it.
+    public func playerOpened(_ player: ObjectIdentifier) {
+        openPlayers.insert(player)
+    }
+
+    /// The player closed, after its last save of the position.
+    public func playerClosed(_ player: ObjectIdentifier) {
+        openPlayers.remove(player)
+        // Its last position is saved: nothing plays here any more.
+        if openPlayers.isEmpty { library.notePlaybackEnded() }
+    }
+
+    /// A player is open, or one saved a position in the last two minutes.
+    func isPlaying(now: Date = Date()) -> Bool {
+        !openPlayers.isEmpty || library.isPlayingNow(now: now)
+    }
+
     /// The app is leaving the screen: anything the shared list didn't get yet is written now, and the profile is saved.
     /// `keepAlive` runs the save as work the system lets finish once the app is in the background (the app passes
     /// `BackgroundSave.run`); by default it's a plain task.

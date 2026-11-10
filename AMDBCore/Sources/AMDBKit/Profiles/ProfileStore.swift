@@ -113,10 +113,11 @@ public struct ProfileStore: Sendable {
         try? await putio.deleteFromTrash(ids: ids)
     }
 
+    /// The profiles folder; with two (two devices made one at once), the oldest (lowest id), so every device agrees.
     private func folder() async throws -> PutioFile? {
-        try await putio.listFiles(parentID: 0).files.first {
+        try await putio.listFiles(parentID: 0).files.filter {
             $0.isFolder && $0.name.caseInsensitiveCompare(Self.folderName) == .orderedSame
-        }
+        }.min { $0.id < $1.id }
     }
 
     private func folderCreatingIfNeeded() async throws -> PutioFile {

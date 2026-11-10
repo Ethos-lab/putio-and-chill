@@ -184,7 +184,7 @@ public final class LibraryIndex {
     /// Bumped by every change to `positions` or `hiddenCards`: the profile's 30-second check captures only after one.
     @ObservationIgnored public private(set) var watchStateVersion = 0
     /// When the player last saved a position here (it does every few seconds while playing).
-    @ObservationIgnored public private(set) var lastProgressAt: Date?
+    @ObservationIgnored public internal(set) var lastProgressAt: Date?
     /// Video lengths (seconds) seen by the player, so cards can show how much is left.
     var durations: [Int64: Int] = [:]
     /// Order in which files were watched this session (higher = more recent); a counter, so ties can't happen.
