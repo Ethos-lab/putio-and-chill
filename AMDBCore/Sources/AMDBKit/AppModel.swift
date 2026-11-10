@@ -526,7 +526,7 @@ public final class AppModel {
         let task = Task {
             await library.sendPending()
             await syncWatchLog()
-            await library.checkPositions(library.positionCandidates(log: watchLog.entries))
+            await library.checkPositions(library.positionCandidates(log: watchLog.entries), now: now)
             await findUpNext(now: now)
         }
         positionsCheck = task

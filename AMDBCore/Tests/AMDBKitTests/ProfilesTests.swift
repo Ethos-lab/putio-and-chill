@@ -673,6 +673,38 @@ struct AppProfilesTests {
         #expect(there.all.first?.watch.positions[5]?.seconds == 700)
     }
 
+    /// One person: put.io confirming the positions it has (or having its own) changes nothing in the main profile,
+    /// so the 30-second check doesn't upload it again after every look at put.io. put.io's positions stay out of
+    /// main's file (put.io has them); the ones played here go in.
+    @Test func putioConfirmingPositionsDoesNotUploadTheMainProfileAgain() async throws {
+        let putio = LibraryIndexTests.tree()
+        let catalog = LibraryIndexTests.catalog
+        let factory = ServiceFactory(makePutio: { _ in putio }, makeCatalog: { _ in catalog }, makeProvider: { _ in nil })
+        let app = AppModel(tokens: InMemoryTokenStore([.putio: "p", .tmdb: "t"]), defaults: testDefaults(),
+                           store: LocalStore(fileURL: nil), factory: factory, profilesDirectory: nil)
+        await app.library.refresh()
+        await app.startProfiles(now: Self.now)
+        // The check applying main started.
+        await app.refreshContinueWatching(now: Self.now)
+        putio.setPosition(2520, fileID: 11)
+        app.library.noteProgress(fileID: 14, seconds: 700, now: Self.now.addingTimeInterval(30))
+        await app.refreshContinueWatching(now: Self.now.addingTimeInterval(60))
+        #expect(app.library.resumeSeconds(fileID: 11) == 2520)
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(61))
+        let saved = try #require(app.profiles.active)
+        #expect(saved.watch.positions[14]?.seconds == 700)
+        #expect(saved.watch.positions[11] == nil)
+        #expect(saved.watch.positions[12] == nil)
+
+        let uploads = putio.uploads.count
+        for round in 2...4 {
+            let at = Self.now.addingTimeInterval(Double(round) * 60)
+            await app.refreshContinueWatching(now: at)
+            await app.saveActiveProfileIfChanged(now: at.addingTimeInterval(1))
+        }
+        #expect(putio.uploads.count == uploads)
+    }
+
     /// put.io has a profile file this build can't read: it may be the main profile, so none is made.
     @Test func anUnreadableProfileFileStopsANewMainBeingMade() async throws {
         let putio = FakePutio()

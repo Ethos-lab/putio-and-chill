@@ -26,6 +26,8 @@ struct ProfileStoreTests {
         #expect(listed.map(\.name) == ["Sara K"])
         let files = try await putio.listFiles(parentID: try await Self.folderID(putio)).files
         #expect(files.filter { $0.name.hasSuffix(".json") }.count == 1)
+        // A copy per save doesn't pile up in put.io's trash.
+        #expect(try await putio.trash().files.isEmpty)
     }
 
     @Test func photoAndDelete() async throws {

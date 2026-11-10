@@ -105,9 +105,12 @@ public struct ProfileStore: Sendable {
         if !ids.isEmpty { try await putio.deleteFiles(ids: ids) }
     }
 
-    /// Deletes copies a newer one replaced (best effort).
+    /// Deletes copies a newer one replaced (best effort). Not left in put.io's trash, where a copy per save would pile
+    /// up: put.io's documented `files/delete` has no way to skip the trash (an undocumented `skip_trash` isn't relied
+    /// on), so they're removed from the trash right after (`trash/delete`; nothing is there when the trash is off).
     private func deleteSuperseded(_ ids: [Int64]) async {
-        try? await putio.deleteFiles(ids: ids)
+        guard (try? await putio.deleteFiles(ids: ids)) != nil else { return }
+        try? await putio.deleteFromTrash(ids: ids)
     }
 
     private func folder() async throws -> PutioFile? {

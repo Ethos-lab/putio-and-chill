@@ -74,6 +74,13 @@ public struct WatchProgress: Codable, Sendable, Equatable {
         }
     }
 
+    /// The same position, watched and finished at the same times (to the millisecond, as a profile file keeps
+    /// them), whenever and however it became known (`at`, `source`, `pending` aside).
+    func sameProgress(as other: WatchProgress) -> Bool {
+        func ms(_ date: Date?) -> Int64? { date.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } }
+        return seconds == other.seconds && ms(watchedAt) == ms(other.watchedAt) && ms(finishedAt) == ms(other.finishedAt)
+    }
+
     static func latest(_ a: Date?, _ b: Date?) -> Date? {
         switch (a, b) {
         case let (a?, b?): max(a, b)

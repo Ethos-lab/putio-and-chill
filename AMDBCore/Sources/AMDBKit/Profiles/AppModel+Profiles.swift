@@ -362,6 +362,13 @@ extension AppModel {
         let base = baseline?.id == profile.id ? baseline : nil
         var mine = profile
         mine.watch = library.exportWatchState()
+        // put.io is the main profile's source of truth for its positions: the ones read from it stay out of main's
+        // file (each look at put.io would change it otherwise). Played here or on another device, they go in.
+        if profile.isMain { mine.watch.positions = mine.watch.positions.filter { $0.value.source != .putio } }
+        // Only what a position says counts; a newer date for the same thing (put.io confirming it) changes nothing.
+        for (id, here) in mine.watch.positions {
+            if let known = profile.watch.positions[id], known.sameProgress(as: here) { mine.watch.positions[id] = known }
+        }
         mine.watch.log = watchLog.entries
 
         let personal = settings.personal
