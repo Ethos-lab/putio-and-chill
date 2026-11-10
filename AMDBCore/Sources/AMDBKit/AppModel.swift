@@ -213,6 +213,8 @@ public final class AppModel {
     /// The last reset to one person (`resetToMainOrDefaults`), until its lists are in place.
     @ObservationIgnored var profileReset: Task<Void, Never>?
     @ObservationIgnored var positionsCheck: Task<Void, Never>?
+    /// Sending the main profile's positions put.io wasn't sent yet while another profile is the app's (`mainUnsent`).
+    @ObservationIgnored var mainUnsentSend: Task<Void, Never>?
     @ObservationIgnored var lastPositionsCheck: Date?
     @ObservationIgnored private var upNextLookups: Set<EpisodeKey> = []
     @ObservationIgnored private var filesChangedRefresh: Task<Void, Never>?
@@ -525,6 +527,8 @@ public final class AppModel {
         lastPositionsCheck = now
         let task = Task {
             await library.sendPending()
+            // Another profile is the app's: the main profile's positions still owed to put.io go now.
+            if !appliedIsMain { await sendMainUnsent() }
             await syncWatchLog()
             await library.checkPositions(library.positionCandidates(log: watchLog.entries), now: now)
             await findUpNext(now: now)

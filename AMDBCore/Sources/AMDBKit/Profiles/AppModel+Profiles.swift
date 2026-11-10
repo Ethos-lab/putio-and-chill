@@ -37,6 +37,9 @@ extension AppModel {
     static let unclaimedHistoryKey = "amdb.profile.unclaimedHistory"
     /// Per account (`.<account>`): what this device gave another profile (`GivenHistory`).
     static let givenHistoryKey = "amdb.profile.givenHistory"
+    /// Per account (`.<account>`): the main profile's positions put.io wasn't sent yet, while another profile is the
+    /// app's (`mainUnsent`).
+    static let mainUnsentKey = "amdb.profile.mainUnsent"
 
     /// "Who's watching?" should show: on Apple TV until a profile is picked this launch; on iPhone, iPad and Mac until
     /// one was ever picked on this device. Also with one profile (a second person is invited to add theirs), and when
@@ -91,10 +94,10 @@ extension AppModel {
         // Kept here at once; uploaded after the switch, so the next profile doesn't wait for put.io.
         let previous = await keepActiveProfileIfChanged(now: Date())
         guard let target = profiles.all.first(where: { $0.id == id }) else { return }
-        // The main profile's positions put.io wasn't sent yet: sent (in the background) before another profile's
-        // replace them here. (Staying with main, they stay pending and are sent once it's applied.)
-        if appliedIsMain, !target.isMain { sendPendingInBackground() }
         await apply(target)
+        // The main profile's positions put.io wasn't sent yet (kept by `applyNow`): sent without waiting. (Staying
+        // with main, they stay pending in the library and are sent from there.)
+        if !target.isMain { mainUnsentSend = Task { await sendMainUnsent() } }
         // Not recorded as the applied profile's save: that's the new profile now.
         if let previous { Task { await profiles.save(previous) } }
         if let claimed, claimed.id != previous?.id { Task { await profiles.save(claimed) } }
@@ -332,12 +335,53 @@ extension AppModel {
         return kept
     }
 
-    /// The main profile's positions put.io wasn't sent yet, sent without waiting (another profile's replace them).
-    private func sendPendingInBackground() {
+    // MARK: - The main profile's unsent positions
+
+    /// The main profile's positions put.io wasn't sent yet, while another profile is the app's: the library holds that
+    /// profile's then, and main's local copy keeps positions as put.io should have them, so they're kept here (per
+    /// account, across launches) until put.io has them. Applying main makes them pending again (`watchState(for:)`).
+    func mainUnsent() -> [Int64: WatchProgress] {
+        guard let account = profilesAccountKey, let data = userDefaults.data(forKey: "\(Self.mainUnsentKey).\(account)"),
+              let saved = try? JSONDecoder().decode([String: WatchProgress].self, from: data) else { return [:] }
+        return Dictionary(saved.compactMap { key, value in Int64(key).map { ($0, value) } }) { first, _ in first }
+    }
+
+    func setMainUnsent(_ positions: [Int64: WatchProgress]) {
+        guard let account = profilesAccountKey else { return }
+        let key = "\(Self.mainUnsentKey).\(account)"
+        guard !positions.isEmpty,
+              let data = try? JSONEncoder().encode(Dictionary(uniqueKeysWithValues: positions.map { (String($0.key), $0.value) }))
+        else { return userDefaults.removeObject(forKey: key) }
+        userDefaults.set(data, forKey: key)
+    }
+
+    /// The main profile is leaving the library: what put.io wasn't sent yet is kept (`mainUnsent`).
+    private func keepMainUnsent() {
         let pending = library.pendingPositions
-        guard let putio, !pending.isEmpty else { return }
-        Task.detached {
-            for item in pending { try? await LibraryIndex.send(item.seconds, fileID: item.fileID, to: putio) }
+        guard !pending.isEmpty else { return }
+        let positions = library.exportWatchState().positions
+        var kept = mainUnsent()
+        for item in pending {
+            guard let position = positions[item.fileID], position.at >= (kept[item.fileID]?.at ?? .distantPast) else { continue }
+            kept[item.fileID] = position
+        }
+        setMainUnsent(kept)
+    }
+
+    /// Sends the main profile's kept positions (`mainUnsent`) while another profile is the app's; each one put.io
+    /// takes (or no longer has the file of) is done. One that fails waits for the next check.
+    func sendMainUnsent() async {
+        guard let putio, !appliedIsMain else { return }
+        for (id, position) in mainUnsent().sorted(by: { $0.value.at < $1.value.at }) {
+            do {
+                try await LibraryIndex.send(position.seconds, fileID: id, to: putio)
+            } catch AppError.http(_, status: 404) {
+            } catch {
+                continue
+            }
+            var kept = mainUnsent()
+            if kept[id]?.at == position.at { kept[id] = nil }
+            setMainUnsent(kept)
         }
     }
 
@@ -424,6 +468,8 @@ extension AppModel {
         positionsCheck?.cancel()
         positionsCheck = nil
         lastPositionsCheck = nil
+        // Leaving the main profile: its positions put.io wasn't sent yet are kept until it has them.
+        if appliedIsMain, !profile.isMain { keepMainUnsent() }
         library.adoptWatchState(watchState(for: profile), followsShared: profile.isMain)
         library.noteOtherDevices(profile.watch.log)
         var newSettings = settings
@@ -473,6 +519,8 @@ extension AppModel {
         // The saved library's positions are this profile's too; then nothing is half done.
         await library.saveWatchState()
         guard generation == profileGeneration else { return }
+        // The main profile's kept positions are pending in the library again (saved with it just now).
+        if profile.isMain { setMainUnsent([:]) }
         userDefaults.removeObject(forKey: Self.applyPendingKey)
         guard profile.isMain, let check = continueWatchingCheck(minInterval: 0, now: Date()) else { return }
         // Not waited for (put.io can be slow); a `refreshContinueWatching` meanwhile waits for this one.
@@ -486,6 +534,17 @@ extension AppModel {
     /// position put.io wasn't sent yet keeps waiting to be sent).
     func watchState(for profile: Profile) -> ProfileWatchState {
         var state = profile.watch
+        // The main profile's positions put.io wasn't sent yet (`mainUnsent`) wait to be sent again, unless a newer one
+        // came from elsewhere meanwhile.
+        if profile.isMain {
+            for (id, unsent) in mainUnsent() where (state.positions[id]?.at ?? .distantPast) <= unsent.at.addingTimeInterval(0.001) {
+                var position = unsent
+                position.pending = true
+                position.source = .device
+                position.watchedAt = WatchProgress.latest(unsent.watchedAt, state.positions[id]?.watchedAt)
+                state.positions[id] = position
+            }
+        }
         // The main profile is what the app held before any profile (first start, a device joining).
         let held = appliedProfileID == profile.id || (appliedProfileID == nil && appliedIsMain && profile.isMain)
         guard held else { return state }
@@ -728,12 +787,11 @@ extension AppModel {
         let old = profilesAccountKey
         guard learned != old else { return }
         profiles.adopt(account: learned)
-        // What this device gave away, recorded under the key used until now.
-        if let old, let data = userDefaults.data(forKey: "\(Self.givenHistoryKey).\(old)") {
-            if userDefaults.data(forKey: "\(Self.givenHistoryKey).\(learned)") == nil {
-                userDefaults.set(data, forKey: "\(Self.givenHistoryKey).\(learned)")
-            }
-            userDefaults.removeObject(forKey: "\(Self.givenHistoryKey).\(old)")
+        // What this device gave away, and main's positions put.io wasn't sent yet, recorded under the key used until now.
+        for base in [Self.givenHistoryKey, Self.mainUnsentKey] {
+            guard let old, let data = userDefaults.data(forKey: "\(base).\(old)") else { continue }
+            if userDefaults.data(forKey: "\(base).\(learned)") == nil { userDefaults.set(data, forKey: "\(base).\(learned)") }
+            userDefaults.removeObject(forKey: "\(base).\(old)")
         }
         profilesAccountKey = learned
         let record = Self.appliedRecord(in: userDefaults)

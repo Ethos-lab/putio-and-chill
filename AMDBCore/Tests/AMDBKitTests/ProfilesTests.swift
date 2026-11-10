@@ -705,6 +705,63 @@ struct AppProfilesTests {
         #expect(putio.uploads.count == uploads)
     }
 
+    /// The main profile played offline, then another profile took over before put.io got the position: switching back
+    /// online, it still waits to be sent and is sent; put.io's older value neither replaces it nor marks it watched.
+    @Test func mainsUnsentPositionsSurviveASwitch() async throws {
+        let putio = FakePutio()
+        let app = makeApp(putio)
+        await app.startProfiles(now: Self.now)
+        await app.refreshContinueWatching()
+        let main = try #require(app.profiles.active)
+        putio.failingSaves = 100
+        app.library.noteProgress(fileID: 5, seconds: 700)
+        let sara = sara(app)
+        await app.profiles.add(sara)
+        await app.switchProfile(to: sara.id)
+        await app.mainUnsentSend?.value
+        #expect(!putio.startFromSets.contains { $0.fileID == 5 })
+        #expect(app.library.resumeSeconds(fileID: 5) == 0)
+
+        putio.failingSaves = 0
+        await app.switchProfile(to: main.id)
+        await app.refreshContinueWatching()
+        #expect(putio.startFromSets.contains { $0.fileID == 5 && $0.seconds == 700 })
+        await app.library.checkPositions([5])
+        #expect(app.library.resumeSeconds(fileID: 5) == 700)
+        #expect(!app.library.isWatched(fileID: 5))
+        #expect(app.library.pendingPositions.isEmpty)
+    }
+
+    /// The same across a launch as the other profile, and sent from there without switching back.
+    @Test func mainsUnsentPositionsAreSentWhileAnotherProfileIsInUse() async throws {
+        let putio = FakePutio()
+        let defaults = testDefaults()
+        let directory = ProfilesTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let before = makeApp(putio, defaults: defaults, directory: directory)
+        await before.startProfiles(now: Self.now)
+        await before.refreshContinueWatching()
+        let main = try #require(before.profiles.active)
+        putio.failingSaves = 100
+        before.library.noteProgress(fileID: 5, seconds: 700)
+        let sara = sara(before)
+        await before.profiles.add(sara)
+        await before.switchProfile(to: sara.id)
+        await before.mainUnsentSend?.value
+
+        putio.failingSaves = 0
+        let app = makeApp(putio, defaults: defaults, directory: directory)
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(app.profiles.active?.id == sara.id)
+        await app.refreshContinueWatching()
+        #expect(putio.startFromSets.contains { $0.fileID == 5 && $0.seconds == 700 })
+        #expect(app.library.resumeSeconds(fileID: 5) == 0)
+        await app.switchProfile(to: main.id)
+        await app.refreshContinueWatching()
+        #expect(app.library.resumeSeconds(fileID: 5) == 700)
+        #expect(!app.library.isWatched(fileID: 5))
+    }
+
     /// put.io has a profile file this build can't read: it may be the main profile, so none is made.
     @Test func anUnreadableProfileFileStopsANewMainBeingMade() async throws {
         let putio = FakePutio()
