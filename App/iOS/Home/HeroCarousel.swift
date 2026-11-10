@@ -4,6 +4,8 @@ import SwiftUI
 
 struct HeroCarousel: View {
     let items: [CatalogItem]
+    /// iPhone Duo: the artwork runs under the status bar's strip; the text and buttons stay this far in from the sides.
+    var textInsets = EdgeInsets()
     @Environment(AmbientController.self) private var ambient
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -20,7 +22,7 @@ struct HeroCarousel: View {
     var body: some View {
         TabView(selection: $index) {
             ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
-                HeroPage(item: item, rank: offset + 1).tag(offset)
+                HeroPage(item: item, rank: offset + 1, textInsets: textInsets).tag(offset)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
@@ -31,7 +33,7 @@ struct HeroCarousel: View {
                     Capsule().fill(.white.opacity(dot == index ? 1 : 0.35)).frame(width: dot == index ? 14 : 5, height: 4)
                 }
             }
-            .padding(.trailing, Metrics.gutter(sizeClass)).padding(.bottom, 18)
+            .padding(.trailing, Metrics.gutter(sizeClass) + textInsets.trailing).padding(.bottom, 18)
             .animation(.snappy, value: index)
         }
         .onChange(of: index, initial: true) { _, current in
@@ -55,6 +57,7 @@ struct HeroCarousel: View {
 private struct HeroPage: View {
     let item: CatalogItem
     let rank: Int
+    let textInsets: EdgeInsets
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -96,6 +99,8 @@ private struct HeroPage: View {
                 .padding(.top, 4)
             }
             .padding(.horizontal, Metrics.gutter(sizeClass))
+            .padding(.leading, textInsets.leading)
+            .padding(.trailing, textInsets.trailing)
             .padding(.bottom, 44)
         }
         .task(id: item.id) {

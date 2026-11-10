@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// Full-screen player: the picture (Apple's player or the built-in one), Picture in Picture, and the app's SwiftUI
-/// controls on top. iPhone plays in landscape; iPad follows the device.
+/// controls on top. A phone-sized screen plays in landscape; a bigger one follows the device.
 @MainActor
 final class PlayerViewController: UIViewController, @MainActor AVPictureInPictureControllerDelegate {
     let engine: PlayerEngine
@@ -115,11 +115,22 @@ final class PlayerViewController: UIViewController, @MainActor AVPictureInPictur
     }
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        traitCollection.userInterfaceIdiom == .phone ? .landscape : .all
+        landscapeOnly ? .landscape : .all
     }
 
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
-        traitCollection.userInterfaceIdiom == .phone ? .landscapeRight : super.preferredInterfaceOrientationForPresentation
+        landscapeOnly ? .landscapeRight : super.preferredInterfaceOrientationForPresentation
+    }
+
+    /// A phone-sized screen (compact width, or compact height once it has turned; also iPhone Duo closed) plays in
+    /// landscape only. A bigger one (iPad, Mac, iPhone Duo open) follows the device. Before the player is on screen
+    /// its own size classes aren't known yet: then the screen presenting it decides.
+    private var landscapeOnly: Bool {
+        var traits = traitCollection
+        if traits.horizontalSizeClass == .unspecified, let presenting = presentingViewController?.traitCollection {
+            traits = presenting
+        }
+        return traits.horizontalSizeClass == .compact || traits.verticalSizeClass == .compact
     }
 
     override var prefersHomeIndicatorAutoHidden: Bool { true }

@@ -46,7 +46,9 @@ struct GlassTabBar: View {
 }
 
 /// Shows while the library is being updated from put.io in the background.
-private struct LibraryUpdatePill: View {
+struct LibraryUpdatePill: View {
+    /// In the iPhone Duo's side rail: a full-size touch target in the rail's column.
+    var vertical = false
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -65,6 +67,8 @@ private struct LibraryUpdatePill: View {
                     }
                     .frame(width: 34, height: 34)
                     .background(.white.opacity(0.1), in: Capsule())
+                    .frame(width: vertical ? 44 : nil, height: vertical ? 44 : nil)
+                    .contentShape(vertical ? AnyShape(Rectangle()) : AnyShape(Capsule()))
             }
             .buttonStyle(.plain)
             .transition(.scale.combined(with: .opacity))
@@ -73,7 +77,9 @@ private struct LibraryUpdatePill: View {
     }
 }
 
-private struct TransferPill: View {
+struct TransferPill: View {
+    /// In the iPhone Duo's side rail: the ring above the percentage, to fit the rail's column.
+    var vertical = false
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
 
@@ -82,12 +88,14 @@ private struct TransferPill: View {
         if !active.isEmpty {
             let percent = active.map(\.percent).reduce(0, +) / active.count
             Button { router.tab = .library } label: {
-                HStack(spacing: 6) {
+                let layout = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+                layout {
                     ProgressRing(progress: Double(percent) / 100, lineWidth: 2.5).frame(width: 16, height: 16)
                     Text("\(percent)%").font(.caption.monospacedDigit().weight(.semibold))
                 }
-                .padding(.horizontal, 10).padding(.vertical, 8)
-                .background(.white.opacity(0.1), in: Capsule())
+                .padding(.horizontal, vertical ? 6 : 10).padding(.vertical, 8)
+                .frame(minWidth: vertical ? 44 : nil, minHeight: vertical ? 44 : nil)
+                .background(.white.opacity(0.1), in: vertical ? AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous)) : AnyShape(Capsule()))
             }
             .buttonStyle(.plain)
             .transition(.scale.combined(with: .opacity))

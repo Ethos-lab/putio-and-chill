@@ -6,8 +6,12 @@ struct MainView: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPhone Duo: the tabs go in a rail down this side instead of the bottom or top bar.
+    @Environment(\.sideRailEdge) private var railEdge
     @Environment(OfflineDownloader.self) private var downloader
     @State private var visited: Set<AppTab> = [.home]
+    /// The safe area's insets (on iPhone Duo, the status bar's strip on the rail's side).
+    @State private var safeInsets = EdgeInsets()
     @State private var cleanupReview: [LibraryEntry]?
     @State private var liveActivities = LiveActivityManager()
     /// The saved library and the tracked transfers have been read: a play link can be looked up. Before that (a
@@ -19,13 +23,15 @@ struct MainView: View {
         ZStack(alignment: sizeClass == .compact ? .bottom : .top) {
             ForEach(AppTab.allCases) { tab in
                 if visited.contains(tab) {
-                    TabStack(tab: tab, path: path(for: tab, router: $router))
+                    TabStack(tab: tab, path: path(for: tab, router: $router), railClearance: railClearance)
                         .opacity(router.tab == tab ? 1 : 0)
                         .allowsHitTesting(router.tab == tab)
                         .accessibilityHidden(router.tab != tab)
                 }
             }
-            if sizeClass == .compact {
+            if railEdge != nil {
+                // The side rail instead (an overlay, below).
+            } else if sizeClass == .compact {
                 PhoneTabBar().ignoresSafeArea(.keyboard)
             } else {
                 GlassTabBar()
@@ -34,9 +40,13 @@ struct MainView: View {
                     .ignoresSafeArea(.keyboard)
             }
         }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
+        .overlay { if let railEdge { rail(on: railEdge) } }
         .overlay(alignment: .topTrailing) {
             // iPhone: Settings and status at the top right of the main pages (not over Search's field or pushed pages).
-            if sizeClass == .compact, router.tab != .search, path(for: router.tab, router: $router).wrappedValue.isEmpty {
+            // iPhone Duo: they're in the side rail.
+            if railEdge == nil, sizeClass == .compact, router.tab != .search,
+               path(for: router.tab, router: $router).wrappedValue.isEmpty {
                 PhoneStatusButtons().padding(.trailing, 16).padding(.top, 4)
             }
         }
@@ -170,7 +180,7 @@ struct MainView: View {
             if let toast = router.toast {
                 Text(toast).font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 18).padding(.vertical, 12).glassCapsule()
-                    .padding(.bottom, sizeClass == .compact ? 96 : 40)
+                    .padding(.bottom, sizeClass == .compact && railEdge == nil ? 96 : 40)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .task(id: toast) {
                         // Longer messages (the folder merge) stay up long enough to read.
@@ -179,6 +189,30 @@ struct MainView: View {
                     }
             }
         }
+    }
+
+    /// The side rail's strip: the safe-area inset on that edge (where the system draws the status bar).
+    private func strip(_ edge: HorizontalEdge) -> CGFloat {
+        edge == .leading ? safeInsets.leading : safeInsets.trailing
+    }
+
+    /// What the rail needs beyond the strip, should it be narrower than the rail; tab content keeps clear of that.
+    private var railClearance: (edge: HorizontalEdge, width: CGFloat)? {
+        guard let railEdge else { return nil }
+        return (railEdge, max(0, SideRail.width + 8 - strip(railEdge)))
+    }
+
+    /// iPhone Duo: the rail centered in the status bar's strip, at its bottom (clear of the time and status icons at
+    /// the top), above the home indicator.
+    private func rail(on edge: HorizontalEdge) -> some View {
+        let column = max(strip(edge), SideRail.width + 8)
+        return SideRail()
+            .frame(width: column)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .leading ? .bottomLeading : .bottomTrailing)
+            // Into the strip: the overlay itself stays within the safe area.
+            .padding(edge == .leading ? .leading : .trailing, -strip(edge))
+            .padding(.bottom, 4)
+            .ignoresSafeArea(.keyboard)
     }
 
     private func path(for tab: AppTab, router: Bindable<Router>) -> Binding<[Route]> {
@@ -344,6 +378,8 @@ struct MainView: View {
 private struct TabStack: View {
     let tab: AppTab
     @Binding var path: [Route]
+    /// iPhone Duo: the side rail's edge and how far past the safe area it reaches; nil with the bottom or top bar.
+    let railClearance: (edge: HorizontalEdge, width: CGFloat)?
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -352,7 +388,11 @@ private struct TabStack: View {
             root
                 // Keeps content clear of the floating tab bar; full-bleed screens ignore it on purpose.
                 .safeAreaInset(edge: sizeClass == .compact ? .bottom : .top, spacing: 0) {
-                    Color.clear.frame(height: Metrics.tabBarInset(sizeClass))
+                    Color.clear.frame(height: railClearance == nil ? Metrics.tabBarInset(sizeClass) : 0)
+                }
+                // iPhone Duo: clear of the side rail instead (nothing when it fits in the status bar's strip).
+                .safeAreaInset(edge: railClearance?.edge ?? .trailing, spacing: 0) {
+                    Color.clear.frame(width: railClearance?.width ?? 0)
                 }
                 .navigationDestination(for: Route.self) { route in
                     switch route {
