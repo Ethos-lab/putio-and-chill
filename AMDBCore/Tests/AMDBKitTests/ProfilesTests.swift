@@ -1431,11 +1431,15 @@ struct AppProfilesTests {
         second.accountUserID = 2
         let app = makeApp(first, accounts: ["q": second])
         await app.startProfiles(now: Self.now)
+        await app.refreshContinueWatching()
+        // put.io doesn't take main's position before the switch: kept for put.io, never shown to the next account.
+        first.failingSaves = 100
         app.library.noteProgress(fileID: 5, seconds: 700)
         await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(1))
         let sara = sara(app)
         await app.profiles.add(sara)
         await app.switchProfile(to: sara.id)
+        await app.mainUnsentSend?.value
         app.library.noteProgress(fileID: 6, seconds: 300)
 
         app.signOutOfPutio()

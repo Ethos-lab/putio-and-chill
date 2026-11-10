@@ -630,7 +630,8 @@ extension AppModel {
     /// - Parameter remember: `false` leaves the remembered pick alone (falling back to the main profile at sign-out:
     ///   the next sign-in to that account goes back to the profile picked; applied at launch before anyone picked).
     @discardableResult
-    func applyNow(_ profile: Profile, remember: Bool = true) -> Int {
+    /// - Parameter restoringUnsent: `false` (put.io going away) leaves the main profile's unsent positions out.
+    func applyNow(_ profile: Profile, remember: Bool = true, restoringUnsent: Bool = true) -> Int {
         profileGeneration += 1
         applyingProfile += 1
         userDefaults.set(true, forKey: Self.applyPendingKey)
@@ -640,7 +641,7 @@ extension AppModel {
         lastPositionsCheck = nil
         // Leaving the main profile: its positions put.io wasn't sent yet are kept until it has them.
         if appliedIsMain, !profile.isMain { keepMainUnsent() }
-        library.adoptWatchState(watchState(for: profile), followsShared: profile.isMain)
+        library.adoptWatchState(watchState(for: profile, restoringUnsent: restoringUnsent), followsShared: profile.isMain)
         library.noteOtherDevices(profile.watch.log)
         var newSettings = settings
         newSettings.personal = profile.settings
@@ -673,7 +674,7 @@ extension AppModel {
 
     /// The rest: lists in the local store, My List's item, alerts, the watch log; the main profile reads put.io's
     /// and the servers' positions again (`refreshContinueWatching` ignoring its interval).
-    func finishApplying(_ profile: Profile, generation: Int) async {
+    func finishApplying(_ profile: Profile, generation: Int, restoringUnsent: Bool = true) async {
         defer { applyingProfile -= 1 }
         await myList.use(account: Self.myListAccount(profileID: profile.id, isMain: profile.isMain), changes: profile.myList)
         guard generation == profileGeneration else { return }
@@ -691,7 +692,7 @@ extension AppModel {
         await library.saveWatchState()
         guard generation == profileGeneration else { return }
         // The main profile's kept positions are pending in the library again (saved with it just now).
-        if profile.isMain { setMainUnsent([:]) }
+        if profile.isMain, restoringUnsent { setMainUnsent([:]) }
         userDefaults.removeObject(forKey: Self.applyPendingKey)
         guard profile.isMain, let check = continueWatchingCheck(minInterval: 0, now: Date()) else { return }
         // Not waited for (put.io can be slow); a `refreshContinueWatching` meanwhile waits for this one.
@@ -703,11 +704,11 @@ extension AppModel {
 
     /// The profile's watch state; for the one the app already holds, what's here and as new stays as it is (a
     /// position put.io wasn't sent yet keeps waiting to be sent).
-    func watchState(for profile: Profile) -> ProfileWatchState {
+    func watchState(for profile: Profile, restoringUnsent: Bool = true) -> ProfileWatchState {
         var state = profile.watch
         // The main profile's positions put.io wasn't sent yet (`mainUnsent`) wait to be sent again, unless a newer one
         // came from elsewhere meanwhile.
-        if profile.isMain {
+        if profile.isMain, restoringUnsent {
             for (id, unsent) in mainUnsent() where (state.positions[id]?.at ?? .distantPast) <= unsent.at.addingTimeInterval(0.001) {
                 var position = unsent
                 position.pending = true
@@ -909,14 +910,15 @@ extension AppModel {
         }
         // The saved library's positions are the old profile's: never read back as these.
         library.ignoreCachedWatchState()
-        let generation = applyNow(profile, remember: false)
+        // put.io going away: main's positions owed to it stay kept for when this account signs in again.
+        let generation = applyNow(profile, remember: false, restoringUnsent: !withoutPutio)
         if main == nil {
             appliedProfileID = nil
             recordApplied()
             lastSavedProfile = nil
             profileBaseline = nil
         }
-        profileReset = Task { await finishApplying(profile, generation: generation) }
+        profileReset = Task { await finishApplying(profile, generation: generation, restoringUnsent: !withoutPutio) }
     }
 
     /// At launch: the app's state may be a profile's it can't be holding (another account's, or signed out while it
