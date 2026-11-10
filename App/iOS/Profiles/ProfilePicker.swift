@@ -40,6 +40,8 @@ struct ProfilePicker: View {
         .task {
             // `-demoScreen profile-add`: Add Profile (with `-demoUnclaimedHistory`, its history switch).
             if DemoMode.screen == "profile-add" { editing = .new }
+            // Profiles added, renamed or deleted on other devices since put.io was last read.
+            await app.refreshProfiles(force: true)
         }
     }
 

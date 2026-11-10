@@ -312,6 +312,78 @@ extension AppModel {
     /// How often the profile is saved at most while something plays (the player saves its position every few seconds).
     static let playbackSaveInterval: TimeInterval = 60
 
+    /// How often coming back to the app reads put.io's profiles at most (Who's watching? reads them whenever it opens).
+    static let profilesRefreshInterval: TimeInterval = 60
+
+    /// Reads put.io's profiles again once they've started (coming back to the app; `force`: Who's watching? opening),
+    /// and puts in place what changed elsewhere in the app's profile (`adoptChangesFromElsewhere`). A profile deleted
+    /// elsewhere is left (`fallBackFromDeletedProfile`).
+    public func refreshProfiles(force: Bool = false, now: Date = Date()) async {
+        guard profilesStarted, profilesStart == nil, profiles.isEnabled else { return }
+        if !force, let last = lastProfilesRefresh, now.timeIntervalSince(last) < Self.profilesRefreshInterval { return }
+        lastProfilesRefresh = now
+        let account = profilesAccountGeneration
+        // This device's changes go into its copy first: what the read brings on top is what changed elsewhere.
+        _ = await keepActiveProfileIfChanged(now: now)
+        guard account == profilesAccountGeneration else { return }
+        let id = appliedProfileID
+        let before = id.flatMap { id in profiles.all.first { $0.id == id } }
+        let generation = profileGeneration
+        guard await profiles.refresh(now: now), account == profilesAccountGeneration else { return }
+        await followDemotedMain()
+        await fallBackFromDeletedProfile()
+        guard generation == profileGeneration, applyingProfile == 0, let id, appliedProfileID == id, let before,
+              let after = profiles.all.first(where: { $0.id == id }), after != before else { return }
+        await adoptChangesFromElsewhere(before: before, after: after)
+    }
+
+    /// The app's profile changed elsewhere (`before` → `after`, its copy before and after a read of put.io): its name
+    /// and picture show from the copy; settings, the IMDb link and lists are the copy's now (a list changed here
+    /// meanwhile stays); positions merge, newest wins, so a video playing here keeps its own. The next save carries
+    /// the merged copy.
+    func adoptChangesFromElsewhere(before: Profile, after: Profile) async {
+        let generation = profileGeneration
+        if after.settings != before.settings {
+            var newSettings = settings
+            newSettings.personal = after.settings
+            // Saved without a rebuild, as when a profile is applied.
+            if newSettings != settings {
+                settings = newSettings
+                newSettings.save(to: userDefaults)
+            }
+        }
+        let positions = after.watch.positions.filter { before.watch.positions[$0.key] != $0.value }
+        let cards = after.watch.hiddenCards.filter { before.watch.hiddenCards[$0.key] != $0.value }
+        library.noteProfileCopy(positions: positions, hiddenCards: cards)
+        if after.watch.log != before.watch.log { library.noteOtherDevices(after.watch.log) }
+        if !after.isMain, after.imdbLink != before.imdbLink {
+            configureIMDb()
+            if imdbLink != nil { Task { await imdbWatchlist.load(force: true) } }
+        }
+        if after.myList != before.myList { await myList.use(account: myList.account, changes: after.myList) }
+        guard generation == profileGeneration else { return }
+        let followedBefore = MyListLog.titles(before.followed)
+        let followedAfter = MyListLog.titles(after.followed)
+        let searchesBefore = before.recentSearches
+        let searchesAfter = after.recentSearches
+        let choices = after.subtitleChoices.filter { before.subtitleChoices[$0.key] != $0.value }
+        await store.update { state in
+            // Only lists this device didn't change meanwhile: a change here is newer, and the next save sends it.
+            if state.followedShows == followedBefore { state.followedShows = followedAfter }
+            if state.recentSearches == searchesBefore { state.recentSearches = searchesAfter }
+            state.subtitleChoices.merge(choices) { _, theirs in theirs }
+        }
+        guard generation == profileGeneration else { return }
+        let followedNow = await store.snapshot.followedShows
+        let followedChanged = followedAfter != followedBefore && followedNow == followedAfter
+        guard generation == profileGeneration else { return }
+        if followedChanged { await episodeAlerts.load() }
+        guard generation == profileGeneration else { return }
+        // What the app shows now is the copy's, but for a list changed here meanwhile (still a change of this device's).
+        profileBaseline = ProfileBaseline(after)
+        lastProfileMark = nil
+    }
+
     /// Saves the active profile when it changed since the last save (the 30-second check, leaving, player closed).
     /// Nothing that can change it changed since the last check (`ProfileChangeMark`): nothing is captured.
     /// `throttled` (the 30-second check): while something plays, not more than once a minute.

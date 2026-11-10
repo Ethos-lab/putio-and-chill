@@ -75,6 +75,8 @@ struct TVProfilePicker: View {
             if DemoMode.screen == "profile-edit", let profile = app.profiles.all.first(where: { !$0.isMain }) { editing = .edit(profile) }
             // `-demoScreen profile-add`: Add Profile (with `-demoUnclaimedHistory`, its history switch).
             if DemoMode.screen == "profile-add", asks { editing = .new }
+            // Profiles added, renamed or deleted on other devices since put.io was last read.
+            await app.refreshProfiles(force: true)
         }
     }
 

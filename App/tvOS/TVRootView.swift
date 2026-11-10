@@ -116,8 +116,12 @@ struct TVRootView: View {
                 Task {
                     // Connections made on the iPhone (IMDb, ratings) reach the TV through iCloud Keychain.
                     if app.reloadSyncedTokens() { await app.imdbWatchlist.load(force: true) }
-                    // Profiles that couldn't start (put.io unreachable at launch) start now; nothing once they have.
-                    Task { await app.startProfiles() }
+                    // Profiles that couldn't start (put.io unreachable at launch) start now; once they have, put.io's
+                    // are read again (at most once a minute), for changes made on other devices.
+                    Task {
+                        await app.startProfiles()
+                        await app.refreshProfiles()
+                    }
                     // Watched on another device meanwhile: Continue Watching shows it now, not at the next update.
                     Task { await app.refreshContinueWatching() }
                     await app.refreshLatestFeed(force: true)

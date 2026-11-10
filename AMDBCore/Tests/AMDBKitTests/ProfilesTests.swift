@@ -771,6 +771,60 @@ struct AppProfilesTests {
         #expect(putio.uploads.count == uploads)
     }
 
+    /// Another device renamed this device's profile, added one, and changed this profile's My List, settings and
+    /// positions: coming back to the app (or opening Who's watching?) reads put.io again and shows all of it, and the
+    /// next save carries the merged copy. Coming back reads put.io at most once a minute; the picker always does.
+    @Test func changesMadeElsewhereShowAfterComingBack() async throws {
+        let putio = FakePutio()
+        let here = makeApp(putio)
+        await here.startProfiles(now: Self.now)
+        let sara = sara(here)
+        await here.profiles.add(sara)
+        await here.switchProfile(to: sara.id)
+        await here.store.update { $0.recentSearches = ["dune"] }
+        await here.refreshProfiles(force: true, now: Self.now.addingTimeInterval(1))
+
+        let there = makeApp(putio)
+        await there.startProfiles(now: Self.now.addingTimeInterval(5))
+        await there.switchProfile(to: sara.id)
+        await there.myList.toggle(Self.heat)
+        var settings = there.settings
+        settings.subtitleLanguage = "es"
+        there.updateSettings(settings)
+        there.library.noteProgress(fileID: 9, seconds: 400, now: Self.now.addingTimeInterval(20))
+        await there.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(30))
+        var renamed = try #require(there.profiles.all.first { $0.id == sara.id })
+        renamed.name = "Sara K"
+        renamed.identityAt = Self.now.addingTimeInterval(31)
+        await there.profiles.save(renamed, now: Self.now.addingTimeInterval(31))
+        await there.profiles.add(Profile(name: "Kid", icon: .paw, isMain: false, settings: there.settings.personal,
+                                         now: Self.now.addingTimeInterval(32)))
+
+        await here.refreshProfiles(now: Self.now.addingTimeInterval(100))
+        #expect(here.profiles.all.map(\.name).contains("Kid"))
+        #expect(here.profiles.active?.name == "Sara K")
+        #expect(here.myList.items.map(\.tmdbID) == [7])
+        #expect(here.settings.subtitleLanguage == "es")
+        #expect(here.settings.audioLanguage == "fr")
+        #expect(here.library.resumeSeconds(fileID: 9) == 400)
+        #expect(await here.store.snapshot.recentSearches == ["dune"])
+
+        let lists = putio.listCalls
+        await here.refreshProfiles(now: Self.now.addingTimeInterval(130))
+        #expect(putio.listCalls == lists)
+        await here.refreshProfiles(force: true, now: Self.now.addingTimeInterval(131))
+        #expect(putio.listCalls > lists)
+
+        await here.store.update { $0.recentSearches = ["heat", "dune"] }
+        await here.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(200))
+        let inPutio = try #require(try await ProfileStore(putio: putio).list().first { $0.id == sara.id })
+        #expect(inPutio.name == "Sara K")
+        #expect(MyListLog.titles(inPutio.myList).map(\.tmdbID) == [7])
+        #expect(inPutio.settings.subtitleLanguage == "es")
+        #expect(inPutio.watch.positions[9]?.seconds == 400)
+        #expect(inPutio.recentSearches == ["heat", "dune"])
+    }
+
     /// The main profile played offline, then another profile took over before put.io got the position: switching back
     /// online, it still waits to be sent and is sent; put.io's older value neither replaces it nor marks it watched.
     @Test func mainsUnsentPositionsSurviveASwitch() async throws {

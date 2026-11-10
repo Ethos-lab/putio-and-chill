@@ -157,6 +157,20 @@ extension LibraryIndex {
         Task { await persist() }
     }
 
+    /// Positions and removed cards the applied profile's file brought from another device (`AppModel.refreshProfiles`):
+    /// per file the newer position wins (one played here just now is newer), as for another device's plays.
+    public func noteProfileCopy(positions incoming: [Int64: WatchProgress], hiddenCards cards: [Int64: Int]) {
+        for (id, position) in incoming {
+            var position = position
+            position.source = .otherDevice
+            position.pending = false
+            let merged = WatchProgress.merged(positions[id], position)
+            if merged != positions[id] { positions[id] = merged }
+        }
+        for (id, mark) in cards where hiddenCards[id] != mark { hiddenCards[id] = mark }
+        if !incoming.isEmpty || !cards.isEmpty { Task { await persist() } }
+    }
+
     /// put.io has the position saved at `at` (nothing newer was saved meanwhile).
     public func markSent(fileID: Int64, at: Date) {
         guard var record = positions[fileID], record.pending, record.at == at else { return }
