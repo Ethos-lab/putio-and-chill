@@ -27,8 +27,8 @@ Per profile (in the profile file):
 - My List, followed shows (episode alerts follow the active profile), the IMDb watchlist link and its cached titles.
 - Recent searches.
 - Personal settings: audio language, subtitle language, subtitle style, autoplay next episode and its countdown,
-  default resolution in Versions, one-tap Get and the Smart Get rule, prefer downloads, data-saver downloads,
-  episode alerts and their hour, the unsupported-video player choice.
+  default resolution in Versions, one-tap Get and the Smart Get rule, episode alerts and their hour. Unknown
+  settings (a newer build's) are kept and written back.
 
 Shared by everyone (unchanged, on the device or in the account):
 
@@ -37,6 +37,9 @@ Shared by everyone (unchanged, on the device or in the account):
 - Library settings: auto update and interval, Movies/TV folders, season folders.
 - File-deleting settings: Make Room, Keep One Version, auto-clean. They delete files everyone shares.
 - Offline downloads on a device (the files are the device's; any profile can play them).
+- Device settings (2026-11-09, user decision): prefer downloads, data-saver downloads and the unsupported-video
+  player choice stay on each device; applying a profile never changes them (older profile files that carry them
+  are read harmlessly: the values are ignored and kept in the file).
 
 ## Main profile and the others
 

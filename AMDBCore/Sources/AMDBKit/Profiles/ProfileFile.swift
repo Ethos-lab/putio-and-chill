@@ -1,17 +1,25 @@
 import Foundation
 
-/// A profile's JSON file in put.io. Fields this build doesn't know (a newer build's) are kept in `Profile.extra` and
-/// written back, so an older build never strips them.
+/// A profile's JSON file in put.io. Fields this build doesn't know (a newer build's) are kept in `Profile.extra` (and
+/// unknown settings in `PersonalSettings.extra`) and written back, so an older build never strips them.
+///
+/// Version 1 is out in the world: a later format must stay readable by this build (add fields, never rename, remove or
+/// change the type of one it reads), or its copies get skipped here and an older device stops seeing that profile.
 public enum ProfileFile {
     /// Larger files aren't read (a profile is far smaller; anything bigger isn't one of ours).
     public static let maxBytes: Int64 = 5_000_000
 
     public static func encode(_ profile: Profile) throws -> Data {
         let data = try encoder.encode(profile)
-        guard let extra = profile.extra, let unknown = try JSONSerialization.jsonObject(with: extra) as? [String: Any],
-              !unknown.isEmpty else { return data }
-        guard var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
+        let unknown = try fields(profile.extra)
+        let unknownSettings = try fields(profile.settings.extra)
+        guard !unknown.isEmpty || !unknownSettings.isEmpty,
+              var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
         for (key, value) in unknown where object[key] == nil { object[key] = value }
+        if !unknownSettings.isEmpty, var settings = object["settings"] as? [String: Any] {
+            for (key, value) in unknownSettings where settings[key] == nil { settings[key] = value }
+            object["settings"] = settings
+        }
         return try JSONSerialization.data(withJSONObject: object, options: options)
     }
 
@@ -20,10 +28,23 @@ public enum ProfileFile {
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "A profile file is a JSON object."))
         }
         var profile = try decoder.decode(Profile.self, from: data)
-        let known = Set(Profile.CodingKeys.allCases.map(\.stringValue))
-        let unknown = object.filter { !known.contains($0.key) }
-        profile.extra = unknown.isEmpty ? nil : try JSONSerialization.data(withJSONObject: unknown, options: options)
+        profile.extra = try unknownFields(of: object, known: Profile.CodingKeys.allCases.map(\.stringValue))
+        if let settings = object["settings"] as? [String: Any] {
+            profile.settings.extra = try unknownFields(of: settings, known: PersonalSettings.CodingKeys.allCases.map(\.stringValue))
+        }
         return profile
+    }
+
+    /// The keys of `object` this build doesn't know, as a JSON object (nil: none).
+    private static func unknownFields(of object: [String: Any], known: [String]) throws -> Data? {
+        let known = Set(known)
+        let unknown = object.filter { !known.contains($0.key) }
+        return unknown.isEmpty ? nil : try JSONSerialization.data(withJSONObject: unknown, options: options)
+    }
+
+    private static func fields(_ extra: Data?) throws -> [String: Any] {
+        guard let extra else { return [:] }
+        return try JSONSerialization.jsonObject(with: extra) as? [String: Any] ?? [:]
     }
 
     /// Sorted keys and plain slashes: the file stays readable, and the same profile is always the same bytes.

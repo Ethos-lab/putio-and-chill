@@ -333,6 +333,8 @@ extension AppModel {
         let personal = settings.personal
         if personal != profile.settings, base == nil || base?.settings.map({ $0 != personal }) == true {
             mine.settings = personal
+            // Settings a newer build wrote stay in the file.
+            mine.settings.extra = profile.settings.extra
             mine.settingsAt = now
         }
         mine.myList = myList.changes()

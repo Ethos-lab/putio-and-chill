@@ -35,7 +35,8 @@ public struct ProfilePicture: Codable, Sendable, Equatable {
     public init(icon: ProfileIcon, photoAt: Date? = nil) { self.icon = icon.rawValue; self.photoAt = photoAt }
 }
 
-/// The settings that belong to a person (a profile), not the house. Everything else in `AppSettings` stays shared.
+/// The settings that belong to a person (a profile), not the house. Everything else in `AppSettings` stays shared, or
+/// is the device's own (downloads, the player for videos it can't play): those never change with the profile.
 public struct PersonalSettings: Codable, Sendable, Equatable {
     public var audioLanguage: String?
     public var subtitleLanguage: String?
@@ -45,15 +46,32 @@ public struct PersonalSettings: Codable, Sendable, Equatable {
     public var defaultResolution: Int?
     public var oneTapGet: Bool
     public var smartGet: SmartGetRule
-    public var preferDownloads: Bool
-    public var downloadDataSaver: Bool
     public var episodeAlerts: Bool
     public var episodeAlertHour: Int
-    public var unsupportedVideoPlayer: UnsupportedVideoPlayer
+    /// Settings this build doesn't know (a newer build's, or the device settings older files carried), as a JSON
+    /// object, written back unchanged by `ProfileFile` (not part of Codable, nor of `==`).
+    public var extra: Data?
 
-    enum CodingKeys: String, CodingKey {
+    public init(audioLanguage: String?, subtitleLanguage: String?, subtitleStyle: SubtitleStyle, autoPlayNextEpisode: Bool,
+                autoPlayCountdown: Bool, defaultResolution: Int?, oneTapGet: Bool, smartGet: SmartGetRule,
+                episodeAlerts: Bool, episodeAlertHour: Int) {
+        self.audioLanguage = audioLanguage; self.subtitleLanguage = subtitleLanguage; self.subtitleStyle = subtitleStyle
+        self.autoPlayNextEpisode = autoPlayNextEpisode; self.autoPlayCountdown = autoPlayCountdown
+        self.defaultResolution = defaultResolution; self.oneTapGet = oneTapGet; self.smartGet = smartGet
+        self.episodeAlerts = episodeAlerts; self.episodeAlertHour = episodeAlertHour; extra = nil
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case audioLanguage, subtitleLanguage, subtitleStyle, autoPlayNextEpisode, autoPlayCountdown, defaultResolution
-        case oneTapGet, smartGet, preferDownloads, downloadDataSaver, episodeAlerts, episodeAlertHour, unsupportedVideoPlayer
+        case oneTapGet, smartGet, episodeAlerts, episodeAlertHour
+    }
+
+    /// The same settings; what this build doesn't know (`extra`) doesn't count.
+    public static func == (a: PersonalSettings, b: PersonalSettings) -> Bool {
+        a.audioLanguage == b.audioLanguage && a.subtitleLanguage == b.subtitleLanguage && a.subtitleStyle == b.subtitleStyle
+            && a.autoPlayNextEpisode == b.autoPlayNextEpisode && a.autoPlayCountdown == b.autoPlayCountdown
+            && a.defaultResolution == b.defaultResolution && a.oneTapGet == b.oneTapGet && a.smartGet == b.smartGet
+            && a.episodeAlerts == b.episodeAlerts && a.episodeAlertHour == b.episodeAlertHour
     }
 }
 
@@ -70,33 +88,28 @@ extension PersonalSettings {
         defaultResolution = try c.decodeIfPresent(Int.self, forKey: .defaultResolution)
         oneTapGet = try c.decodeIfPresent(Bool.self, forKey: .oneTapGet) ?? d.oneTapGet
         smartGet = (try? c.decodeIfPresent(SmartGetRule.self, forKey: .smartGet)) ?? d.smartGet
-        preferDownloads = try c.decodeIfPresent(Bool.self, forKey: .preferDownloads) ?? d.preferDownloads
-        downloadDataSaver = try c.decodeIfPresent(Bool.self, forKey: .downloadDataSaver) ?? d.downloadDataSaver
         episodeAlerts = try c.decodeIfPresent(Bool.self, forKey: .episodeAlerts) ?? d.episodeAlerts
         episodeAlertHour = min(max(try c.decodeIfPresent(Int.self, forKey: .episodeAlertHour) ?? d.episodeAlertHour, 0), 23)
-        unsupportedVideoPlayer = (try? c.decodeIfPresent(UnsupportedVideoPlayer.self, forKey: .unsupportedVideoPlayer))
-            ?? d.unsupportedVideoPlayer
+        extra = nil
     }
 }
 
 extension AppSettings {
-    /// The settings that belong to a person (a profile), not the house.
+    /// The settings that belong to a person (a profile), not the house. Setting them leaves `extra` behind (it's the
+    /// profile file's) and the device's own settings alone.
     public var personal: PersonalSettings {
         get {
             PersonalSettings(audioLanguage: audioLanguage, subtitleLanguage: subtitleLanguage, subtitleStyle: subtitleStyle,
                              autoPlayNextEpisode: autoPlayNextEpisode, autoPlayCountdown: autoPlayCountdown,
                              defaultResolution: defaultResolution, oneTapGet: oneTapGet, smartGet: smartGet,
-                             preferDownloads: preferDownloads, downloadDataSaver: downloadDataSaver,
-                             episodeAlerts: episodeAlerts, episodeAlertHour: episodeAlertHour,
-                             unsupportedVideoPlayer: unsupportedVideoPlayer)
+                             episodeAlerts: episodeAlerts, episodeAlertHour: episodeAlertHour)
         }
         set {
             audioLanguage = newValue.audioLanguage; subtitleLanguage = newValue.subtitleLanguage
             subtitleStyle = newValue.subtitleStyle; autoPlayNextEpisode = newValue.autoPlayNextEpisode
             autoPlayCountdown = newValue.autoPlayCountdown; defaultResolution = newValue.defaultResolution
-            oneTapGet = newValue.oneTapGet; smartGet = newValue.smartGet; preferDownloads = newValue.preferDownloads
-            downloadDataSaver = newValue.downloadDataSaver; episodeAlerts = newValue.episodeAlerts
-            episodeAlertHour = newValue.episodeAlertHour; unsupportedVideoPlayer = newValue.unsupportedVideoPlayer
+            oneTapGet = newValue.oneTapGet; smartGet = newValue.smartGet
+            episodeAlerts = newValue.episodeAlerts; episodeAlertHour = newValue.episodeAlertHour
         }
     }
 }

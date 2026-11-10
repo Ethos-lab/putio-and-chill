@@ -82,11 +82,41 @@ struct ProfileFileTests {
         var settings = AppSettings.defaults
         var personal = settings.personal
         personal.episodeAlertHour = 20
-        personal.unsupportedVideoPlayer = .convert
+        personal.subtitleLanguage = "fr"
         settings.personal = personal
         #expect(settings.episodeAlertHour == 20)
-        #expect(settings.unsupportedVideoPlayer == .convert)
+        #expect(settings.subtitleLanguage == "fr")
         #expect(settings.personal == personal)
+    }
+
+    /// Downloads and the player for unsupported videos are the device's: a profile applied here never changes them.
+    @Test func deviceSettingsStayOnTheDevice() {
+        var settings = AppSettings.defaults
+        settings.preferDownloads = false
+        settings.downloadDataSaver = true
+        settings.unsupportedVideoPlayer = .convert
+        var personal = AppSettings.defaults.personal
+        personal.audioLanguage = "fr"
+        settings.personal = personal
+        #expect(settings.audioLanguage == "fr")
+        #expect(!settings.preferDownloads)
+        #expect(settings.downloadDataSaver)
+        #expect(settings.unsupportedVideoPlayer == .convert)
+    }
+
+    /// Settings a newer build adds (and the device settings older files still carry) are kept and written back.
+    @Test func unknownPersonalSettingsSurviveARoundTrip() throws {
+        var object = try JSONSerialization.jsonObject(with: ProfileFile.encode(Self.profile())) as! [String: Any]
+        var settings = object["settings"] as! [String: Any]
+        settings["preferDownloads"] = false
+        settings["kidsLock"] = ["on": true]
+        object["settings"] = settings
+        let read = try ProfileFile.decode(JSONSerialization.data(withJSONObject: object))
+        #expect(read.settings == Self.profile().settings)
+        let written = try JSONSerialization.jsonObject(with: ProfileFile.encode(read)) as! [String: Any]
+        let writtenSettings = try #require(written["settings"] as? [String: Any])
+        #expect(writtenSettings["preferDownloads"] as? Bool == false)
+        #expect((writtenSettings["kidsLock"] as? [String: Any])?["on"] as? Bool == true)
     }
 
     @Test func unknownIconsShowAsPopcorn() {
