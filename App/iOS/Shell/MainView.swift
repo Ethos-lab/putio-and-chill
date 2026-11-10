@@ -236,8 +236,7 @@ struct MainView: View {
 
     /// Opt-in auto-clean: the first time, show the list; afterwards delete silently and say so.
     private func runAutoClean() async {
-        let due = AutoCleaner.candidates(entries: app.library.entries, finished: await app.store.snapshot.finished,
-                                         olderThanDays: app.settings.autoCleanDays, now: Date())
+        let due = await app.autoCleanCandidates(olderThanDays: app.settings.autoCleanDays)
         guard !due.isEmpty else { return }
         if app.settings.autoCleanConfirmed { await clean(due) } else { cleanupReview = due }
     }

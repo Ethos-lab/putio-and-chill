@@ -218,8 +218,7 @@ struct TVLibraryView: View {
     private func loadCare() async {
         await app.storage.refresh()
         // Clean Up offers every movie finished in Putio & Chill (put.io's only), or only older ones when auto-clean has a window set.
-        cleanable = AutoCleaner.candidates(entries: app.library.entries.filter(\.isPutio), finished: await app.store.snapshot.finished,
-                                           olderThanDays: app.settings.autoCleanDays ?? 0, now: Date())
+        cleanable = await app.autoCleanCandidates(olderThanDays: app.settings.autoCleanDays ?? 0, putioOnly: true)
     }
 
     private func delete(_ entries: [LibraryEntry]) async {

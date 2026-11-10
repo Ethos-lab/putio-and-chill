@@ -3,12 +3,14 @@ import Foundation
 import Observation
 
 public enum AutoCleaner {
-    /// Movies finished in AMDB at least `olderThanDays` ago. Shows, unmatched files and other sources' files (it
-    /// deletes from put.io) are never candidates.
-    public static func candidates(entries: [LibraryEntry], finished: [FinishedFile], olderThanDays: Int?, now: Date) -> [LibraryEntry] {
+    /// Movies finished in AMDB at least `olderThanDays` ago (by any profile: `finished` is the device's). Shows,
+    /// unmatched files and other sources' files (it deletes from put.io) are never candidates, nor a movie someone
+    /// here is part-way through (`inProgress`, `AppModel.autoCleanInProgress`).
+    public static func candidates(entries: [LibraryEntry], finished: [FinishedFile], olderThanDays: Int?, now: Date,
+                                  inProgress: Set<Int64> = []) -> [LibraryEntry] {
         guard let days = olderThanDays else { return [] }
         let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
-        let due = Set(finished.filter { $0.at <= cutoff }.map(\.fileID))
+        let due = Set(finished.filter { $0.at <= cutoff }.map(\.fileID)).subtracting(inProgress)
         return entries.filter { $0.isPutio && due.contains($0.id) && $0.match?.mediaType == .movie }
     }
 }

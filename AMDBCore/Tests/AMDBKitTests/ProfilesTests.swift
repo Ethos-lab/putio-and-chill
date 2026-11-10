@@ -1301,3 +1301,33 @@ struct AppProfilesTests {
         #expect(!MyListLog.titles(main.followed).contains { $0.tmdbID == 95396 })
     }
 }
+
+/// Auto-clean with profiles: a finish by any profile counts, but a movie someone here is part-way through stays.
+@MainActor
+struct ProfilesAutoCleanTests {
+    static let now = ProfilesTests.now
+    static let day: TimeInterval = 86_400
+
+    @Test func aMovieAnyProfileHereIsPartWayThroughIsNotCleaned() async throws {
+        let app = AppProfilesTests().makeApp()
+        await app.startProfiles(now: Self.now)
+        var kid = Profile(name: "Kid", icon: .paw, isMain: false, settings: app.settings.personal, now: Self.now)
+        kid.watch.positions[2] = WatchProgress(seconds: 1800, at: Self.now, source: .device)
+        kid.watch.positions[3] = WatchProgress(seconds: 0, at: Self.now, source: .device, finishedAt: Self.now)
+        kid.watch.positions[4] = WatchProgress(seconds: 10, at: Self.now, source: .device)
+        await app.profiles.add(kid)
+        // Kid finished 1 here; main (the app's profile now) is part-way through it.
+        app.library.noteProgress(fileID: 1, seconds: 2400, now: Self.now)
+        #expect(app.autoCleanInProgress() == [1, 2])
+
+        func movie(_ id: Int64) -> LibraryEntry {
+            LibraryEntry(file: PutioFile(id: id, name: "f\(id).mkv", fileType: "VIDEO"),
+                         match: LibraryMatch(tmdbID: Int(id), mediaType: .movie, season: nil, episode: nil, confidence: 1),
+                         folderName: nil)
+        }
+        let finished = (1...4).map { FinishedFile(fileID: Int64($0), at: Self.now.addingTimeInterval(-40 * Self.day)) }
+        let due = AutoCleaner.candidates(entries: (1...4).map { movie(Int64($0)) }, finished: finished, olderThanDays: 30,
+                                         now: Self.now, inProgress: app.autoCleanInProgress())
+        #expect(due.map(\.id) == [3, 4])
+    }
+}

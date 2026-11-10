@@ -243,6 +243,30 @@ extension AppModel {
             || !myList.items.isEmpty || !snapshot.myList.isEmpty || !snapshot.followedShows.isEmpty
     }
 
+    // MARK: - Auto-clean
+
+    /// Files someone on this device started and hasn't finished (at least `Watched.rewatchSeconds` in): the app's
+    /// profile as the library has it now, and every other profile's copy here. Auto-clean never deletes these.
+    public func autoCleanInProgress() -> Set<Int64> {
+        func midway(_ position: WatchProgress) -> Bool { position.seconds >= Watched.rewatchSeconds && !position.isWatched }
+        var ids = Set(library.exportWatchState().positions.filter { midway($0.value) }.keys)
+        for entry in library.entries where library.resumeSeconds(for: entry) >= Watched.rewatchSeconds && !library.isWatched(entry) {
+            ids.insert(entry.id)
+        }
+        // The app's profile: the library above is newer than its copy.
+        for profile in profiles.all where profile.id != appliedProfileID {
+            ids.formUnion(profile.watch.positions.filter { midway($0.value) }.keys)
+        }
+        return ids
+    }
+
+    /// Auto-clean's candidates now (`AutoCleaner.candidates`), sparing what anyone here is part-way through.
+    public func autoCleanCandidates(olderThanDays: Int?, putioOnly: Bool = false, now: Date = Date()) async -> [LibraryEntry] {
+        let entries = putioOnly ? library.entries.filter(\.isPutio) : library.entries
+        return AutoCleaner.candidates(entries: entries, finished: await store.snapshot.finished, olderThanDays: olderThanDays,
+                                      now: now, inProgress: autoCleanInProgress())
+    }
+
     /// Waits for `task`, or `limit` at most (the task goes on). The wait on `task` itself can't be cancelled (a
     /// task's value never is): it lingers until the task ends, then does nothing.
     static func wait(for task: Task<Void, Never>, atMost limit: Duration) async {
