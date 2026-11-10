@@ -197,6 +197,44 @@ struct ProfilesTests {
         #expect(Self.device(putio, directory: directory).all.isEmpty)
     }
 
+    /// Two devices that each made a main profile at once (both found none): the earlier one stays main, the other
+    /// becomes a normal profile with its data, on every device and in put.io.
+    @Test func twoMainProfilesMadeAtOnceBecomeOne() async throws {
+        let putio = FakePutio()
+        let a = Self.device(putio)
+        let b = Self.device(putio)
+        let first = Self.profile("Me", icon: .popcorn, isMain: true)
+        var second = Profile(name: "Me too", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal,
+                             now: Self.now.addingTimeInterval(1))
+        second.watch.positions[5] = WatchProgress(seconds: 700, at: Self.now, source: .device)
+        await a.add(first)
+        await b.add(second)
+        #expect(await a.refresh(now: Self.now.addingTimeInterval(5)))
+        #expect(await b.refresh(now: Self.now.addingTimeInterval(5)))
+        #expect(await a.refresh(now: Self.now.addingTimeInterval(6)))
+        for device in [a, b] {
+            #expect(device.all.filter(\.isMain).map(\.id) == [first.id])
+            #expect(device.all.count == 2)
+        }
+        let listed = try await ProfileStore(putio: putio).list()
+        #expect(listed.filter(\.isMain).map(\.id) == [first.id])
+        #expect(listed.first { $0.id == second.id }?.watch.positions[5]?.seconds == 700)
+    }
+
+    /// A profile file put.io has that can't be read (a newer format, damaged) is kept, not dropped as missing.
+    @Test func aProfileWhoseFileCannotBeReadIsKept() async throws {
+        let (here, putio) = make()
+        let sara = Self.profile("Sara")
+        await here.add(sara)
+        let folder = try #require(putio.everything(in: 0).first { $0.name == ProfileStore.folderName })
+        for file in putio.everything(in: folder.id) { try await putio.deleteFiles(ids: [file.id]) }
+        _ = try await putio.uploadFile(Data("damaged".utf8), name: "\(sara.id).json", parentID: folder.id)
+        let uploads = putio.uploads.count
+        for _ in 0..<3 { #expect(await here.refresh(now: Self.now)) }
+        #expect(here.all.map(\.name) == ["Sara"])
+        #expect(putio.uploads.count == uploads)
+    }
+
     @Test func theMainProfileIsNeverDroppedForBeingMissing() async throws {
         let (here, putio) = make()
         let me = Self.profile("Me", icon: .popcorn, isMain: true)
@@ -616,6 +654,18 @@ struct AppProfilesTests {
         #expect(await there.refresh(now: Self.now))
         #expect(there.all.map(\.name) == ["me"])
         #expect(there.all.first?.watch.positions[5]?.seconds == 700)
+    }
+
+    /// put.io has a profile file this build can't read: it may be the main profile, so none is made.
+    @Test func anUnreadableProfileFileStopsANewMainBeingMade() async throws {
+        let putio = FakePutio()
+        let folder = try await putio.createFolder(name: ProfileStore.folderName, parentID: 0).id
+        _ = try await putio.uploadFile(Data(#"{"version":2}"#.utf8), name: "\(UUID().uuidString.lowercased()).json", parentID: folder)
+        let app = makeApp(putio)
+        await app.startProfiles(now: Self.now)
+        #expect(app.profiles.all.isEmpty)
+        #expect(putio.uploads.count == 1)
+        #expect(!app.needsPicker)
     }
 
     @Test func anotherProfileHasItsOwnWatchLogAndMyListItems() async throws {

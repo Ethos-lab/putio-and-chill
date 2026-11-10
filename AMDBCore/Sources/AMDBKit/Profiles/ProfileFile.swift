@@ -208,6 +208,7 @@ extension Profile {
         m.version = max(a.version, b.version)
         m.createdAt = min(a.createdAt, b.createdAt)
         m.updatedAt = newer.updatedAt
+        // (Two main profiles are settled after merging: `Profiles.demotedMains`.)
         m.isMain = a.isMain || b.isMain
         if b.identityAt > a.identityAt { m.name = b.name; m.picture = b.picture; m.identityAt = b.identityAt }
         if b.settingsAt > a.settingsAt { m.settings = b.settings; m.settingsAt = b.settingsAt }

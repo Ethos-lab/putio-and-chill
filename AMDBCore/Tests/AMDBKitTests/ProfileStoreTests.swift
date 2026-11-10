@@ -62,6 +62,22 @@ struct ProfileStoreTests {
         #expect(try await store.list().map(\.name) == ["Kid"])
     }
 
+    /// Files that are a profile's by name but can't be taken for it (unreadable, or holding another profile) are
+    /// reported, so nobody takes put.io for having no profiles.
+    @Test func filesThatCannotBeReadAreReported() async throws {
+        let putio = FakePutio()
+        let store = ProfileStore(putio: putio)
+        try await store.save(Self.profile("Kid"))
+        let folder = try await Self.folderID(putio)
+        let junk = UUID().uuidString.lowercased()
+        _ = try await putio.uploadFile(Data("nope".utf8), name: "\(junk).json", parentID: folder)
+        let misnamed = UUID().uuidString.lowercased()
+        _ = try await putio.uploadFile(try ProfileFile.encode(Self.profile("Sara")), name: "\(misnamed).json", parentID: folder)
+        let listing = try await store.listing()
+        #expect(listing.profiles.map(\.name) == ["Kid"])
+        #expect(listing.unreadable == [junk, misnamed])
+    }
+
     @Test func listingFailureThrows() async throws {
         let putio = FakePutio()
         putio.failsListing = true

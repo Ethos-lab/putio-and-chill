@@ -11,11 +11,23 @@ public struct ProfileStore: Sendable {
 
     public init(putio: any PutioService) { self.putio = putio }
 
-    /// Every profile in put.io (none when the folder doesn't exist). Per profile the newest file that reads wins;
-    /// only files older than the winner are deleted, so a copy is never deleted before a newer one has decoded.
-    /// A file that can't be decoded (or is too big, or vanished) is skipped; put.io being unreachable throws.
-    public func list() async throws -> [Profile] {
-        guard let folder = try await folder() else { return [] }
+    /// What put.io's profiles folder holds.
+    public struct Listing: Sendable {
+        public var profiles: [Profile]
+        /// Profiles (by the id in the file name) with files of which none could be taken: undecodable, too big,
+        /// vanished while read, or holding another profile. Such a profile may exist (a newer format, the main one):
+        /// it's neither dropped nor taken for missing.
+        public var unreadable: Set<String>
+    }
+
+    /// Every profile in put.io (none when the folder doesn't exist).
+    public func list() async throws -> [Profile] { try await listing().profiles }
+
+    /// Every profile in put.io, and the ones that couldn't be read. Per profile the newest file that reads wins; only
+    /// files older than the winner are deleted, so a copy is never deleted before a newer one has decoded. put.io being
+    /// unreachable throws.
+    public func listing() async throws -> Listing {
+        guard let folder = try await folder() else { return Listing(profiles: [], unreadable: []) }
         let files = try await putio.listFiles(parentID: folder.id).files
         var groups: [String: [PutioFile]] = [:]
         for file in files where Self.isFile(file, ending: ".json") {
@@ -24,19 +36,24 @@ public struct ProfileStore: Sendable {
             groups[id, default: []].append(file)
         }
         var profiles: [Profile] = []
+        var unreadable: Set<String> = []
         var extras: [Int64] = []
-        for group in groups.values {
+        for (id, group) in groups {
             let ordered = Self.newestFirst(group)
+            var found = false
             for (index, file) in ordered.enumerated() {
+                // A file named for one profile that holds another (copied by hand) is neither's.
                 guard let data = try await Self.readable({ try await putio.fileData(id: file.id, maxBytes: ProfileFile.maxBytes) }),
-                      let profile = try? ProfileFile.decode(data) else { continue }
+                      let profile = try? ProfileFile.decode(data), profile.id.lowercased() == id else { continue }
                 profiles.append(profile)
                 extras += ordered.dropFirst(index + 1).map(\.id)
+                found = true
                 break
             }
+            if !found { unreadable.insert(id) }
         }
-        if !extras.isEmpty { try? await putio.deleteFiles(ids: extras) }
-        return profiles
+        if !extras.isEmpty { await deleteSuperseded(extras) }
+        return Listing(profiles: profiles, unreadable: unreadable)
     }
 
     /// Uploads the profile, then deletes its older file(s).
@@ -78,6 +95,11 @@ public struct ProfileStore: Sendable {
         if !ids.isEmpty { try await putio.deleteFiles(ids: ids) }
     }
 
+    /// Deletes copies a newer one replaced (best effort).
+    private func deleteSuperseded(_ ids: [Int64]) async {
+        try? await putio.deleteFiles(ids: ids)
+    }
+
     private func folder() async throws -> PutioFile? {
         try await putio.listFiles(parentID: 0).files.first {
             $0.isFolder && $0.name.caseInsensitiveCompare(Self.folderName) == .orderedSame
@@ -95,7 +117,7 @@ public struct ProfileStore: Sendable {
     private func deleteOthers(of id: String, ending suffix: String, keeping keptID: Int64, in folder: PutioFile) async throws {
         let files = try await putio.listFiles(parentID: folder.id).files
         let stale = Self.files(of: id, ending: suffix, in: files).map(\.id).filter { $0 < keptID }
-        if !stale.isEmpty { try? await putio.deleteFiles(ids: stale) }
+        if !stale.isEmpty { await deleteSuperseded(stale) }
     }
 
     private static func isFile(_ file: PutioFile, ending suffix: String) -> Bool {

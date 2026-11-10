@@ -19,6 +19,8 @@ public final class Profiles {
     public private(set) var photos: [String: Data] = [:]
     /// Last error talking to put.io (shown in the editor), nil when fine.
     public private(set) var problem: String?
+    /// Profiles put.io has files of that the last read couldn't take (`ProfileStore.Listing.unreadable`).
+    public private(set) var unreadableInPutio: Set<String> = []
 
     public var canAdd: Bool { all.count < Self.maxCount }
 
@@ -123,12 +125,18 @@ public final class Profiles {
         // What was known to be in put.io before the listing: a save that lands while it's read isn't in it.
         let savedBefore = savedAt
         let remote: [Profile]
-        do { remote = try await store.list() } catch {
+        let unreadable: Set<String>
+        do {
+            let listing = try await store.listing()
+            remote = listing.profiles
+            unreadable = listing.unreadable
+        } catch {
             if generation == self.generation { problem = Self.readProblem }
             return false
         }
         guard generation == self.generation else { return false }
         problem = nil
+        unreadableInPutio = unreadable
 
         let local = Dictionary(all.map { ($0.id, $0) }) { first, _ in first }
         let remoteIDs = Set(remote.map(\.id))
@@ -162,7 +170,12 @@ public final class Profiles {
         }
         for profile in all where !remoteIDs.contains(profile.id) {
             let id = profile.id
-            if deletedIDs[id] != nil {
+            if unreadable.contains(id) {
+                // put.io has it, in a file this build can't read (a newer format, damaged): kept as it is here, and
+                // not sent over it.
+                missingOnce.remove(id)
+                merged.append(profile)
+            } else if deletedIDs[id] != nil {
                 // Being deleted here: `delete` takes it out. A delete the app didn't finish (put.io no longer has
                 // the profile, and the user meant it gone): forgotten here.
                 if deleting.contains(id) { merged.append(profile) } else { forget(id) }
@@ -187,6 +200,24 @@ public final class Profiles {
                 missingOnce.remove(id)
                 merged.append(profile)
                 unsent.append(profile)
+            }
+        }
+        // Two main profiles (two devices made one at once, each finding none): the earliest stays main, the others
+        // become normal profiles with their data, sent so every device agrees.
+        let demoted = Self.demotedMains(merged)
+        if !demoted.isEmpty {
+            merged = merged.map { profile in
+                guard demoted.contains(profile.id) else { return profile }
+                var profile = profile
+                profile.isMain = false
+                profile.updatedAt = max(profile.updatedAt, ProfileFile.rounded(now))
+                return profile
+            }
+            let remoteByID = Dictionary(remote.map { ($0.id, $0) }) { first, _ in first }
+            unsent.removeAll { demoted.contains($0.id) }
+            unsent += merged.filter { profile in
+                demoted.contains(profile.id) && deletedIDs[profile.id] == nil
+                    && !(remoteByID[profile.id].map(profile.sameContent(as:)) ?? false)
             }
         }
         all = Self.sorted(merged)
@@ -486,6 +517,12 @@ public final class Profiles {
         let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
         let clean = String((text ?? "").map { allowed.contains($0) ? $0 : "_" })
         return clean.isEmpty ? "default" : clean
+    }
+
+    /// The main profiles past the first (earliest made, then lowest id): the ones that stop being main.
+    static func demotedMains(_ profiles: [Profile]) -> Set<String> {
+        let mains = profiles.filter(\.isMain).sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+        return Set(mains.dropFirst().map(\.id))
     }
 
     private static func sorted(_ profiles: [Profile]) -> [Profile] {

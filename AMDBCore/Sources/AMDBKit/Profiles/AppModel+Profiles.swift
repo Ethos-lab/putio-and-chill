@@ -548,11 +548,14 @@ extension AppModel {
         }
         let read = await profiles.refresh(now: now)
         guard account == profilesAccountGeneration else { return }
+        await followDemotedMain()
+        guard account == profilesAccountGeneration else { return }
 
         var madeMain = false
         if profiles.all.isEmpty {
-            // Unread: put.io may have a main profile already, so none is made blind; the next start tries again.
-            guard read else { return }
+            // Unread, or a profile file put.io has couldn't be read: put.io may have a main profile already, so none
+            // is made blind; the next start tries again.
+            guard read, profiles.unreadableInPutio.isEmpty else { return }
             // The first time: everything the app has becomes the main profile's.
             let main = Profile(name: info?.username ?? "Me", icon: .popcorn, isMain: true, settings: settings.personal, now: now)
             guard let first = await capture(into: main, baseline: nil, now: now)?.profile,
@@ -601,6 +604,16 @@ extension AppModel {
         profilesStarted = true
         // Not while the history is nobody's: there's no profile to save (the first pick starts it).
         if !hasUnclaimedHistory { startProfileSaveLoop() }
+    }
+
+    /// The main profile the app holds lost to another device's made at the same time (`Profiles.demotedMains`): it's
+    /// a normal profile now, so the app holds it as one (put.io's watch state is the main profile's), and Who's
+    /// watching? decides again.
+    func followDemotedMain() async {
+        guard appliedIsMain, applyingProfile == 0, let id = appliedProfileID,
+              let profile = profiles.all.first(where: { $0.id == id }), !profile.isMain else { return }
+        profilePicked = false
+        await apply(profile, remember: false)
     }
 
     private func startProfileSaveLoop() {
