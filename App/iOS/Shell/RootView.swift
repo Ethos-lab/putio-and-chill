@@ -26,19 +26,23 @@ struct RootView: View {
                             switchingHere = false
                             // Still needed (the profile picked went away meanwhile): it stays.
                             guard !app.needsPicker else { return }
-                            withAnimation(.easeInOut(duration: 0.35)) { router.picking = false }
+                            router.picking = false
                         }, switching: { switchingHere = true })
                             .transition(.opacity)
                             .zIndex(1)
                     }
                 }
+                // Not `withAnimation` where `picking` changes: called from the pick's task right after `switchingHere`
+                // changed, it updated the view at once and the change to `picking` that followed was sometimes never
+                // shown (Who's watching? stayed up over the profile just picked).
+                .animation(.easeInOut(duration: 0.35), value: router.picking)
                 .onChange(of: app.needsPicker, initial: true) { _, needed in
                     // Shown until the switch is done (needsPicker turns false as soon as it starts).
                     if needed {
-                        withAnimation(.easeInOut(duration: 0.35)) { router.picking = true }
+                        router.picking = true
                     } else if !switchingHere {
                         // Picked elsewhere (Who's watching? opened from Home or Settings was still up).
-                        withAnimation(.easeInOut(duration: 0.35)) { router.picking = false }
+                        router.picking = false
                     }
                 }
                 .onChange(of: app.profiles.isEnabled) { _, enabled in

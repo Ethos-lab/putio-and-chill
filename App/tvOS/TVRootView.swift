@@ -65,7 +65,7 @@ struct TVRootView: View {
                             switchingHere = false
                             // Still needed (the profile picked went away meanwhile): it stays.
                             guard !app.needsPicker else { return }
-                            withAnimation(.easeInOut(duration: 0.35)) { router.picking = false }
+                            router.picking = false
                         }, switching: {
                             switchingHere = true
                             // Up until the switch is done, also when picked before put.io's profiles were read.
@@ -75,13 +75,16 @@ struct TVRootView: View {
                         .zIndex(1)
                     }
                 }
+                // Not `withAnimation` where `picking` changes (see RootView on iPhone and iPad): a change to `picking`
+                // right after `switchingHere` changed was sometimes never shown.
+                .animation(.easeInOut(duration: 0.35), value: router.picking)
                 .onChange(of: app.needsPicker, initial: true) { _, needed in
                     // Shown until the switch is done (needsPicker turns false as soon as it starts).
                     if needed {
-                        withAnimation(.easeInOut(duration: 0.35)) { router.picking = true }
+                        router.picking = true
                     } else if !switchingHere {
                         // Picked on the Switch Profile page, which was on screen under this one.
-                        withAnimation(.easeInOut(duration: 0.35)) { router.picking = false }
+                        router.picking = false
                     }
                 }
                 .onChange(of: app.profiles.isEnabled) { _, enabled in
