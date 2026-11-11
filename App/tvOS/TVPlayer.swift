@@ -26,6 +26,8 @@ struct TVPlayerView: UIViewControllerRepresentable {
             router.open(.versions(request))
         }
         coordinator.onClose = { [router] in router.player = nil }
+        // "How was it?": shown once the player's cover has gone (TVRootView).
+        coordinator.onAskRating = { [router] prompt in router.ratingWaiting = prompt }
         return coordinator
     }
 
@@ -116,10 +118,27 @@ final class TVPlaybackCoordinator {
     var onChooseVersion: ((TVVersionsRequest) -> Void)?
     var onDetails: ((CatalogItem) -> Void)?
     var onClose: (() -> Void)?
+    /// "How was it?" about this title (or the one finished before it), once this player has closed.
+    var onAskRating: ((TVRatingPrompt) -> Void)?
+
+    /// A title watched to its end by a player that closed because the next episode was starting (autoplay, Next
+    /// Episode, Get Next, a version of it): the next player's close asks about it if that player finishes nothing
+    /// itself (`RatingAsk.onClose`). When the next one doesn't start after all, it's asked about then (`askHeld`).
+    private static var heldForRating = RatingHold<TVRatingPrompt>()
+    /// The file was watched before this play (`RatingAsk.reachedWatched`: closing it again in its credits asks nothing).
+    private let watchedBefore: Bool
+    /// The player closes because the next episode starts (Next Episode, its countdown, Get Next, Choose Version): no
+    /// "How was it?" now; a title finished here is held for the next player's close.
+    private var nextStarting = false
+    /// Next Episode or Get Next from the panel (in the credits): this one is watched, wherever it stopped.
+    private var movedOnFromCredits = false
+    /// A title the player before finished (held while this one started): asked about if this play finishes none.
+    private var heldFromBefore: TVRatingPrompt?
 
     init(request: TVPlayRequest, app: AppModel) {
         self.request = request
         self.app = app
+        watchedBefore = app.library.isWatched(fileID: request.entry.id)
         if request.entry.isPutio, let putio = app.putio {
             // With the entry, a file the library doesn't have yet (played from Files, a new transfer) still shows in
             // Continue Watching as soon as it's been watched a little.
@@ -158,6 +177,9 @@ final class TVPlaybackCoordinator {
     func makeController() -> TVPlayerHostController {
         // Until it closes, the app's profile doesn't change under it (`finish` → `closeProgress`).
         app.playerOpened(ObjectIdentifier(self))
+        // Autoplay: the episode just finished by the player before, if this plays the same show and that was moments
+        // ago; any other held title is let go.
+        heldFromBefore = Self.heldForRating.take(startingShow: showTMDBID, at: Date())
         let controller = AVPlayerViewController()
         controller.player = player
         // No languages allowed: Apple's Subtitles button goes away (the Audio one stays), so ours is the only one.
@@ -631,6 +653,8 @@ final class TVPlaybackCoordinator {
     func finish() {
         guard !finished else { return }
         finished = true
+        // Before the player's torn down: where it stopped.
+        let finishedTitle = reachedWatchedInThisPlay ? ratingPrompt : nil
         routingTask?.cancel()
         builtInTicker?.cancel()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
@@ -649,6 +673,42 @@ final class TVPlaybackCoordinator {
         closeProgress()
         builtIn?.tearDown()
         controller = nil
+        askHowItWas(finished: finishedTitle)
+    }
+
+    // MARK: How was it?
+
+    /// The movie or episode this play is (nil: a file that isn't matched).
+    private var ratingPrompt: TVRatingPrompt? {
+        guard let item = app.library.entries.first(where: { $0.id == request.entry.id })?.titleItem ?? request.entry.titleItem
+        else { return nil }
+        let match = request.entry.match
+        return TVRatingPrompt(item: item, season: match?.season, episode: match?.episode, profile: app.profiles.activeID)
+    }
+
+    /// This play took the title to its watched point (not just closed again in the credits of one watched before).
+    private var reachedWatchedInThisPlay: Bool {
+        RatingAsk.reachedWatched(sessionSawWatched: session?.reachedWatched == true || movedOnFromCredits,
+                                        position: currentSeconds, duration: currentDuration,
+                                        creditsStart: session?.creditsStart, startedAt: playStartedAt,
+                                        watchedBefore: watchedBefore)
+    }
+
+    /// Asks "How was it?" about the last title finished, once the player is off the screen (`TVRootView` waits for its
+    /// cover to go); while the next episode starts, holds it for that player's close instead. Once per title and
+    /// profile on this TV, only with the setting on and no rating yet (`AppModel.shouldAskToRate`).
+    private func askHowItWas(finished: TVRatingPrompt?) {
+        let step = RatingAsk.onClose(finished: finished, held: heldFromBefore, nextStarting: nextStarting)
+        heldFromBefore = nil
+        if let hold = step.hold { Self.heldForRating.hold(hold, show: hold.season != nil ? hold.item.tmdbID : nil, at: Date()) }
+        if let ask = step.ask, app.shouldAskToRate(key: ask.key) { onAskRating?(ask) }
+    }
+
+    /// The next episode isn't starting after all (its versions closed without playing one): the title held for it is
+    /// asked about now.
+    static func askHeld(app: AppModel, router: TVRouter) {
+        guard router.player == nil, let held = heldForRating.release(), app.shouldAskToRate(key: held.key) else { return }
+        router.ratingWaiting = held
     }
 
     /// Saves where playback is now (in the library at once, then to put.io), finishing even if the app is leaving.
@@ -689,6 +749,8 @@ final class TVPlaybackCoordinator {
     /// into the next profile. Its local save is done at once; put.io's copy can wait on the network, so at most 3
     /// seconds (the save itself carries on).
     static func endBeforeProfileSwitch() async {
+        // A title held for "How was it?" is the profile's before: the next one isn't asked about it.
+        heldForRating.drop()
         guard let close = lastClose else { return }
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await close.value }
@@ -795,9 +857,11 @@ final class TVPlaybackCoordinator {
         learnCredits(pressedNext: true)
         // Next Episode (or its countdown): this one is watched, wherever it stopped.
         if let session, atStart {
+            movedOnFromCredits = true
             let position = currentSeconds, duration = currentDuration
             BackgroundSave.run("Save playback position") { await session.markWatched(seconds: position, duration: duration) }
         }
+        nextStarting = true
         finish()
         onNext?(entry)
     }
@@ -847,6 +911,8 @@ final class TVPlaybackCoordinator {
     private func getNext() {
         learnCredits(pressedNext: true)
         guard let next = nextUp, gettingTask == nil else { return }
+        // Pressed from the panel, in the credits: this one is watched, as with Next Episode.
+        if atStart { movedOnFromCredits = true }
         guard let query = next.query else {
             gettingFailed = true
             gettingNote = "Couldn't look this episode up. Try from the show's page."
@@ -868,6 +934,7 @@ final class TVPlaybackCoordinator {
                 while !Task.isCancelled, !finished {
                     if let transfer = app.transfers.latest(tmdbID: next.target.tmdbID, season: next.season, episode: next.episode) {
                         if transfer.playableFile != nil {
+                            nextStarting = true
                             finish()
                             onNextTransfer?(transfer)
                             return
@@ -906,6 +973,8 @@ final class TVPlaybackCoordinator {
     private func chooseVersion() {
         learnCredits(pressedNext: true)
         guard let next = nextUp, let query = next.query else { return }
+        // Choosing the next episode's version: no "How was it?" over that list (asked if it closes without one).
+        nextStarting = true
         finish()
         onChooseVersion?(TVVersionsRequest(query: query, target: next.target, playNow: [], note: gettingNote))
     }

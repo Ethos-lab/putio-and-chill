@@ -68,6 +68,8 @@ struct TVRootView: View {
                             router.picking = false
                         }, switching: {
                             switchingHere = true
+                            // A "How was it?" waiting behind Who's watching? was asked of whoever watched before.
+                            router.ratingWaiting = nil
                             // Up until the switch is done, also when picked before put.io's profiles were read.
                             router.picking = true
                         })
@@ -137,12 +139,17 @@ struct TVRootView: View {
         // Top Shelf items: play resumes, select opens the title.
         .onOpenURL { url in Task { await open(DeepLink(url: url)) } }
         // The cover stays up when one episode hands over to the next; only the player inside is replaced.
-        .fullScreenCover(isPresented: Binding(get: { router.player != nil }, set: { if !$0 { router.player = nil } })) {
+        .fullScreenCover(isPresented: Binding(get: { router.player != nil }, set: { if !$0 { router.player = nil } }),
+                         onDismiss: { router.playerCoverUp = false }) {
             if let request = router.player {
                 TVPlayerView(request: request).id(request.id).ignoresSafeArea()
+                    .onAppear { router.playerCoverUp = true }
             }
         }
         .fullScreenCover(isPresented: $router.showSignIn) { TVSignInView() }
+        // "How was it?" once the player has gone (asked as it closed: `ratingWaiting`).
+        .fullScreenCover(item: $router.ratingPrompt) { TVRatingCard(prompt: $0) }
+        .task(id: router.ratingWaiting?.id) { await showWaitingRating() }
         // Signed in to any source (put.io, Jellyfin or Plex) from the sign-in screen: it closes by itself.
         .onChange(of: app.isSignedIn) { _, signedIn in if signedIn { router.showSignIn = false } }
         .onChange(of: app.putio != nil) { _, signedIn in if signedIn { router.showSignIn = false } }
@@ -173,6 +180,24 @@ struct TVRootView: View {
         }
         // A show's episode was just watched (here or elsewhere): what comes next, from TMDB, for its Up Next card.
         .task(id: app.library.upNextToFind()) { await app.findUpNext() }
+    }
+
+    /// "How was it?" asked as a player closed: shown once its cover has gone, when nothing else is up (Who's watching?
+    /// at launch or on the Switch Profile page, the sign-in screen), to the profile it was asked for.
+    private func showWaitingRating() async {
+        while !Task.isCancelled, let waiting = router.ratingWaiting {
+            guard RatingAsk.isStillFor(askedFor: waiting.profile, active: app.profiles.activeID) else {
+                router.ratingWaiting = nil
+                return
+            }
+            let somethingUp = launchPicker || router.tab == .profiles || router.showSignIn || router.ratingPrompt != nil
+            if RatingAsk.canShowNow(somethingPresented: somethingUp, playerOpen: router.player != nil || router.playerCoverUp) {
+                router.ratingWaiting = nil
+                router.ratingPrompt = waiting
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
     }
 
     /// Who's watching, at the top of the sidebar (nil: profiles are off, or nobody's picked yet).
@@ -279,7 +304,11 @@ struct TVRootView: View {
     @ViewBuilder private func destination(_ route: TVRoute) -> some View {
                 switch route {
                 case let .title(item): TVTitleView(item: item)
-                case let .versions(request): TVVersionsView(request: request)
+                case let .versions(request):
+                    TVVersionsView(request: request)
+                        // The next episode's versions (from the player) left without playing one: the episode
+                        // finished is asked about now.
+                        .onDisappear { TVPlaybackCoordinator.askHeld(app: app, router: router) }
                 case .myList: TVMyListView()
                 case let .person(id): TVPersonView(personID: id)
                 case let .collection(id): TVCollectionView(collectionID: id)
@@ -433,6 +462,7 @@ struct TVRootView: View {
             // The profiles first ("Who's watching?" picks one), then positions saved on other devices since last
             // time, without waiting for a library update.
             await app.startProfiles()
+            DemoMode.seedRatings(app)
             await app.refreshContinueWatching(minInterval: 30)
         }
         await app.myList.load()

@@ -24,9 +24,16 @@ final class TVUpNextUITests: XCTestCase {
         shot("tv-upnext-1-playing")
         let remote = XCUIRemote.shared
         let shelf = app.descendants(matching: .any)["shelf.Continue Watching"]
-        for _ in 0..<3 {
+        // Watched in this play: "How was it?" may ask once the player has closed (Menu is Not now there).
+        let rating = app.staticTexts["How was it?"]
+        for _ in 0..<4 {
             remote.press(.menu)
             sleep(2)
+            if rating.exists {
+                remote.press(.menu)
+                XCTAssertTrue(rating.waitForNonExistence(timeout: 5), "Menu closes the rating card")
+                sleep(1)
+            }
             if shelf.exists, shelf.isHittable { break }
         }
         XCTAssertTrue(shelf.waitForExistence(timeout: 10), "Continue Watching is on Home")

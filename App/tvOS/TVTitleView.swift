@@ -51,11 +51,21 @@ struct TVTitleView: View {
         }
     }
 
+    /// After the kind, genre, year and running time: "In your library", and "Your rating 8/10" once this profile has
+    /// rated the movie (shows aren't rated as a whole; nothing shows for a title watched and not rated).
+    private var metaExtras: [String] {
+        var extras = app.library.matching(tmdbID: item.tmdbID).isEmpty ? [] : ["In your library"]
+        if let key = TitleMarks.key(tmdbID: item.tmdbID, kind: item.mediaType, season: nil, episode: nil),
+           let mine = app.rating(for: key) {
+            extras.append("Your rating \(mine)/10")
+        }
+        return extras
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 22) {
             TVTitleArt(item: item, logoPath: model?.detail?.logoPath)
-            TVMetaLine(item: item, detail: model?.detail,
-                       extra: app.library.matching(tmdbID: item.tmdbID).isEmpty ? [] : ["In your library"])
+            TVMetaLine(item: item, detail: model?.detail, extra: metaExtras)
             TVRatingsLine(ratings: model?.ratings, tmdb: model?.detail?.item.voteAverage ?? item.voteAverage)
             let overview = model?.detail?.item.overview.isEmpty == false ? model!.detail!.item.overview : item.overview
             if !overview.isEmpty {
@@ -424,7 +434,8 @@ struct TVEpisodes: View {
                             || (entries.isEmpty && app.library.hasWatchedMark(tmdbID: item.tmdbID, kind: .tv, season: season,
                                                                               episode: episode.number))
                         TVEpisodeCard(title: "\(episode.number). \(episode.name)",
-                                      subtitle: subtitle(episode, action: action, resume: resume, finished: finished),
+                                      subtitle: subtitle(episode, season: season, action: action, resume: resume,
+                                                         finished: finished),
                                       imagePath: episode.stillPath ?? item.backdropPath,
                                       state: cardState(action, searching: searching.contains(episode.number), finished: finished),
                                       watched: finished ? 1 : episode.runtimeMinutes.map { Double(resume) / Double($0 * 60) }) {
@@ -453,7 +464,7 @@ struct TVEpisodes: View {
         }
     }
 
-    private func subtitle(_ episode: Episode, action: TitleAction, resume: Int, finished: Bool) -> String {
+    private func subtitle(_ episode: Episode, season: Int, action: TitleAction, resume: Int, finished: Bool) -> String {
         var parts: [String] = []
         switch action {
         case .resume: parts.append("Resume \(Format.clock(resume))")
@@ -461,6 +472,11 @@ struct TVEpisodes: View {
         case let .downloading(transfer): parts.append("Getting · \(transfer.statusText)")
         case .failed: parts.append("Didn't download · choose another version")
         case .get: if !app.canGet, app.isSignedIn { parts.append("Not in your library") }
+        }
+        // This profile's own rating of the episode.
+        if let key = TitleMarks.key(tmdbID: item.tmdbID, kind: .tv, season: season, episode: episode.number),
+           let mine = app.rating(for: key) {
+            parts.append("Rated \(mine)")
         }
         if let score = model.episodeRatings[episode.number] { parts.append(String(format: "IMDb %.1f", score.rating)) }
         if let runtime = Format.runtime(episode.runtimeMinutes) { parts.append(runtime) }

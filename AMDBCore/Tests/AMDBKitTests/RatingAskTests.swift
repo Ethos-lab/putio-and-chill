@@ -143,4 +143,16 @@ import Testing
         #expect(!RatingAsk.isStillFor(askedFor: nil, active: "alex"), "asked signed out, then signed in")
         #expect(RatingAsk.isStillFor(askedFor: nil, active: nil))
     }
+
+    // MARK: What the card names (`RatingAsk.titleLine`)
+
+    /// The movie by itself; an episode as "Show · S2 E4 · name", the name left out until it's known.
+    @Test func theCardNamesTheMovieOrTheEpisode() {
+        #expect(RatingAsk.titleLine(title: "Furiosa", season: nil, episode: nil, episodeName: nil) == "Furiosa")
+        #expect(RatingAsk.titleLine(title: "Severance", season: 2, episode: 4, episodeName: "Woe's Hollow")
+            == "Severance · S2 E4 · Woe's Hollow")
+        #expect(RatingAsk.titleLine(title: "Severance", season: 2, episode: 4, episodeName: nil) == "Severance · S2 E4")
+        #expect(RatingAsk.titleLine(title: "Severance", season: 2, episode: 4, episodeName: "") == "Severance · S2 E4")
+        #expect(RatingAsk.titleLine(title: "Severance", season: 2, episode: nil, episodeName: "x") == "Severance")
+    }
 }

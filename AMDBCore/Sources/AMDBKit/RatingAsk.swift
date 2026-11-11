@@ -33,6 +33,13 @@ public enum RatingAsk {
 
     /// A card asked for one profile (nil: signed out) shows to, and saves for, only that profile.
     public static func isStillFor(askedFor: String?, active: String?) -> Bool { askedFor == active }
+
+    /// What the card names: the movie, or "Severance · S2 E4 · Episode name" (the name left out until it's known).
+    public static func titleLine(title: String, season: Int?, episode: Int?, episodeName: String?) -> String {
+        guard let season, let episode else { return title }
+        let name = episodeName?.isEmpty == false ? episodeName : nil
+        return [title, "S\(season) E\(episode)", name].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 /// A title finished by a player that closed because the next episode was starting (autoplay, Next Episode, a version of

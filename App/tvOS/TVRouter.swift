@@ -83,6 +83,13 @@ final class TVRouter {
     var showSignIn = false
     /// Who's watching? is up over the app because the app asks (at launch, until the picked profile is switched to).
     var picking = false
+    /// "How was it?" on screen (`TVRatingCard`).
+    var ratingPrompt: TVRatingPrompt?
+    /// "How was it?" asked as a player closed: shown once the player's cover has gone and nothing else is up
+    /// (`TVRootView`), never a prompt set that isn't on the screen.
+    var ratingWaiting: TVRatingPrompt?
+    /// The player's cover is on the screen, from its first frame until it has gone (also while it closes).
+    var playerCoverUp = false
 
     /// Pages opened from the sidebar's lower sections (Your Lists, Browse, Surprise Me).
     var listsPath: [TVRoute] = []
@@ -144,6 +151,8 @@ final class TVRouter {
     }
 
     func play(_ entry: LibraryEntry, from seconds: Int, exactStart: Bool = false) {
+        // A "How was it?" still waiting would come up after this video, out of context: it's let go.
+        ratingWaiting = nil
         player = TVPlayRequest(entry: entry, resumeFrom: seconds, exactStart: exactStart)
     }
 

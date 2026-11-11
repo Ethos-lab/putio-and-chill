@@ -225,6 +225,11 @@ struct TVSettingsView: View {
                 Text("When ready: a video you asked for starts as soon as put.io has it. Next episode: a countdown at the end credits.")
             }
             Section {
+                Toggle("Ask for a rating after watching", isOn: $draft.askForRating)
+            } footer: {
+                Text("When you finish a movie or an episode, the app asks how it was, once. Your ratings stay in your profile.")
+            }
+            Section {
                 TVChoice(title: "Player for unsupported videos", selection: $draft.unsupportedVideoPlayer,
                          options: [("Built-in (recommended)", UnsupportedVideoPlayer.builtIn), ("Convert (put.io or the server)", .convert)])
             } footer: {
