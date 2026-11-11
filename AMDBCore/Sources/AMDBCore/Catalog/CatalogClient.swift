@@ -203,6 +203,14 @@ public struct CatalogClient: Sendable {
         }
     }
 
+    /// One episode's IMDb id (`tt…`) from TMDB's `external_ids`; nil when TMDB has none (or not a title id).
+    public func episodeIMDbID(tvID: Int, season: Int, episode: Int) async throws -> String? {
+        struct ExternalIDs: Decodable { let imdbId: String? }
+        let req = request("tv/\(tvID)/season/\(season)/episode/\(episode)/external_ids")
+        let id = try await http.decode(ExternalIDs.self, req, decoder: .snakeCase).imdbId
+        return id.flatMap { IMDbLink.titleURL($0) == nil ? nil : $0 }
+    }
+
     private func request(_ path: String, _ query: [(String, String)] = []) -> URLRequest {
         var components = URLComponents(url: baseURL.appending(path: path), resolvingAgainstBaseURL: false)!
         components.queryItems = ([("language", "en-US")] + query).map { URLQueryItem(name: $0.0, value: $0.1) }

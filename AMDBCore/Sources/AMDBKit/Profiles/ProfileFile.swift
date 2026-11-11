@@ -14,14 +14,15 @@ public enum ProfileFile {
         let unknown = try fields(profile.extra)
         let unknownSettings = try fields(profile.settings.extra)
         let unreadSeen = try fields(profile.unreadSeen)
-        guard !unknown.isEmpty || !unknownSettings.isEmpty || !unreadSeen.isEmpty,
+        let unreadRatings = try fields(profile.unreadRatings)
+        guard !unknown.isEmpty || !unknownSettings.isEmpty || !unreadSeen.isEmpty || !unreadRatings.isEmpty,
               var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
         for (key, value) in unknown where object[key] == nil { object[key] = value }
-        if !unreadSeen.isEmpty {
-            // This build's own mark of a title replaces one it couldn't read.
-            var seen = object[Profile.CodingKeys.seen.stringValue] as? [String: Any] ?? [:]
-            for (key, value) in unreadSeen where seen[key] == nil { seen[key] = value }
-            object[Profile.CodingKeys.seen.stringValue] = seen
+        // This build's own mark or rating of a title replaces one it couldn't read.
+        for (field, unread) in [(Profile.CodingKeys.seen, unreadSeen), (.ratings, unreadRatings)] where !unread.isEmpty {
+            var entries = object[field.stringValue] as? [String: Any] ?? [:]
+            for (key, value) in unread where entries[key] == nil { entries[key] = value }
+            object[field.stringValue] = entries
         }
         if !unknownSettings.isEmpty, var settings = object["settings"] as? [String: Any] {
             for (key, value) in unknownSettings where settings[key] == nil { settings[key] = value }
@@ -42,6 +43,10 @@ public enum ProfileFile {
         if let seen = object[Profile.CodingKeys.seen.stringValue] as? [String: Any] {
             let unread = seen.filter { profile.watch.titles[$0.key] == nil }
             profile.unreadSeen = unread.isEmpty ? nil : try JSONSerialization.data(withJSONObject: unread, options: options)
+        }
+        if let ratings = object[Profile.CodingKeys.ratings.stringValue] as? [String: Any] {
+            let unread = ratings.filter { profile.ratings[$0.key] == nil }
+            profile.unreadRatings = unread.isEmpty ? nil : try JSONSerialization.data(withJSONObject: unread, options: options)
         }
         return profile
     }
@@ -179,6 +184,8 @@ extension Profile {
         case followed, imdbLink, imdbLinkAt, recentSearches, subtitleChoices
         /// `watch.titles` (`ProfileWatchState`).
         case seen
+        /// `ratings` (`TitleRatings`), added in build 55.
+        case ratings
     }
 
     public init(from decoder: any Decoder) throws {
@@ -198,6 +205,9 @@ extension Profile {
         // it was, in `unreadSeen`).
         let seen = (try? c.decodeIfPresent([String: LenientMark].self, forKey: .seen)).flatMap { $0 } ?? [:]
         watch.titles = seen.compactMapValues(\.mark)
+        // Likewise per rating (`unreadRatings`); a `ratings` that isn't an object at all reads as none.
+        let ratings = (try? c.decodeIfPresent([String: LenientRating].self, forKey: .ratings)).flatMap { $0 } ?? [:]
+        self.ratings = ratings.compactMapValues(\.rating)
         myList = try c.decodeIfPresent([MyListChange].self, forKey: .myList) ?? []
         followed = try c.decodeIfPresent([MyListChange].self, forKey: .followed) ?? []
         imdbLink = try c.decodeIfPresent(String.self, forKey: .imdbLink)
@@ -206,6 +216,7 @@ extension Profile {
         subtitleChoices = try c.decode(fileIDs: SubtitleChoice.self, forKey: .subtitleChoices)
         extra = nil
         unreadSeen = nil
+        unreadRatings = nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -223,6 +234,8 @@ extension Profile {
         try c.encode(watch, forKey: .watch)
         // (Marks this build couldn't read are added by `ProfileFile.encode`.)
         if !watch.titles.isEmpty { try c.encode(watch.titles, forKey: .seen) }
+        // (Likewise ratings this build couldn't read.)
+        if !ratings.isEmpty { try c.encode(ratings, forKey: .ratings) }
         try c.encode(myList, forKey: .myList)
         try c.encode(followed, forKey: .followed)
         try c.encodeIfPresent(imdbLink, forKey: .imdbLink)
@@ -251,12 +264,14 @@ extension Profile {
         m.watch.hiddenCards = a.watch.hiddenCards.merging(b.watch.hiddenCards) { kept, _ in kept }
         m.watch.log = WatchLog.merged(a.watch.log, b.watch.log)
         m.watch.titles = TitleMarks.merged(a.watch.titles, b.watch.titles, now: now)
+        m.ratings = TitleRatings.merged(a.ratings, b.ratings)
         m.myList = MyListLog.merged(a.myList, b.myList, now: now)
         m.followed = MyListLog.merged(a.followed, b.followed, now: now)
         m.recentSearches = newer.recentSearches
         m.subtitleChoices = newer.subtitleChoices.merging(older.subtitleChoices) { kept, _ in kept }
         m.extra = newer.extra ?? older.extra
         m.unreadSeen = ProfileFile.union(newer.unreadSeen, older.unreadSeen)
+        m.unreadRatings = ProfileFile.union(newer.unreadRatings, older.unreadRatings)
         return m
     }
 

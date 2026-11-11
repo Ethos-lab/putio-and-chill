@@ -39,6 +39,8 @@ struct CapturedState: Sendable {
     var followed: [SavedTitle]?
     var searches: [String]?
     var subtitleChoices: [Int64: SubtitleChoice]?
+    /// The profile's ratings (`AppModel.ratings`).
+    var ratings: [String: TitleRating] = [:]
     /// Files gone from the library long enough (`LibraryIndex.longGone`): their positions and removed cards leave the
     /// profile (a position put.io wasn't sent yet stays).
     var longGone: Set<Int64> = []
@@ -394,6 +396,14 @@ extension AppModel {
         let cards = after.watch.hiddenCards.filter { before.watch.hiddenCards[$0.key] != $0.value }
         let titles = after.watch.titles.filter { before.watch.titles[$0.key] != $0.value }
         library.noteProfileCopy(positions: positions, hiddenCards: cards, titles: titles)
+        // Ratings merge, newest wins: one made here meanwhile stays.
+        if after.ratings != before.ratings {
+            let merged = TitleRatings.merged(ratings, after.ratings)
+            if merged != ratings {
+                ratings = merged
+                ratingsChanged()
+            }
+        }
         if after.watch.log != before.watch.log { library.noteOtherDevices(after.watch.log) }
         if !after.isMain, after.imdbLink != before.imdbLink {
             configureIMDb()
@@ -560,7 +570,7 @@ extension AppModel {
         profileCaptures += 1
         return CapturedState(watch: library.exportWatchState(), log: watchLog.entries, personal: settings.personal,
                              myList: myList.changes(), followed: followed, searches: searches, subtitleChoices: subtitleChoices,
-                             longGone: library.longGone(now: now))
+                             ratings: ratings, longGone: library.longGone(now: now))
     }
 
     /// The app's state (`state`) merged into `profile`, as put.io will have it, and what the app showed.
@@ -579,6 +589,8 @@ extension AppModel {
             if let known = profile.watch.positions[id], known.sameProgress(as: here) { mine.watch.positions[id] = known }
         }
         mine.watch.log = state.log
+        // Merged below with the profile's, newest wins (like `seen`).
+        mine.ratings = state.ratings
 
         let personal = state.personal
         if personal != profile.settings, base == nil || base?.settings.map({ $0 != personal }) == true {
@@ -637,13 +649,15 @@ extension AppModel {
         var followed: [SavedTitle]
         var searches: [String]
         var subtitleChoices: [Int64: SubtitleChoice]
+        var ratings: Int
     }
 
     func profileChangeMark(id: String) async -> ProfileChangeMark {
         let snapshot = await store.snapshot
         return ProfileChangeMark(profileID: id, watchState: library.watchStateVersion, log: watchLog.version,
                                  myList: myList.version, settings: settings.personal, followed: snapshot.followedShows,
-                                 searches: snapshot.recentSearches, subtitleChoices: snapshot.subtitleChoices)
+                                 searches: snapshot.recentSearches, subtitleChoices: snapshot.subtitleChoices,
+                                 ratings: ratingsVersion)
     }
 
     // MARK: - Apply
@@ -670,6 +684,8 @@ extension AppModel {
             mainUnsentSend = nil
         }
         library.adoptWatchState(watchState(for: profile, restoringUnsent: restoringUnsent), followsShared: profile.isMain)
+        // Its own ratings, never the profile's before (`ratings(for:)`), set once it's the applied one below.
+        let newRatings = ratings(for: profile)
         library.noteOtherDevices(profile.watch.log)
         var newSettings = settings
         newSettings.personal = profile.settings
@@ -682,6 +698,8 @@ extension AppModel {
         appliedProfileID = profile.id
         appliedIsMain = profile.isMain
         recordApplied()
+        ratings = newRatings
+        ratingsChanged()
         // Its own log of recent plays before anything plays. Without the put.io account yet, plays wait in the log
         // and go to this profile's item once `syncWatchLog` knows it.
         // Before its items are read: the history this device gave another profile isn't main's.
@@ -745,9 +763,7 @@ extension AppModel {
                 state.positions[id] = position
             }
         }
-        // The main profile is what the app held before any profile (first start, a device joining).
-        let held = appliedProfileID == profile.id || (appliedProfileID == nil && appliedIsMain && profile.isMain)
-        guard held else { return state }
+        guard holds(profile) else { return state }
         let here = library.exportWatchState()
         // The profile's dates are to the millisecond; a position from here rounds to within half of one.
         for (id, mine) in here.positions where (state.positions[id]?.at ?? .distantPast) <= mine.at.addingTimeInterval(0.001) {
@@ -756,6 +772,12 @@ extension AppModel {
         state.hiddenCards.merge(here.hiddenCards) { _, mine in mine }
         state.titles.merge(here.titles) { theirs, mine in mine.at >= theirs.at ? mine : theirs }
         return state
+    }
+
+    /// Whether the app holds `profile` already (its state here is that profile's). The main profile is what the app
+    /// held before any profile (first start, a device joining).
+    func holds(_ profile: Profile) -> Bool {
+        appliedProfileID == profile.id || (appliedProfileID == nil && appliedIsMain && profile.isMain)
     }
 
     /// The watch log's Keychain account: put.io's (`base`) for the main profile, its own for another, so another
@@ -945,6 +967,7 @@ extension AppModel {
         if main == nil {
             appliedProfileID = nil
             recordApplied()
+            keepRatingsOnDevice()
             lastSavedProfile = nil
             profileBaseline = nil
         }

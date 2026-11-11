@@ -172,6 +172,17 @@ public final class AppModel {
     public let watchLog: WatchLogSync
     /// The household's profiles (stored in put.io); see `AppModel+Profiles`.
     public let profiles: Profiles
+    /// The applied profile's own ratings by `TitleMarks.key` (`AppModel+Ratings`): replaced when another profile is
+    /// applied, captured into its file like `seen`.
+    public internal(set) var ratings: [String: TitleRating] = [:]
+    /// Bumped when `ratings` change here or from elsewhere (the 30-second check's `ProfileChangeMark`).
+    @ObservationIgnored var ratingsVersion = 0
+    /// Per profile id, the titles this device already asked to rate (`LocalState.ratingAsks`).
+    @ObservationIgnored var ratingAsks: [String: [String: Date]] = [:]
+    /// The last write of `ratings` and `ratingAsks` to the local store (each waits for the one before).
+    @ObservationIgnored var ratingsKept: Task<Void, Never>?
+    /// The profile save a rating started.
+    @ObservationIgnored var ratingsSave: Task<Void, Never>?
     /// Profiles were read and one picked (or the picker is up) since put.io was connected.
     var profilesStarted = false
     /// Someone chose the profile on this device (this launch on Apple TV, ever on iPhone, iPad and Mac): no
@@ -300,6 +311,9 @@ public final class AppModel {
         appliedProfileID = applied?.id
         appliedIsMain = applied?.isMain ?? true
         if !appliedIsMain { library.adoptWatchState(ProfileWatchState(), followsShared: false) }
+        // The ratings kept here are the held profile's only (a launch as another one starts without them).
+        if let held = store.initialHeldRatings, held.profileID == applied?.id { ratings = held.ratings }
+        ratingAsks = store.initialRatingAsks
         transfers = TransferMonitor(store: store)
         registry = SourceRegistry(
             tokens: tokens, store: store, defaults: defaults, factory: factory, library: library, deviceName: deviceName,

@@ -48,22 +48,25 @@ public struct PersonalSettings: Codable, Sendable, Equatable {
     public var smartGet: SmartGetRule
     public var episodeAlerts: Bool
     public var episodeAlertHour: Int
+    /// After a movie or an episode was watched, ask how it was (`AppModel.shouldAskToRate`).
+    public var askForRating: Bool
     /// Settings this build doesn't know (a newer build's, or the device settings older files carried), as a JSON
     /// object, written back unchanged by `ProfileFile` (not part of Codable, nor of `==`).
     public var extra: Data?
 
     public init(audioLanguage: String?, subtitleLanguage: String?, subtitleStyle: SubtitleStyle, autoPlayNextEpisode: Bool,
                 autoPlayCountdown: Bool, defaultResolution: Int?, oneTapGet: Bool, smartGet: SmartGetRule,
-                episodeAlerts: Bool, episodeAlertHour: Int) {
+                episodeAlerts: Bool, episodeAlertHour: Int, askForRating: Bool = true) {
         self.audioLanguage = audioLanguage; self.subtitleLanguage = subtitleLanguage; self.subtitleStyle = subtitleStyle
         self.autoPlayNextEpisode = autoPlayNextEpisode; self.autoPlayCountdown = autoPlayCountdown
         self.defaultResolution = defaultResolution; self.oneTapGet = oneTapGet; self.smartGet = smartGet
-        self.episodeAlerts = episodeAlerts; self.episodeAlertHour = episodeAlertHour; extra = nil
+        self.episodeAlerts = episodeAlerts; self.episodeAlertHour = episodeAlertHour; self.askForRating = askForRating
+        extra = nil
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case audioLanguage, subtitleLanguage, subtitleStyle, autoPlayNextEpisode, autoPlayCountdown, defaultResolution
-        case oneTapGet, smartGet, episodeAlerts, episodeAlertHour
+        case oneTapGet, smartGet, episodeAlerts, episodeAlertHour, askForRating
     }
 
     /// The same settings; what this build doesn't know (`extra`) doesn't count.
@@ -72,6 +75,7 @@ public struct PersonalSettings: Codable, Sendable, Equatable {
             && a.autoPlayNextEpisode == b.autoPlayNextEpisode && a.autoPlayCountdown == b.autoPlayCountdown
             && a.defaultResolution == b.defaultResolution && a.oneTapGet == b.oneTapGet && a.smartGet == b.smartGet
             && a.episodeAlerts == b.episodeAlerts && a.episodeAlertHour == b.episodeAlertHour
+            && a.askForRating == b.askForRating
     }
 }
 
@@ -90,6 +94,8 @@ extension PersonalSettings {
         smartGet = (try? c.decodeIfPresent(SmartGetRule.self, forKey: .smartGet)) ?? d.smartGet
         episodeAlerts = try c.decodeIfPresent(Bool.self, forKey: .episodeAlerts) ?? d.episodeAlerts
         episodeAlertHour = min(max(try c.decodeIfPresent(Int.self, forKey: .episodeAlertHour) ?? d.episodeAlertHour, 0), 23)
+        // Added in build 55: older files don't have it, and a value this build can't read is the default.
+        askForRating = (try? c.decodeIfPresent(Bool.self, forKey: .askForRating)) ?? d.askForRating
         extra = nil
     }
 }
@@ -102,7 +108,7 @@ extension AppSettings {
             PersonalSettings(audioLanguage: audioLanguage, subtitleLanguage: subtitleLanguage, subtitleStyle: subtitleStyle,
                              autoPlayNextEpisode: autoPlayNextEpisode, autoPlayCountdown: autoPlayCountdown,
                              defaultResolution: defaultResolution, oneTapGet: oneTapGet, smartGet: smartGet,
-                             episodeAlerts: episodeAlerts, episodeAlertHour: episodeAlertHour)
+                             episodeAlerts: episodeAlerts, episodeAlertHour: episodeAlertHour, askForRating: askForRating)
         }
         set {
             audioLanguage = newValue.audioLanguage; subtitleLanguage = newValue.subtitleLanguage
@@ -110,6 +116,7 @@ extension AppSettings {
             autoPlayCountdown = newValue.autoPlayCountdown; defaultResolution = newValue.defaultResolution
             oneTapGet = newValue.oneTapGet; smartGet = newValue.smartGet
             episodeAlerts = newValue.episodeAlerts; episodeAlertHour = newValue.episodeAlertHour
+            askForRating = newValue.askForRating
         }
     }
 }
@@ -159,18 +166,23 @@ public struct Profile: Codable, Sendable, Equatable, Identifiable {
     public var recentSearches: [String]
     /// Subtitles picked per put.io file ID.
     public var subtitleChoices: [Int64: SubtitleChoice]
+    /// The profile's own ratings, 1–10, by `TitleMarks.key` (`TitleRatings`). At the top level of the file
+    /// (`ratings`), like `seen`: an older build keeps unknown top-level fields. Only ever in the profile file.
+    public var ratings: [String: TitleRating]
     /// Top-level fields this build doesn't know, as JSON, written back unchanged (not part of Codable).
     public var extra: Data?
     /// Marks of the file's `seen` this build can't read (a newer build's), as a JSON object by title key, written back
     /// unchanged for titles this build has no mark of its own (not part of Codable).
     public var unreadSeen: Data?
+    /// Ratings of the file's `ratings` this build can't read, kept and written back as `unreadSeen` is.
+    public var unreadRatings: Data?
 
     public init(id: String = UUID().uuidString.lowercased(), name: String, icon: ProfileIcon, isMain: Bool,
                 settings: PersonalSettings, now: Date) {
         version = Self.version; self.id = id; self.name = name; picture = ProfilePicture(icon: icon); self.isMain = isMain
         createdAt = now; identityAt = now; updatedAt = now; self.settings = settings; settingsAt = now
         watch = ProfileWatchState(); myList = []; followed = []; imdbLink = nil; imdbLinkAt = now; recentSearches = []
-        subtitleChoices = [:]; extra = nil; unreadSeen = nil
+        subtitleChoices = [:]; ratings = [:]; extra = nil; unreadSeen = nil; unreadRatings = nil
     }
 
     /// The same content ignoring `updatedAt` (to tell whether anything changed since the last save).

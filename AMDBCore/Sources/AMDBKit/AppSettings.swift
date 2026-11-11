@@ -100,6 +100,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var makeRoom = true
     /// Getting another version of a movie or episode replaces the one in put.io (once the new one is ready).
     public var keepOneVersion = true
+    /// After a movie or an episode was watched, ask how it was (a personal setting).
+    public var askForRating = true
 
     public init(sources: [SourceConfig], defaultResolution: Int?, autoPlayCountdown: Bool) {
         self.sources = sources; self.defaultResolution = defaultResolution; self.autoPlayCountdown = autoPlayCountdown
@@ -111,6 +113,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case moviesFolder, tvFolder, seasonFolders, preferDownloads, episodeAlerts, episodeAlertHour, unsupportedVideoPlayer
         case makeRoom
         case keepOneVersion
+        case askForRating
     }
 
     /// Settings saved by older versions keep their values and pick up defaults for new options.
@@ -140,6 +143,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         unsupportedVideoPlayer = (try? c.decodeIfPresent(UnsupportedVideoPlayer.self, forKey: .unsupportedVideoPlayer)) ?? .builtIn
         makeRoom = try c.decodeIfPresent(Bool.self, forKey: .makeRoom) ?? true
         keepOneVersion = try c.decodeIfPresent(Bool.self, forKey: .keepOneVersion) ?? true
+        askForRating = (try? c.decodeIfPresent(Bool.self, forKey: .askForRating)) ?? true
     }
 
     /// No sources of its own: they come from the user's search-sources.json. `sources` only remembers which of

@@ -88,6 +88,24 @@ import Testing
         #expect(episodes.first?.runtimeMinutes == 57)
     }
 
+    /// The episode's own IMDb page, for "Rate on IMDb" (TMDB's documented `external_ids`).
+    @Test func episodeIMDbIDFromExternalIDs() async throws {
+        let json = #"{"id":1971015,"imdb_id":"tt11650328","freebase_mid":null,"tvdb_id":8541542,"tvrage_id":null,"wikidata_id":"Q110917496"}"#
+        let stub = StubTransport(json: json)
+        let id = try await CatalogClient(accessToken: "K", transport: stub).episodeIMDbID(tvID: 95396, season: 1, episode: 1)
+        #expect(id == "tt11650328")
+        let request = try #require(stub.requests.first)
+        #expect(request.url?.path == "/3/tv/95396/season/1/episode/1/external_ids")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer K")
+    }
+
+    @Test func episodeWithoutAnIMDbID() async throws {
+        for json in [#"{"id":1,"imdb_id":null}"#, #"{"id":1,"imdb_id":""}"#, #"{"id":1}"#, #"{"id":1,"imdb_id":"nm0000001"}"#] {
+            let id = try await CatalogClient(accessToken: "K", transport: StubTransport(json: json)).episodeIMDbID(tvID: 1, season: 1, episode: 2)
+            #expect(id == nil, "\(json)")
+        }
+    }
+
     @Test func imageURL() {
         #expect(CatalogClient.imageURL("/p.jpg", size: "w780")?.absoluteString == "https://image.tmdb.org/t/p/w780/p.jpg")
         #expect(CatalogClient.imageURL(nil, size: "w780") == nil)

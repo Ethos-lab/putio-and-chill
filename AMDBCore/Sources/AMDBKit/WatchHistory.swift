@@ -73,6 +73,13 @@ public final class WatchHistory {
 
     public init(fileURL: URL?) { self.fileURL = fileURL }
 
+    /// The user's IMDb rating of a movie or show (1–10), from their IMDb history as last loaded; nil when it isn't
+    /// there or wasn't rated. Shown read-only where the profile has no rating of its own.
+    public func rating(for item: CatalogItem) -> Int? {
+        imdb.first { $0.title.tmdbID == item.tmdbID && $0.title.kind == item.mediaType }?.rating
+            .flatMap { TitleRatings.values.contains($0) ? $0 : nil }
+    }
+
     public static func defaultURL() -> URL {
         StorageLocation.directory.appending(path: "watch-history.json")
     }
