@@ -13,24 +13,45 @@ struct PrimaryActions: View {
     @Environment(Router.self) private var router
     @State private var finding = false
 
+    /// The title page's leading pane on the open iPhone Duo (`widePills`): at the largest text sizes the main button
+    /// gets a row of its own, the others under it.
+    @Environment(\.widePills) private var widePills
+
     var body: some View {
         // On a narrow iPhone, Resume + Download + Versions don't fit in a row: Versions shrinks to its icon rather
         // than being squeezed off (switching to another copy while partly watched needs it).
         ViewThatFits(in: .horizontal) {
-            actions(versionsTitle: true)
-            actions(versionsTitle: false)
+            actions(versionsTitle: true, stacked: false)
+            actions(versionsTitle: false, stacked: false)
+            if widePills { actions(versionsTitle: false, stacked: true) }
         }
     }
 
-    private func actions(versionsTitle: Bool) -> some View {
-        HStack(spacing: 10) {
-            switch model.action(season: season, episode: episode) {
-            case .get where !app.isSignedIn:
-                SignInToPlayNote()
-            case .get where !app.canGet:
-                // Nothing to get with: no put.io, or no search-sources.json in it.
-                NotInLibraryLabel()
-            case .get:
+    /// The main button and the ones beside it: in one row, or (`stacked`) the main one above the rest.
+    @ViewBuilder private func row(stacked: Bool, @ViewBuilder main: () -> some View,
+                                  @ViewBuilder rest: () -> some View = { EmptyView() }) -> some View {
+        if stacked {
+            VStack(alignment: .leading, spacing: 10) {
+                main()
+                HStack(spacing: 10) { rest() }
+            }
+        } else {
+            HStack(spacing: 10) {
+                main()
+                rest()
+            }
+        }
+    }
+
+    @ViewBuilder private func actions(versionsTitle: Bool, stacked: Bool) -> some View {
+        switch model.action(season: season, episode: episode) {
+        case .get where !app.isSignedIn:
+            row(stacked: stacked) { SignInToPlayNote() }
+        case .get where !app.canGet:
+            // Nothing to get with: no put.io, or no search-sources.json in it.
+            row(stacked: stacked) { NotInLibraryLabel() }
+        case .get:
+            row(stacked: stacked) {
                 Button { Task { await get() } } label: {
                     Group {
                         if finding {
@@ -43,26 +64,35 @@ struct PrimaryActions: View {
                 }
                 .buttonStyle(.primaryPill)
                 .disabled(finding)
+            } rest: {
                 if app.settings.oneTapGet { versionsButton(title: versionsTitle) }
-            case let .play(entry):
+            }
+        case let .play(entry):
+            row(stacked: stacked) {
                 Button { router.play(entry, resumeFrom: 0) } label: { playLabel("Play", entry: entry).widePill() }
                     .buttonStyle(.primaryPill)
                     .playSourceMenu(entry: entry, resumeFrom: 0)
+            } rest: {
                 PlayFromMenu(choices: model.playChoices(season: season, episode: episode), current: entry)
                 if entry.isPutio { DownloadButton(entry: entry) }
                 versionsButton(title: versionsTitle)
-            case let .resume(entry, seconds):
+            }
+        case let .resume(entry, seconds):
+            row(stacked: stacked) {
                 Button { router.play(entry, resumeFrom: seconds) } label: {
                     playLabel("Resume \(Format.clock(seconds))", entry: entry).widePill()
                 }
                 .buttonStyle(.primaryPill)
                 .playSourceMenu(entry: entry, resumeFrom: seconds)
+            } rest: {
                 PlayFromMenu(choices: model.playChoices(season: season, episode: episode), current: entry)
                 if entry.isPutio { DownloadButton(entry: entry) }
                 versionsButton(title: versionsTitle)
-            case let .downloading(transfer):
-                DownloadStatus(transfer: transfer, large: true)
-            case let .failed(transfer):
+            }
+        case let .downloading(transfer):
+            row(stacked: stacked) { DownloadStatus(transfer: transfer, large: true) }
+        case let .failed(transfer):
+            row(stacked: stacked) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(failure(transfer)).font(.footnote).foregroundStyle(Theme.poor)
                     if OutOfSpace.matches(transfer) { MakeRoomRetryButton(transfer: transfer) }

@@ -117,7 +117,7 @@ struct TitleView: View {
         let size = proxy.size
         let screen = FoldStrips.screen(size: size, safe: proxy.safeAreaInsets)
         return ZStack(alignment: .topLeading) {
-            PaneBackdrop(item: shown, crease: (strip.midX - screen.minX) / max(screen.width, 1))
+            PaneBackdrop(path: shown.backdropPath, seed: shown.title, crease: (strip.midX - screen.minX) / max(screen.width, 1))
             HStack(spacing: 0) {
                 ScrollView(.vertical, showsIndicators: false) {
                     TitleHeader(item: shown, model: model, layout: .pane)
@@ -130,6 +130,8 @@ struct TitleView: View {
                 Color.clear.frame(width: strip.width)
                 ScrollView(.vertical, showsIndicators: false) {
                     belowHeader(panes: true)
+                        // Exactly the pane's width: nothing in it may widen the column past the pane.
+                        .frame(width: max(size.width - strip.maxX, 0), alignment: .leading)
                         .padding(.top, 24)
                         .padding(.bottom, 40)
                 }
@@ -137,7 +139,10 @@ struct TitleView: View {
                 // Its shelves (cast, more like this) scroll within the pane, not across the strip or under the rail.
                 .clipShape(SidesOnly())
                 // The pane is about as wide as an iPhone: its rows, cards and episode list take the iPhone layout.
+                // Presentations from it (Versions, Get season, the Season question) are the shell's, with the real
+                // size class; the in-pane alert (Remove downloads) is the system's and doesn't read it.
                 .environment(\.horizontalSizeClass, .compact)
+                .environment(\.narrowPane, true)
             }
         }
     }
@@ -233,9 +238,17 @@ private struct TitleHeader: View {
     }
 
     /// The logo, or the name when there's none.
-    @ViewBuilder private var title: some View {
+    @ViewBuilder private var title: some View { title(pane: false) }
+
+    /// `pane`: in the leading pane's scroll view nothing gives the logo a height, and when the words fill the pane
+    /// (large text sizes) it would shrink to a sliver; it takes its full box there, sitting on the meta line.
+    @ViewBuilder private func title(pane: Bool) -> some View {
         let regular = sizeClass != .compact
-        if let logo = model?.detail?.logoPath {
+        if let logo = model?.detail?.logoPath, pane {
+            RemoteImage(path: logo, size: "w500", seed: item.title, contentMode: .fit, alignment: .bottomLeading)
+                .frame(maxWidth: regular ? 420 : 260, idealHeight: regular ? 150 : 90, maxHeight: regular ? 150 : 90,
+                       alignment: .bottomLeading)
+        } else if let logo = model?.detail?.logoPath {
             RemoteImage(path: logo, size: "w500", seed: item.title, contentMode: .fit, alignment: .leading)
                 .frame(maxWidth: regular ? 420 : 260, maxHeight: regular ? 150 : 90, alignment: .leading)
         } else {
@@ -266,7 +279,7 @@ private struct TitleHeader: View {
     private func words(pane: Bool, title showsTitle: Bool = true) -> some View {
         let detail = model?.detail
         return VStack(alignment: .leading, spacing: 12) {
-            if showsTitle { title }
+            if showsTitle { title(pane: pane) }
             MetaLine(item: item, detail: detail, ratings: model?.ratings)
             Text(detail?.item.overview.isEmpty == false ? detail!.item.overview : item.overview)
                 .font(.callout).foregroundStyle(.white.opacity(0.82)).lineLimit(4)
@@ -277,7 +290,13 @@ private struct TitleHeader: View {
                 if pane {
                     VStack(alignment: .leading, spacing: 12) {
                         primaryActions
-                        HStack(spacing: 10) { secondaryActions(bellLast: true) }
+                        // Larger text sizes: My List and Trailer go icon-only (their labels stay for VoiceOver), then
+                        // the three stack.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) { secondaryActions(bellLast: true) }
+                            HStack(spacing: 10) { secondaryActions(bellLast: true, iconOnly: true) }
+                            VStack(alignment: .leading, spacing: 10) { secondaryActions(bellLast: true) }
+                        }
                     }
                 } else {
                     // On narrow screens a transfer's progress gets its own line instead of squeezing the buttons.
@@ -309,13 +328,13 @@ private struct TitleHeader: View {
         }
     }
 
-    /// `bellLast`: the leading pane's order (My List, Trailer, then the bell).
-    @ViewBuilder private func secondaryActions(bellLast: Bool) -> some View {
+    /// `bellLast`: the leading pane's order (My List, Trailer, then the bell). `iconOnly`: My List and Trailer as icons.
+    @ViewBuilder private func secondaryActions(bellLast: Bool, iconOnly: Bool = false) -> some View {
         let detail = model?.detail
-        if detail != nil { MyListButton(item: item) }
+        if detail != nil { MyListButton(item: item, iconOnly: iconOnly) }
         // Shows: new-episode alerts.
         if !bellLast { bell }
-        trailerButton
+        trailerButton(iconOnly: iconOnly)
         if bellLast { bell }
     }
 
@@ -325,12 +344,14 @@ private struct TitleHeader: View {
         }
     }
 
-    @ViewBuilder private var trailerButton: some View {
+    @ViewBuilder private func trailerButton(iconOnly: Bool) -> some View {
         let detail = model?.detail
         if detail?.imdbID != nil || detail?.trailerYouTubeKey != nil {
             Button { Task { await playTrailer() } } label: {
                 if loadingTrailer {
                     ProgressView().controlSize(.small).frame(minWidth: 60).widePill()
+                } else if iconOnly {
+                    Image(systemName: "play.rectangle.fill").font(.headline).frame(width: 22, height: 22).widePill()
                 } else {
                     Label("Trailer", systemImage: "play.rectangle.fill").widePill()
                 }
@@ -355,6 +376,8 @@ private struct TitleHeader: View {
 }
 
 struct BackButton: View {
+    /// How far in from the leading edge of the safe area the button's frame reaches (8 + 8 + 44 + 8).
+    static let reach: CGFloat = 68
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -375,20 +398,21 @@ private struct CollectionCard: View {
     let collection: CollectionRef
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.narrowPane) private var narrowPane
 
     var body: some View {
         Button { router.openCollection(collection.id) } label: {
-            HStack(spacing: 14) {
-                RemoteImage(path: collection.posterPath, size: "w185", seed: collection.name)
-                    .frame(width: 46, height: 69)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("PART OF").font(.caption2.weight(.semibold)).tracking(2).foregroundStyle(.white.opacity(0.6))
-                    Text(collection.name).font(.headline).lineLimit(1)
+            Group {
+                if narrowPane {
+                    // The open iPhone Duo's narrow pane at large text sizes: "Watch in order" gives way to the
+                    // chevron rather than breaking mid-word.
+                    ViewThatFits(in: .horizontal) {
+                        card(watchInOrder: true)
+                        card(watchInOrder: false)
+                    }
+                } else {
+                    card(watchInOrder: true)
                 }
-                Spacer(minLength: 8)
-                Text("Watch in order").font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.5))
             }
             .padding(12)
             .glassRounded(16)
@@ -396,6 +420,23 @@ private struct CollectionCard: View {
         .buttonStyle(.lift)
         .frame(maxWidth: 640)
         .padding(.horizontal, Metrics.gutter(sizeClass))
+    }
+
+    private func card(watchInOrder: Bool) -> some View {
+        HStack(spacing: 14) {
+            RemoteImage(path: collection.posterPath, size: "w185", seed: collection.name)
+                .frame(width: 46, height: 69)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("PART OF").font(.caption2.weight(.semibold)).tracking(2).foregroundStyle(.white.opacity(0.6))
+                Text(collection.name).font(.headline).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if watchInOrder {
+                Text("Watch in order").font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+            }
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.5))
+        }
     }
 }
 
@@ -433,17 +474,18 @@ enum TitleLayout: Equatable {
     }
 }
 
-/// The two-pane page's backdrop: the whole screen, under every edge, darkening toward the trailing pane (solid past
-/// it, where the episodes are) and toward the bottom of the leading one (where the words are). `crease`: where the
-/// fold is across the screen (0–1).
-private struct PaneBackdrop: View {
-    let item: CatalogItem
+/// A two-pane page's backdrop (title and collection pages): the whole screen, under every edge, darkening toward the
+/// trailing pane (solid past it, where the episodes or titles are) and toward the bottom of the leading one (where the
+/// words are). `crease`: where the fold is across the screen (0–1).
+struct PaneBackdrop: View {
+    let path: String?
+    let seed: String
     let crease: CGFloat
 
     var body: some View {
         let fade = Theme.background
         ZStack {
-            RemoteImage(path: item.backdropPath, size: "w1280", seed: item.title)
+            RemoteImage(path: path, size: "w1280", seed: seed)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
             LinearGradient(stops: [.init(color: fade.opacity(0.25), location: 0),

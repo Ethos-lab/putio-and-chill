@@ -11,6 +11,7 @@ struct EpisodeList: View {
     @Environment(OfflineDownloader.self) private var downloader
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.narrowPane) private var narrowPane
     @State private var confirmRemove = false
 
     var body: some View {
@@ -69,7 +70,11 @@ struct EpisodeList: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) { chips(seasons) }
                     }
-                    HStack(spacing: 10) { seasonButtons }
+                    // Download and Get side by side when they fit the pane, else one under the other.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { seasonButtons }
+                        VStack(alignment: .leading, spacing: 10) { seasonButtons }
+                    }
                 }
             }
             .lineLimit(1)
@@ -144,18 +149,24 @@ struct EpisodeList: View {
         let records = showDownloads
         let finished = records.filter { if case .done = $0.state { true } else { false } }
         if !records.isEmpty {
-            HStack(spacing: 12) {
-                Image(systemName: "arrow.down.circle.fill").foregroundStyle(.white.opacity(0.6))
-                Text(onDeviceSummary(finished: finished.count, total: records.count))
-                    .font(.footnote).foregroundStyle(.white.opacity(0.7))
-                Spacer(minLength: 8)
-                Button(role: .destructive) { confirmRemove = true } label: {
-                    Label(sizeClass == .compact ? "Remove" : "Remove Downloads", systemImage: "trash")
+            Group {
+                if narrowPane {
+                    // The open iPhone Duo's narrow pane at large text sizes: Remove under the summary rather than
+                    // squeezing it to a column of letters.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { onDeviceSummaryLabel(finished: finished.count, total: records.count); Spacer(minLength: 8); removeButton }
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 12) { onDeviceSummaryLabel(finished: finished.count, total: records.count) }
+                            removeButton
+                        }
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        onDeviceSummaryLabel(finished: finished.count, total: records.count)
+                        Spacer(minLength: 8)
+                        removeButton
+                    }
                 }
-                .buttonStyle(.glassPill)
-                .lineLimit(1)
-                .fixedSize()
-                .accessibilityLabel("Remove all downloads of \(model.item.title) from this device")
             }
             .alert("Remove \(records.count) downloaded episode\(records.count == 1 ? "" : "s") of \(model.item.title)?",
                    isPresented: $confirmRemove) {
@@ -171,6 +182,23 @@ struct EpisodeList: View {
                 Text("Frees \(Format.bytes(finished.compactMap { downloader.size(fileID: $0.fileID) }.reduce(0, +))) on this device. The episodes stay in your put.io.")
             }
         }
+    }
+
+    /// The icon and "8 episodes on this device · 12.4 GB" (two views: they sit straight in the row's HStack).
+    @ViewBuilder private func onDeviceSummaryLabel(finished: Int, total: Int) -> some View {
+        Image(systemName: "arrow.down.circle.fill").foregroundStyle(.white.opacity(0.6))
+        Text(onDeviceSummary(finished: finished, total: total))
+            .font(.footnote).foregroundStyle(.white.opacity(0.7))
+    }
+
+    private var removeButton: some View {
+        Button(role: .destructive) { confirmRemove = true } label: {
+            Label(sizeClass == .compact ? "Remove" : "Remove Downloads", systemImage: "trash")
+        }
+        .buttonStyle(.glassPill)
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityLabel("Remove all downloads of \(model.item.title) from this device")
     }
 
     private func onDeviceSummary(finished: Int, total: Int) -> String {
@@ -255,6 +283,7 @@ private struct EpisodeRow: View {
     let next: NextEpisode?
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.narrowPane) private var narrowPane
 
     var body: some View {
         let regular = sizeClass != .compact
@@ -293,27 +322,16 @@ private struct EpisodeRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(episode.number). \(episode.name)").font(regular ? .headline : .subheadline.weight(.semibold))
                     .lineLimit(regular ? 1 : 2)
-                HStack(spacing: 10) {
-                    // iPhone: just the clock (the ring beside the row shows how far it is).
-                    if let mark = putioMark { DownloadMark(status: regular ? mark : mark.iconOnly, size: 12).fixedSize() }
-                    if let score = model.episodeRatings[episode.number] {
-                        IMDbScore(rating: score.rating).font(.caption.weight(.semibold)).fixedSize()
+                if narrowPane {
+                    // The open iPhone Duo's episode pane is narrower than an iPhone: the runtime, then the IMDb score,
+                    // give way before the row would run past the pane.
+                    ViewThatFits(in: .horizontal) {
+                        meta(regular: regular, score: true, runtime: true)
+                        meta(regular: regular, score: true, runtime: false)
+                        meta(regular: regular, score: false, runtime: false)
                     }
-                    if let runtime = Format.runtime(episode.runtimeMinutes) {
-                        Text(runtime).font(.caption).foregroundStyle(.white.opacity(0.55)).fixedSize()
-                    }
-                    if isBestOfSeason {
-                        Group {
-                            if regular {
-                                Label("Best of season", systemImage: "star.fill").font(.caption2.weight(.semibold)).lineLimit(1)
-                            } else {
-                                Image(systemName: "star.fill").font(.caption2)
-                            }
-                        }
-                        .foregroundStyle(Color(red: 0.96, green: 0.77, blue: 0.09))
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Best of season")
-                    }
+                } else {
+                    meta(regular: regular, score: true, runtime: true)
                 }
                 if regular, !episode.overview.isEmpty {
                     Text(episode.overview).font(.footnote).foregroundStyle(.white.opacity(0.7)).lineLimit(2)
@@ -324,6 +342,31 @@ private struct EpisodeRow: View {
         }
         .padding(10)
         .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func meta(regular: Bool, score showsScore: Bool, runtime showsRuntime: Bool) -> some View {
+        HStack(spacing: 10) {
+            // iPhone: just the clock (the ring beside the row shows how far it is).
+            if let mark = putioMark { DownloadMark(status: regular ? mark : mark.iconOnly, size: 12).fixedSize() }
+            if showsScore, let score = model.episodeRatings[episode.number] {
+                IMDbScore(rating: score.rating).font(.caption.weight(.semibold)).fixedSize()
+            }
+            if showsRuntime, let runtime = Format.runtime(episode.runtimeMinutes) {
+                Text(runtime).font(.caption).foregroundStyle(.white.opacity(0.55)).fixedSize()
+            }
+            if isBestOfSeason {
+                Group {
+                    if regular {
+                        Label("Best of season", systemImage: "star.fill").font(.caption2.weight(.semibold)).lineLimit(1)
+                    } else {
+                        Image(systemName: "star.fill").font(.caption2)
+                    }
+                }
+                .foregroundStyle(Color(red: 0.96, green: 0.77, blue: 0.09))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Best of season")
+            }
+        }
     }
 
     /// Where the episode is with put.io: in it, downloading (its own download or its season's), or failed.
@@ -354,5 +397,15 @@ private struct EpisodeRow: View {
         let scores = model.episodeRatings
         guard scores.count >= 3, let mine = scores[episode.number]?.rating else { return false }
         return scores.values.allSatisfy { $0.rating <= mine } && scores.values.filter { $0.rating == mine }.count == 1
+    }
+}
+
+private struct NarrowPaneKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// The open iPhone Duo's trailing pane (about 340 pt for content, narrower than an iPhone).
+    var narrowPane: Bool {
+        get { self[NarrowPaneKey.self] }
+        set { self[NarrowPaneKey.self] = newValue }
     }
 }
