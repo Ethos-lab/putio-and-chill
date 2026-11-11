@@ -14,9 +14,12 @@ struct MainView: View {
     @State private var safeInsets = EdgeInsets()
     /// iPhone Duo: how far down the status bar's column reaches on each side (the screen's top corner insets).
     @State private var statusColumn = StatusColumn()
-    /// The top tab bar's width and the space it's centered in, to tell whether it reaches a pushed page's back button.
+    /// The top tab bar's width, what its passing pills take of it, and the space it's centered in: whether the bar
+    /// reaches a pushed page's back button (`backUnderBar`).
     @State private var barWidth: CGFloat = 0
+    @State private var pillsWidth: CGFloat = 0
     @State private var barSpace: CGFloat = 0
+    @State private var backUnderBar = false
     @State private var cleanupReview: [LibraryEntry]?
     @State private var liveActivities = LiveActivityManager()
     /// The saved library and the tracked transfers have been read: a play link can be looked up. Before that (a
@@ -29,7 +32,7 @@ struct MainView: View {
             ForEach(AppTab.allCases) { tab in
                 if visited.contains(tab) {
                     TabStack(tab: tab, path: path(for: tab, router: $router), railClearance: railClearance,
-                             barClearance: barClearance)
+                             backButtonDrop: backUnderBar ? Metrics.tabBarInset(sizeClass) : 0)
                         .opacity(router.tab == tab ? 1 : 0)
                         .allowsHitTesting(router.tab == tab)
                         .accessibilityHidden(router.tab != tab)
@@ -42,12 +45,14 @@ struct MainView: View {
             } else {
                 GlassTabBar()
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
+                    .onPreferenceChange(TransientPillsWidthKey.self) { pillsWidth = $0 }
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
                     .ignoresSafeArea(.keyboard)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barSpace = $0 }
+        .onChange(of: barLayout, initial: true) { _, layout in backUnderBar = Self.backUnderBar(layout, was: backUnderBar) }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
         .background { if railEdge != nil { StatusColumnReader(column: $statusColumn) } }
         .overlay { if let railEdge { rail(on: railEdge) } }
@@ -211,14 +216,21 @@ struct MainView: View {
         return (railEdge, max(0, SideRail.width + 8 - strip(railEdge)))
     }
 
-    /// The top bar (regular width, no rail) is centered: in a narrow window (the open iPhone Duo held upright, a narrow
-    /// iPad window) its leading end reaches where pushed pages put their back button. Those pages then keep clear of
-    /// the bar, so the back button sits under it. nil when the bar leaves the back button room (a full-width iPad) or
-    /// there's no top bar.
-    private var barClearance: CGFloat? {
+    /// Where the centered top bar's leading end is (regular width, no rail), without the update and transfer pills
+    /// that come and go; nil with no top bar.
+    private var barLayout: CGFloat? {
         guard railEdge == nil, sizeClass != .compact, barWidth > 0 else { return nil }
-        let barLeading = (barSpace - barWidth) / 2
-        return barLeading < BackButton.reach + 8 ? Metrics.tabBarInset(sizeClass) : nil
+        return (barSpace - (barWidth - pillsWidth)) / 2
+    }
+
+    /// In a narrow window (the open iPhone Duo held upright, a narrow iPad window) the centered top bar reaches the
+    /// back button pushed pages put at their top left: then that button moves down below the bar (the pages don't
+    /// move). On when the bar starts within 8 pt of the button's visible edge, off again only once it's 16 pt clear,
+    /// so it doesn't flip back and forth at the line.
+    static func backUnderBar(_ barLeading: CGFloat?, was: Bool) -> Bool {
+        guard let barLeading else { return false }
+        let edge = BackButton.visibleReach
+        return was ? barLeading < edge + 16 : barLeading < edge + 8
     }
 
     /// Where the rail's space starts below the top of the safe area: under the status bar's column, as the system
@@ -408,8 +420,8 @@ private struct TabStack: View {
     @Binding var path: [Route]
     /// iPhone Duo: the side rail's edge and how far past the safe area it reaches; nil with the bottom or top bar.
     let railClearance: (edge: HorizontalEdge, width: CGFloat)?
-    /// How far pushed pages keep below the top bar when it would cover their back button (`MainView.barClearance`).
-    let barClearance: CGFloat?
+    /// How far pushed pages' back button moves down, below the top bar, when the bar would cover it (`backUnderBar`).
+    let backButtonDrop: CGFloat
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -422,7 +434,7 @@ private struct TabStack: View {
                 }
                 .modifier(RailClearanceInset(clearance: railClearance))
                 .navigationDestination(for: Route.self) { route in
-                    destination(route).modifier(BarClearanceInset(height: barClearance))
+                    destination(route).environment(\.backButtonDrop, backButtonDrop)
                 }
         }
         .environment(\.keyNavTab, tab)
@@ -496,17 +508,6 @@ private struct RailClearanceInset: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-/// Pushed pages under a top bar that reaches their back button: they keep below the bar (their artwork still runs up
-/// under it). Elsewhere the inset is 0 tall, which changes nothing; it stays in place either way so a page keeps its
-/// state (scroll position, what it loaded) when the window changes width under it.
-private struct BarClearanceInset: ViewModifier {
-    let height: CGFloat?
-
-    func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: height ?? 0) }
     }
 }
 

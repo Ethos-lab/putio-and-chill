@@ -65,19 +65,20 @@ struct EpisodeList: View {
                     Spacer(minLength: 8)
                     seasonButtons
                 }
+                .lineLimit(1)
                 VStack(alignment: .leading, spacing: 12) {
                     // Many seasons: the chips scroll sideways.
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) { chips(seasons) }
+                        HStack(spacing: 8) { chips(seasons) }.lineLimit(1)
                     }
-                    // Download and Get side by side when they fit the pane, else one under the other.
+                    // Download and Get side by side when they fit the pane, else one under the other, where their
+                    // labels may wrap (the largest text sizes).
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) { seasonButtons }
+                        HStack(spacing: 10) { seasonButtons }.lineLimit(1)
                         VStack(alignment: .leading, spacing: 10) { seasonButtons }
                     }
                 }
             }
-            .lineLimit(1)
             Text("Episodes").font(.headline)
         }
     }

@@ -376,9 +376,11 @@ private struct TitleHeader: View {
 }
 
 struct BackButton: View {
-    /// How far in from the leading edge of the safe area the button's frame reaches (8 + 8 + 44 + 8).
-    static let reach: CGFloat = 68
+    /// How far in from the leading edge of the safe area the visible circle reaches (8 + 8 + 44).
+    static let visibleReach: CGFloat = 60
     @Environment(\.dismiss) private var dismiss
+    /// Below the top bar when the bar would cover it (`MainView.backUnderBar`); 0 everywhere else.
+    @Environment(\.backButtonDrop) private var drop
 
     var body: some View {
         Button { dismiss() } label: {
@@ -389,7 +391,31 @@ struct BackButton: View {
         }
         .buttonStyle(.plain)
         .padding(.leading, 8)
+        .modifier(DropBelowBar(drop: drop))
         .accessibilityLabel("Back")
+    }
+}
+
+private struct BackButtonDropKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+
+extension EnvironmentValues {
+    /// How far pushed pages' back button sits below its place, clear of a top bar that would cover it.
+    var backButtonDrop: CGFloat {
+        get { self[BackButtonDropKey.self] }
+        set { self[BackButtonDropKey.self] = newValue }
+    }
+}
+
+/// Moves the back button down by `drop`; with none (every full-width window) it's left exactly as it is.
+private struct DropBelowBar: ViewModifier {
+    let drop: CGFloat
+
+    func body(content: Content) -> some View {
+        if drop > 0 {
+            content.padding(.top, drop)
+        } else {
+            content
+        }
     }
 }
 

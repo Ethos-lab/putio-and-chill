@@ -27,8 +27,10 @@ struct GlassTabBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(tab.title)
             }
-            LibraryUpdatePill()
-            TransferPill()
+            // They come and go (an update, a transfer): MainView leaves them out when it tells whether the bar
+            // reaches pushed pages' back button, so that doesn't flip as they do.
+            LibraryUpdatePill().background(TransientPillWidth())
+            TransferPill().background(TransientPillWidth())
             Button { router.showSettings = true } label: {
                 Image(systemName: "gearshape.fill").font(.system(size: 15, weight: .semibold))
                     .frame(width: 44, height: 44).foregroundStyle(.white.opacity(0.75))
@@ -42,6 +44,20 @@ struct GlassTabBar: View {
         .padding(5)
         .glassCapsule()
         .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+    }
+}
+
+/// The width the top bar's library-update and transfer pills take while they show (with the bar's spacing).
+struct TransientPillsWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
+}
+
+private struct TransientPillWidth: View {
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear.preference(key: TransientPillsWidthKey.self, value: proxy.size.width > 0 ? proxy.size.width + 2 : 0)
+        }
     }
 }
 
