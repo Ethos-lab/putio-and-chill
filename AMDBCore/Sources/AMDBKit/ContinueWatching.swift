@@ -127,11 +127,13 @@ extension LibraryIndex {
     /// Started or watched files, the most recently watched one of each title. Watched specials (season 0) don't
     /// count: a show's place in its seasons decides what's up next. An entry with no source (another source's title
     /// known only from another device's play log) can't be played, so it has no card. A video only a server says is
-    /// played (never seen started here or on put.io) is watched, but not a play to follow up on.
+    /// played (never seen started here or on put.io) is watched, but not a play to follow up on; nor is a copy only its
+    /// title's mark says is seen (`isSeenOnAnotherCopy`: downloaded again, never played). Which card a file gives
+    /// (resume, or up next once seen) follows `isWatched`.
     private var latestPerTitle: [LibraryEntry] {
         let active = entries.filter { entry in
             entry.sourceKey != nil && (resumeSeconds(for: entry) >= 30
-                || (isWatched(entry) && !playedOnlyOnServer(entry.id) && entry.match?.season != 0))
+                || (isFileWatched(entry) && !playedOnlyOnServer(entry.id) && entry.match?.season != 0))
         }.sorted(by: watchedLater)
         var seen: Set<String> = []
         return active.filter { entry in

@@ -16,4 +16,23 @@ extension LibraryIndex {
                                 finished: finished)
         })
     }
+
+    /// Movies and shows seen (their title marks: a movie, any episode) with no file left in the library, for
+    /// `WatchHistory`: known only by their TMDB id (no name or picture: `WatchHistory` looks them up), seen through.
+    public var seenTitlesNotInLibrary: [WatchedTitle] {
+        guard !titleMarks.isEmpty else { return [] }
+        let held = Set(entries.compactMap { $0.match.map { "\($0.mediaType.rawValue)-\($0.tmdbID)" } })
+        var seen: [String: WatchedTitle] = [:]
+        for (key, mark) in titleMarks where mark.watched {
+            guard let title = TitleMarks.parse(key) else { continue }
+            let id = "\(title.kind.rawValue)-\(title.tmdbID)"
+            guard !held.contains(id) else { continue }
+            // A mark with no date known (played on a server) says nothing about when.
+            let lastSeen = mark.at > Date(timeIntervalSince1970: 0) ? mark.at : nil
+            let item = CatalogItem(tmdbID: title.tmdbID, mediaType: title.kind, title: "", posterPath: nil, backdropPath: nil, year: nil)
+            let watched = WatchedTitle(title: FeedTitle(item), rating: nil, lastSeen: lastSeen, finished: true)
+            seen[id] = seen[id].map { $0.combined(with: watched) } ?? watched
+        }
+        return seen.values.sorted { ($0.lastSeen ?? .distantPast, $0.id) > ($1.lastSeen ?? .distantPast, $1.id) }
+    }
 }

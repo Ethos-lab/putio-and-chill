@@ -52,14 +52,19 @@ public struct LibrarySnapshot: Codable, Sendable, Equatable {
     public var goneFiles: Set<Int64>?
     /// Another source's items it says are played (`LibraryIndex.sourcePlayed`). Absent in older caches.
     public var sourcePlayed: Set<Int64>?
+    /// The active profile's marks per title (`LibraryIndex.titleMarks`). Absent in older caches.
+    public var titleMarks: [String: TitleMark]?
+    /// When files were first found missing (`LibraryIndex.missingSince`). Absent in older caches.
+    public var missingSince: [Int64: Date]?
 
     public init(entries: [LibraryEntry], updatedAt: Date, progress: [Int64: Int]? = nil, folders: [PutioFile]? = nil,
                 durations: [Int64: Int]? = nil, watched: [Int64: Date]? = nil, scope: String? = nil,
                 positions: [Int64: WatchProgress]? = nil, hiddenCards: [Int64: Int]? = nil, goneFiles: Set<Int64>? = nil,
-                sourcePlayed: Set<Int64>? = nil) {
+                sourcePlayed: Set<Int64>? = nil, titleMarks: [String: TitleMark]? = nil, missingSince: [Int64: Date]? = nil) {
         self.entries = entries; self.updatedAt = updatedAt; self.progress = progress; self.folders = folders
         self.durations = durations; self.watched = watched; self.scope = scope; self.positions = positions
         self.hiddenCards = hiddenCards; self.goneFiles = goneFiles; self.sourcePlayed = sourcePlayed
+        self.titleMarks = titleMarks; self.missingSince = missingSince
     }
 
     /// Positions, including those an older build saved (as already sent to put.io: put.io's newer value may replace them).
@@ -92,9 +97,11 @@ public actor LibraryCache {
     }
 
     /// Replaces the saved positions and removed cards (another profile's state is the app's now), keeping the rest.
-    public func replaceWatchState(positions: [Int64: WatchProgress], hiddenCards: [Int64: Int]) {
+    public func replaceWatchState(positions: [Int64: WatchProgress], hiddenCards: [Int64: Int],
+                                  titleMarks: [String: TitleMark] = [:]) {
         guard var snapshot = load() else { return }
         snapshot.positions = positions
+        snapshot.titleMarks = titleMarks.isEmpty ? nil : titleMarks
         snapshot.progress = nil
         snapshot.watched = nil
         snapshot.hiddenCards = hiddenCards.isEmpty ? nil : hiddenCards
@@ -202,6 +209,12 @@ public final class LibraryIndex {
     var upNextFound: [EpisodeKey: UpNextFound] = [:]
     /// Files whose Continue Watching card was removed, with what the card showed then (`ContinueWatching.swift`).
     var hiddenCards: [Int64: Int] = [:] { didSet { watchStateVersion &+= 1 } }
+    /// The active profile's marks per title (`TitleMarks`): the movies and episodes it has seen, whichever file it was
+    /// (`isWatched`). Kept in the cache, and in the profile.
+    var titleMarks: [String: TitleMark] = [:] { didSet { watchStateVersion &+= 1 } }
+    /// When each file was first found missing from the library (`noteMissing`, or deleted here), until it's back. The
+    /// library's, whichever profile is the app's; kept in the cache (this account's: signing out forgets it).
+    var missingSince: [Int64: Date] = [:]
     /// put.io, for reading and sending positions (`LibraryIndex+Positions`).
     var putioService: (any PutioService)? { putio }
     /// The main profile: put.io's start-from and other servers' played state are read and positions are sent back.
@@ -285,6 +298,8 @@ public final class LibraryIndex {
         entries = []
         playedOutside = [:]
         positions = [:]
+        titleMarks = [:]
+        missingSince = [:]
         upNextFound = [:]
         touchedOrder = [:]
         goneFiles = []
@@ -316,6 +331,7 @@ public final class LibraryIndex {
         positions = positions.filter { !belongs($0.key) }
         durations = durations.filter { !belongs($0.key) }
         hiddenCards = hiddenCards.filter { !belongs($0.key) }
+        missingSince = missingSince.filter { !belongs($0.key) }
         sourcePlayed = sourcePlayed.filter { !belongs($0) }
         touchedOrder = touchedOrder.filter { !belongs($0.key) }
         sourceErrors[key] = nil
@@ -362,11 +378,16 @@ public final class LibraryIndex {
         if readsWatchState {
             for (id, saved) in snapshot.allPositions { positions[id] = WatchProgress.merged(saved, positions[id] ?? saved) }
             for (id, mark) in snapshot.hiddenCards ?? [:] where hiddenCards[id] == nil { hiddenCards[id] = mark }
+            let marks = titleMarks.merging(snapshot.titleMarks ?? [:]) { mine, saved in saved.at > mine.at ? saved : mine }
+            if marks != titleMarks { titleMarks = marks }
         }
+        for (id, since) in snapshot.missingSince ?? [:] where (missingSince[id] ?? .distantFuture) > since { missingSince[id] = since }
         for (id, seconds) in snapshot.durations ?? [:] where durations[id] == nil { durations[id] = seconds }
         goneFiles.formUnion(snapshot.goneFiles ?? [])
         let shown = Set(entries.map(\.id))
         sourcePlayed.formUnion((snapshot.sourcePlayed ?? []).filter(shown.contains))
+        // Watched before this build (or matched since the last save): their titles are marked seen.
+        if readsWatchState { recordTitleMarks() }
     }
 
     /// Whether the library is older than `maxAge` (or was never fetched).
@@ -421,6 +442,8 @@ public final class LibraryIndex {
         // The sources are the truth for files played before this walk; ones played during it are kept (see withPlayed).
         playedOutside = [:]
         let before = Set(entries.map(\.id))
+        let sourcesBefore = Dictionary(entries.map { ($0.id, $0.sourceKey) }, uniquingKeysWith: { first, _ in first })
+        let requestedAt = now
         let scope = scope
         let rescoped = needsRescan
         // Positions in the lists are as of when the reads began (a save during them is newer).
@@ -601,6 +624,9 @@ public final class LibraryIndex {
             // put.io unread (another source answered): its freshness doesn't advance, so the next due check retries it.
             if errors[.putio] == nil { lastUpdated = now }
             prunePositions(now: now)
+            noteMissing(before: sourcesBefore, read: Set(sources.map(\.key)).subtracting(errors.keys), now: requestedAt)
+            pruneLongGone(now: requestedAt)
+            recordTitleMarks()
             await persist()
             let after = Set(entries.map(\.id))
             onUpdated?(LibraryChange(added: after.subtracting(before).count, removed: before.subtracting(after).count,
@@ -724,10 +750,10 @@ public final class LibraryIndex {
     /// reached the end (`Watched`; `seconds` is 0 then). Other sources' positions never wait: the player reports them
     /// to their source itself (`PlaybackSession`). Nor do another profile's: put.io's position is the main profile's.
     public func noteProgress(fileID: Int64, seconds: Int, now: Date = Date(), watched: Bool = false) {
-        positions[fileID] = WatchProgress.merged(positions[fileID], WatchProgress(seconds: seconds, at: now, source: .device,
+        setPosition(fileID, WatchProgress.merged(positions[fileID], WatchProgress(seconds: seconds, at: now, source: .device,
                                                                                   watchedAt: now,
                                                                                   pending: followsSharedWatchState && SourceID.isPutio(fileID),
-                                                                                  finishedAt: watched ? now : nil))
+                                                                                  finishedAt: watched ? now : nil)), play: true)
         touchCount += 1
         touchedOrder[fileID] = touchCount
         lastProgressAt = now
@@ -736,7 +762,7 @@ public final class LibraryIndex {
 
     /// The active profile's watch state (positions and removed Continue Watching cards). Its log is the app's to fill.
     public func exportWatchState() -> ProfileWatchState {
-        ProfileWatchState(positions: positions, hiddenCards: hiddenCards)
+        ProfileWatchState(positions: positions, hiddenCards: hiddenCards, titles: titleMarks)
     }
 
     /// This device's history waits for a profile (`AppModel.hasUnclaimedHistory`): put.io's and the servers' watch
@@ -757,7 +783,7 @@ public final class LibraryIndex {
         if lastUpdated != nil {
             await persist()
         } else {
-            await cache.replaceWatchState(positions: positions, hiddenCards: hiddenCards)
+            await cache.replaceWatchState(positions: positions, hiddenCards: hiddenCards, titleMarks: titleMarks)
         }
         ignoresCachedWatchState = false
     }
@@ -767,10 +793,13 @@ public final class LibraryIndex {
     public func adoptWatchState(_ state: ProfileWatchState, followsShared: Bool) {
         positions = state.positions
         hiddenCards = state.hiddenCards
+        titleMarks = state.titles
         touchedOrder = [:]
         touchCount = 0
         playedOutside = [:]
         followsSharedWatchState = followsShared
+        // A profile's file from before marks: its watched files mark their titles.
+        recordTitleMarks()
         Task { await persist() }
     }
 
@@ -806,9 +835,10 @@ public final class LibraryIndex {
     }
 
     /// Drops files deleted elsewhere (the file manager) right away, with what was saved about them.
-    public func forget(_ ids: Set<Int64>) async {
+    public func forget(_ ids: Set<Int64>, now: Date = Date()) async {
         guard entries.contains(where: { ids.contains($0.id) }) else { return }
         entries.removeAll { ids.contains($0.id) }
+        for id in ids where missingSince[id] == nil { missingSince[id] = now }
         for id in ids { playedOutside[id] = nil }
         await store.update { state in
             state.finished.removeAll { ids.contains($0.fileID) }
@@ -903,7 +933,9 @@ public final class LibraryIndex {
                                          durations: durations, scope: entriesScope, positions: positions,
                                          hiddenCards: hiddenCards.isEmpty ? nil : hiddenCards,
                                          goneFiles: goneFiles.isEmpty ? nil : goneFiles,
-                                         sourcePlayed: sourcePlayed.isEmpty ? nil : sourcePlayed))
+                                         sourcePlayed: sourcePlayed.isEmpty ? nil : sourcePlayed,
+                                         titleMarks: titleMarks.isEmpty ? nil : titleMarks,
+                                         missingSince: missingSince.isEmpty ? nil : missingSince))
     }
 
     /// Folders that only hold subtitles, samples or artwork: not read (a season pack's "Subs" folder alone can hold

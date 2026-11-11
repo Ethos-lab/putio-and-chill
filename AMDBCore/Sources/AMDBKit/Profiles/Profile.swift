@@ -114,15 +114,20 @@ extension AppSettings {
     }
 }
 
-/// What a profile has watched, as its file carries it. Keyed by put.io file ID.
+/// What a profile has watched, as its file carries it. Positions and removed cards are per file (keyed by file ID);
+/// what was seen is per title (`titles`).
 public struct ProfileWatchState: Codable, Sendable, Equatable {
     public var positions: [Int64: WatchProgress] = [:]
     /// Continue Watching cards the user removed, with what the card showed then (`ContinueWatching.swift`).
     public var hiddenCards: [Int64: Int] = [:]
     public var log: [WatchLogEntry] = []
+    /// Movies and episodes seen (or started again since), by `TitleMarks.key`. The file keeps them at its top level
+    /// (`seen`), not in `watch`: an older build keeps unknown top-level fields, never unknown ones in here.
+    public var titles: [String: TitleMark] = [:]
 
-    public init(positions: [Int64: WatchProgress] = [:], hiddenCards: [Int64: Int] = [:], log: [WatchLogEntry] = []) {
-        self.positions = positions; self.hiddenCards = hiddenCards; self.log = log
+    public init(positions: [Int64: WatchProgress] = [:], hiddenCards: [Int64: Int] = [:], log: [WatchLogEntry] = [],
+                titles: [String: TitleMark] = [:]) {
+        self.positions = positions; self.hiddenCards = hiddenCards; self.log = log; self.titles = titles
     }
 }
 

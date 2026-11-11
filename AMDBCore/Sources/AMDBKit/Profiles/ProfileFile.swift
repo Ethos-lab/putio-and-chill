@@ -147,11 +147,19 @@ extension ProfileWatchState {
     }
 }
 
+/// One mark of a file's `seen`, or nil when this build can't read it.
+private struct LenientMark: Decodable {
+    let mark: TitleMark?
+    init(from decoder: any Decoder) throws { mark = try? TitleMark(from: decoder) }
+}
+
 extension Profile {
     /// Every top-level field this build knows; the rest of a file is `extra`.
     enum CodingKeys: String, CodingKey, CaseIterable {
         case version, id, name, picture, isMain, createdAt, identityAt, updatedAt, settings, settingsAt, watch, myList
         case followed, imdbLink, imdbLinkAt, recentSearches, subtitleChoices
+        /// `watch.titles` (`ProfileWatchState`).
+        case seen
     }
 
     public init(from decoder: any Decoder) throws {
@@ -167,6 +175,9 @@ extension Profile {
         settings = try c.decode(PersonalSettings.self, forKey: .settings)
         settingsAt = try c.decode(Date.self, forKey: .settingsAt)
         watch = try c.decodeIfPresent(ProfileWatchState.self, forKey: .watch) ?? ProfileWatchState()
+        // A mark this build can't read (a newer build's) is skipped, not the whole profile.
+        let seen = (try? c.decodeIfPresent([String: LenientMark].self, forKey: .seen)).flatMap { $0 } ?? [:]
+        watch.titles = seen.compactMapValues(\.mark)
         myList = try c.decodeIfPresent([MyListChange].self, forKey: .myList) ?? []
         followed = try c.decodeIfPresent([MyListChange].self, forKey: .followed) ?? []
         imdbLink = try c.decodeIfPresent(String.self, forKey: .imdbLink)
@@ -189,6 +200,7 @@ extension Profile {
         try c.encode(settings, forKey: .settings)
         try c.encode(settingsAt, forKey: .settingsAt)
         try c.encode(watch, forKey: .watch)
+        if !watch.titles.isEmpty { try c.encode(watch.titles, forKey: .seen) }
         try c.encode(myList, forKey: .myList)
         try c.encode(followed, forKey: .followed)
         try c.encodeIfPresent(imdbLink, forKey: .imdbLink)
@@ -216,6 +228,7 @@ extension Profile {
         m.watch.positions = mergedPositions(a.watch.positions, b.watch.positions)
         m.watch.hiddenCards = a.watch.hiddenCards.merging(b.watch.hiddenCards) { kept, _ in kept }
         m.watch.log = WatchLog.merged(a.watch.log, b.watch.log)
+        m.watch.titles = TitleMarks.merged(a.watch.titles, b.watch.titles, now: now)
         m.myList = MyListLog.merged(a.myList, b.myList, now: now)
         m.followed = MyListLog.merged(a.followed, b.followed, now: now)
         m.recentSearches = newer.recentSearches

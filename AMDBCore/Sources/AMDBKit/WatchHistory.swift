@@ -91,13 +91,14 @@ public final class WatchHistory {
         self.catalog = catalog
     }
 
-    /// Everything watched: IMDb's, and `played` here (with the genres looked up for those).
-    public func titles(played: [WatchedTitle]) -> [WatchedTitle] {
+    /// Everything watched: IMDb's, and `played` here (with the genres looked up for those). `seen`: titles known only
+    /// by their id (`LibraryIndex.seenTitlesNotInLibrary`), counted once looked up (`load`).
+    public func titles(played: [WatchedTitle], seen: [WatchedTitle] = []) -> [WatchedTitle] {
         readCacheOnce()
-        let enriched = played.map { title in
-            known[title.id].map { WatchedTitle(title: $0, rating: title.rating, lastSeen: title.lastSeen, finished: title.finished) } ?? title
+        func enriched(_ title: WatchedTitle) -> WatchedTitle? {
+            known[title.id].map { WatchedTitle(title: $0, rating: title.rating, lastSeen: title.lastSeen, finished: title.finished) }
         }
-        return WatchedTitle.merged(imdb + enriched)
+        return WatchedTitle.merged(imdb + played.map { enriched($0) ?? $0 } + seen.compactMap(enriched))
     }
 
     /// Reads IMDb again when it's stale (or always, with `force`), and looks up the genres of titles `played` here.

@@ -46,7 +46,7 @@ extension LibraryIndex {
         let ownSeconds = resumeSeconds(for: own)
         guard let latest = lastWatchedCopy(otherCopies(of: own)) else { return ownSeconds }
         if hasPosition(own, seconds: ownSeconds), watchOrder(latest.id) <= watchOrder(own.id) { return ownSeconds }
-        if isWatched(latest) { return 0 }
+        if isFileWatched(latest) { return 0 }
         let carried = resumeSeconds(for: latest)
         if let length = durations[own.id] ?? own.file.duration, length > 0,
            carried >= length || Watched.isReached(position: Double(carried), duration: Double(length)) {
@@ -62,8 +62,10 @@ extension LibraryIndex {
         return resumeSeconds(forTitleOf: entry)
     }
 
-    /// Started for real (at least `Watched.rewatchSeconds`), or watched to the end.
-    private func hasPosition(_ entry: LibraryEntry, seconds: Int) -> Bool { seconds >= Watched.rewatchSeconds || isWatched(entry) }
+    /// Started for real (at least `Watched.rewatchSeconds`), or watched to the end. The file's own state: positions
+    /// are per file, and a copy only its title's mark says is seen has none to carry (`startSeconds` starts a seen
+    /// copy from the beginning anyway).
+    private func hasPosition(_ entry: LibraryEntry, seconds: Int) -> Bool { seconds >= Watched.rewatchSeconds || isFileWatched(entry) }
 
     /// How recently a file was watched: when, on any device, then this session's order.
     private func watchOrder(_ id: Int64) -> (Date, Int) { (positions[id]?.watchedAt ?? .distantPast, touchedOrder[id] ?? -1) }

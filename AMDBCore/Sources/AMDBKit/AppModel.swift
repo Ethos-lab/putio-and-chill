@@ -471,11 +471,13 @@ public final class AppModel {
     }
 
     /// Everything the user has watched: IMDb ratings and check-ins, and what they played here.
-    public func watchedTitles() -> [WatchedTitle] { watchHistory.titles(played: library.playedTitles) }
+    public func watchedTitles() -> [WatchedTitle] {
+        watchHistory.titles(played: library.playedTitles, seen: library.seenTitlesNotInLibrary)
+    }
 
     /// Reads the IMDb watch history again when it's stale (or always, with `force`).
     public func loadWatchHistory(force: Bool = false) async {
-        await watchHistory.load(played: library.playedTitles, force: force)
+        await watchHistory.load(played: library.playedTitles + library.seenTitlesNotInLibrary, force: force)
     }
 
     public func disconnectIMDb() {

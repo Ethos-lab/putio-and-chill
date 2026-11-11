@@ -204,8 +204,8 @@ public final class TitleModel {
     /// Whether every episode of `season` has been watched (any source's copy). The selected season counts its aired
     /// episodes; another season, TMDB's episode count.
     public func isSeasonWatched(_ season: Int, today: Date = Date()) -> Bool {
-        let watched = Set(library.matching(tmdbID: item.tmdbID, season: season)
-            .filter { library.isWatched($0) }.compactMap { $0.match?.episode })
+        // Seen on any copy, or (no file of it left) by its mark.
+        let watched = library.watchedEpisodes(tmdbID: item.tmdbID, season: season)
         guard !watched.isEmpty else { return false }
         if selectedSeason == season, !episodes.isEmpty {
             let aired = airedEpisodes(today: today)

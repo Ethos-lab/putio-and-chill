@@ -39,6 +39,9 @@ struct CapturedState: Sendable {
     var followed: [SavedTitle]?
     var searches: [String]?
     var subtitleChoices: [Int64: SubtitleChoice]?
+    /// Files gone from the library long enough (`LibraryIndex.longGone`): their positions and removed cards leave the
+    /// profile (a position put.io wasn't sent yet stays).
+    var longGone: Set<Int64> = []
 }
 
 /// What the app showed when its state last went into the applied profile's local copy. A capture compares with it to
@@ -389,7 +392,8 @@ extension AppModel {
         }
         let positions = after.watch.positions.filter { before.watch.positions[$0.key] != $0.value }
         let cards = after.watch.hiddenCards.filter { before.watch.hiddenCards[$0.key] != $0.value }
-        library.noteProfileCopy(positions: positions, hiddenCards: cards)
+        let titles = after.watch.titles.filter { before.watch.titles[$0.key] != $0.value }
+        library.noteProfileCopy(positions: positions, hiddenCards: cards, titles: titles)
         if after.watch.log != before.watch.log { library.noteOtherDevices(after.watch.log) }
         if !after.isMain, after.imdbLink != before.imdbLink {
             configureIMDb()
@@ -534,7 +538,7 @@ extension AppModel {
         let snapshot = await store.snapshot
         guard generation == profileGeneration, applyingProfile == 0 else { return nil }
         let state = captureState(followed: snapshot.followedShows, searches: snapshot.recentSearches,
-                                 subtitleChoices: snapshot.subtitleChoices)
+                                 subtitleChoices: snapshot.subtitleChoices, now: now)
         let captured = await Task.detached(priority: .utility) {
             Self.captured(state, into: profile, baseline: baseline, now: now)
         }.value
@@ -546,16 +550,17 @@ extension AppModel {
     /// known here, the profile's are kept).
     func captureNow(into profile: Profile, baseline: ProfileBaseline?, now: Date, followed: [SavedTitle]?,
                     searches: [String]?, subtitleChoices: [Int64: SubtitleChoice]?) -> (profile: Profile, seen: ProfileBaseline) {
-        Self.captured(captureState(followed: followed, searches: searches, subtitleChoices: subtitleChoices),
+        Self.captured(captureState(followed: followed, searches: searches, subtitleChoices: subtitleChoices, now: now),
                       into: profile, baseline: baseline, now: now)
     }
 
     /// What the app holds of the person now (cheap copies: the work is in `captured`).
     private func captureState(followed: [SavedTitle]?, searches: [String]?,
-                              subtitleChoices: [Int64: SubtitleChoice]?) -> CapturedState {
+                              subtitleChoices: [Int64: SubtitleChoice]?, now: Date) -> CapturedState {
         profileCaptures += 1
         return CapturedState(watch: library.exportWatchState(), log: watchLog.entries, personal: settings.personal,
-                             myList: myList.changes(), followed: followed, searches: searches, subtitleChoices: subtitleChoices)
+                             myList: myList.changes(), followed: followed, searches: searches, subtitleChoices: subtitleChoices,
+                             longGone: library.longGone(now: now))
     }
 
     /// The app's state (`state`) merged into `profile`, as put.io will have it, and what the app showed.
@@ -607,6 +612,13 @@ extension AppModel {
         // `merged` takes these from the newer copy; here the app's are the newer ones.
         result.recentSearches = mine.recentSearches
         result.subtitleChoices = mine.subtitleChoices
+        // Files gone from here long ago: the profile stops carrying them (whichever copy still had them).
+        if !state.longGone.isEmpty {
+            result.watch.positions = result.watch.positions.filter { id, _ in
+                !state.longGone.contains(id) || state.watch.positions[id]?.pending == true
+            }
+            result.watch.hiddenCards = result.watch.hiddenCards.filter { !state.longGone.contains($0.key) }
+        }
         result = Profiles.asSaved(result)
         if !result.sameContent(as: profile) { result.updatedAt = max(now, profile.updatedAt) }
         let seen = ProfileBaseline(id: profile.id, followed: followedHere, settings: personal,
@@ -742,6 +754,7 @@ extension AppModel {
             state.positions[id] = mine
         }
         state.hiddenCards.merge(here.hiddenCards) { _, mine in mine }
+        state.titles.merge(here.titles) { theirs, mine in mine.at >= theirs.at ? mine : theirs }
         return state
     }
 

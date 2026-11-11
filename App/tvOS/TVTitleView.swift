@@ -419,8 +419,10 @@ struct TVEpisodes: View {
                         default: entries.map { app.library.resumeSeconds(forTitleOf: $0) }.max() ?? 0
                         }
                         // Watched to the end (and not started again): "Watched" and a full bar. A position in the
-                        // credits counts too (put.io's, from another device).
+                        // credits counts too (put.io's, from another device). No file of it left: seen if it was.
                         let finished = entries.contains { app.library.isWatched($0) && (resume < 30 || app.library.resumeSeconds(for: $0) == resume) }
+                            || (entries.isEmpty && app.library.hasWatchedMark(tmdbID: item.tmdbID, kind: .tv, season: season,
+                                                                              episode: episode.number))
                         TVEpisodeCard(title: "\(episode.number). \(episode.name)",
                                       subtitle: subtitle(episode, action: action, resume: resume, finished: finished),
                                       imagePath: episode.stillPath ?? item.backdropPath,

@@ -198,6 +198,9 @@ import Testing
         library.noteProgress(fileID: 9, seconds: 3000, watched: true)
         #expect(model.isSeasonWatched(1))
         #expect(!model.isSeasonWatched(2))
+        // The file deleted: the episode is still seen.
+        await library.forget([9])
+        #expect(model.isSeasonWatched(1))
     }
 
     /// Opened before the library knows where you are: the page starts on Season 1, then moves to the season being

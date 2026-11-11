@@ -207,8 +207,9 @@ private struct EpisodeRow: View {
         let watched = files.max { library.resumeSeconds(for: $0) < library.resumeSeconds(for: $1) }
         let resume = watched.map { library.resumeSeconds(for: $0) } ?? 0
         // Watched to the end (and not started again): a ✓ and a full bar. A position in the credits counts too (put.io's
-        // from another device), so it doesn't show "3m left".
+        // from another device), so it doesn't show "3m left". No file of it left (deleted since): seen if it was.
         let finished = watched.map(library.isWatched) == true || (resume < 30 && files.contains(where: library.isWatched))
+            || (files.isEmpty && library.hasWatchedMark(tmdbID: model.item.tmdbID, kind: .tv, season: season, episode: episode.number))
         let estimate = episode.runtimeMinutes.map { $0 * 60 }
         let fraction = watched.flatMap { library.watchedFraction(for: $0, estimatedLength: estimate) }
         let left = watched.flatMap { library.remainingSeconds(for: $0, estimatedLength: estimate) }
