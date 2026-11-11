@@ -494,7 +494,7 @@ enum TitleLayout: Equatable {
         if let strip = strips.upright, strip.minX - screen.minX >= minPane, screen.maxX - strip.maxX >= minPane {
             return .panes(strip: strip)
         }
-        let sides = railEdge == nil ? EdgeInsets() : EdgeInsets(top: 0, leading: safe.leading, bottom: 0, trailing: safe.trailing)
+        let sides = StatusColumn.sides(safe, railEdge: railEdge)
         let split = strips.level.map { Split(artHeight: $0.minY - screen.minY, gap: $0.height) }
         return .column(sides: sides, split: split)
     }

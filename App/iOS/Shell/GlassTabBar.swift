@@ -98,8 +98,13 @@ struct TransferPill: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
 
+    /// The transfers the pill counts (it shows only with some): the tracked ones not yet notified.
+    static func active(in app: AppModel) -> [TrackedTransfer] {
+        app.transfers.tracked.filter { !$0.notified }
+    }
+
     var body: some View {
-        let active = app.transfers.tracked.filter { !$0.notified }
+        let active = Self.active(in: app)
         if !active.isEmpty {
             let percent = active.map(\.percent).reduce(0, +) / active.count
             Button { router.tab = .library } label: {

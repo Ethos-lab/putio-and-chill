@@ -12,7 +12,7 @@ struct MainView: View {
     @State private var visited: Set<AppTab> = [.home]
     /// The safe area's insets (on iPhone Duo, the status bar's strip on the rail's side).
     @State private var safeInsets = EdgeInsets()
-    /// iPhone Duo: how far down the status bar's column reaches on each side (the screen's top corner insets).
+    /// iPhone Duo: the status bar's column on each side (the screen's top corners).
     @State private var statusColumn = StatusColumn()
     /// The top tab bar's width (with whatever pills it shows) and the space it's centered in: whether the bar reaches
     /// a pushed page's back button (`backUnderBar`).
@@ -208,10 +208,10 @@ struct MainView: View {
         edge == .leading ? safeInsets.leading : safeInsets.trailing
     }
 
-    /// What the rail needs beyond the strip, should it be narrower than the rail; tab content keeps clear of that.
+    /// What the rail's space needs beyond the strip, should the strip be narrower; tab content keeps clear of that.
     private var railClearance: (edge: HorizontalEdge, width: CGFloat)? {
         guard let railEdge else { return nil }
-        return (railEdge, max(0, SideRail.width + 8 - strip(railEdge)))
+        return (railEdge, statusColumn.space(railEdge, strip: strip(railEdge)) - strip(railEdge))
     }
 
     /// Where the centered top bar's leading end is (regular width, no rail), as wide as it is now (an update or a
@@ -231,17 +231,15 @@ struct MainView: View {
         return was ? barLeading < edge + 16 : barLeading < edge + 8
     }
 
-    /// Where the rail's space starts below the top of the safe area: under the status bar's column, as the system
-    /// reports it (the top corner inset on that side), else a measured clearance.
+    /// Where the rail's space starts below the top of the safe area: under the status bar's column.
     private func railTop(_ edge: HorizontalEdge) -> CGFloat {
-        let column = edge == .leading ? statusColumn.leading : statusColumn.trailing
-        return max(0, (column > 0 ? column : SideRail.statusBarClearance) - safeInsets.top)
+        max(0, statusColumn.bottom(edge) - safeInsets.top)
     }
 
     /// iPhone Duo: the rail centered in the status bar's strip, at its bottom (clear of the time and status icons at
     /// the top), above the home indicator.
     private func rail(on edge: HorizontalEdge) -> some View {
-        let column = max(strip(edge), SideRail.width + 8)
+        let column = statusColumn.space(edge, strip: strip(edge))
         return SideRail()
             .frame(width: column)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .leading ? .bottomLeading : .bottomTrailing)
@@ -430,12 +428,21 @@ private struct TabStack: View {
                 .safeAreaInset(edge: sizeClass == .compact ? .bottom : .top, spacing: 0) {
                     Color.clear.frame(height: railClearance == nil ? Metrics.tabBarInset(sizeClass) : 0)
                 }
-                .modifier(RailClearanceInset(clearance: railClearance))
-                .navigationDestination(for: Route.self) { route in
-                    destination(route).environment(\.backButtonDrop, backButtonDrop)
-                }
+                // iPhone Duo: clear of the side rail where it reaches past the status bar's strip. Always applied
+                // (0 everywhere else) so the root keeps its identity, and its state, as the rail comes and goes
+                // (the open Duo turned upright and back).
+                .safeAreaPadding(railInsets)
+                .navigationDestination(for: Route.self) { route in destination(route) }
         }
+        // On the stack, not in the destinations: pages already pushed follow it too.
+        .environment(\.backButtonDrop, backButtonDrop)
         .environment(\.keyNavTab, tab)
+    }
+
+    private var railInsets: EdgeInsets {
+        guard let railClearance else { return EdgeInsets() }
+        return railClearance.edge == .leading ? EdgeInsets(top: 0, leading: railClearance.width, bottom: 0, trailing: 0)
+            : EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: railClearance.width)
     }
 
     @ViewBuilder private func destination(_ route: Route) -> some View {
@@ -472,40 +479,14 @@ private struct TabStack: View {
     }
 }
 
-/// How far down the screen's top corners are taken on each side. On iPhone Duo the corner on the status bar's side is
-/// as tall as its column (iOS 27.2: 124 pt open, 174 pt closed, which is also where `UIView.LayoutRegion.bar(onEdge:)`
-/// puts a system bar on that edge).
-private struct StatusColumn: Equatable {
-    var leading: CGFloat = 0
-    var trailing: CGFloat = 0
-}
-
+/// iPhone Duo: measures the status bar's column from a view behind the tabs that ignores the safe area.
 private struct StatusColumnReader: View {
     @Binding var column: StatusColumn
 
     var body: some View {
-        if #available(iOS 26.0, *) {
-            Color.clear
-                .ignoresSafeArea()
-                .onGeometryChange(for: StatusColumn.self) { proxy in
-                    let corners = proxy.containerCornerInsets
-                    return StatusColumn(leading: corners.topLeading.height, trailing: corners.topTrailing.height)
-                } action: { column = $0 }
-        }
-    }
-}
-
-/// iPhone Duo: tab content keeps clear of the side rail where it reaches past the status bar's strip (nothing when it
-/// fits in the strip). Other devices don't get the modifier at all.
-private struct RailClearanceInset: ViewModifier {
-    let clearance: (edge: HorizontalEdge, width: CGFloat)?
-
-    func body(content: Content) -> some View {
-        if let clearance {
-            content.safeAreaInset(edge: clearance.edge, spacing: 0) { Color.clear.frame(width: clearance.width) }
-        } else {
-            content
-        }
+        Color.clear
+            .ignoresSafeArea()
+            .onGeometryChange(for: StatusColumn.self) { StatusColumn.measure($0) } action: { column = $0 }
     }
 }
 

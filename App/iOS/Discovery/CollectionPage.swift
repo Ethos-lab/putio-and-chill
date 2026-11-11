@@ -25,8 +25,7 @@ struct CollectionPage: View {
                 page(sides: sides, split: split)
                     .overlay(alignment: .topLeading) { BackButton() }
             case .panes:
-                page(sides: EdgeInsets(top: 0, leading: proxy.safeAreaInsets.leading, bottom: 0,
-                                       trailing: proxy.safeAreaInsets.trailing), split: nil)
+                page(sides: StatusColumn.sides(proxy.safeAreaInsets, railEdge: railEdge), split: nil)
                     .overlay(alignment: .topLeading) { BackButton() }
             }
         }

@@ -14,8 +14,7 @@ struct HomeView: View {
     var body: some View {
         // The safe area's side insets, for the text kept inside it while the artwork goes under them.
         GeometryReader { proxy in
-            let sides = railEdge == nil ? EdgeInsets() : EdgeInsets(top: 0, leading: proxy.safeAreaInsets.leading, bottom: 0,
-                                                                    trailing: proxy.safeAreaInsets.trailing)
+            let sides = StatusColumn.sides(proxy.safeAreaInsets, railEdge: railEdge)
             let fit = HeroFit.measure(proxy, railEdge: railEdge, sizeClass: sizeClass, typeSize: typeSize)
             ScrollView(.vertical, showsIndicators: false) {
                 content(sides: sides, fit: fit)

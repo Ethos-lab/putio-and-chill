@@ -48,14 +48,9 @@ private struct VerticalBarEdgeReader: ViewModifier {
 /// everything doesn't fit, the tabs get shorter, then lose their labels, then the two status pills share one slot,
 /// then the tabs scroll.
 struct SideRail: View {
-    /// The rail's width (its buttons plus the padding around them).
-    static let width: CGFloat = buttonWidth + padding * 2
-    /// How far from the top of the strip the rail may reach when the system doesn't say (MainView reads it from the
-    /// container's corner insets, iOS 26+: 124 pt open, 174 pt closed on iPhone Duo): below the status bar's time and
-    /// icons, which end at about 98 pt open and 157 pt closed.
-    static let statusBarClearance: CGFloat = 164
     private static let buttonWidth: CGFloat = 56
-    private static let padding: CGFloat = 5
+    /// Around the buttons: the rail is `StatusColumn.railWidth` wide.
+    private static let padding = (StatusColumn.railWidth - buttonWidth) / 2
 
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
@@ -83,7 +78,7 @@ struct SideRail: View {
     /// `compact`: labelled tabs 46 pt tall with nothing between the buttons.
     private func column(labels: Bool, onePill: Bool, compact: Bool = false, scrolls: Bool = false) -> some View {
         VStack(spacing: compact ? 0 : 2) {
-            if app.profiles.isEnabled, app.profiles.active != nil {
+            if ProfileButton.profile(in: app) != nil {
                 ProfileButton()
                 RailDivider()
             }
@@ -115,7 +110,7 @@ struct SideRail: View {
         }
     }
 
-    private var hasTransfers: Bool { app.transfers.tracked.contains { !$0.notified } }
+    private var hasTransfers: Bool { !TransferPill.active(in: app).isEmpty }
 
     /// Compact width (closed): the iPhone bar's five tabs, Movies and TV sharing Browse. Wider (open): every tab, as
     /// on the iPad's bar.

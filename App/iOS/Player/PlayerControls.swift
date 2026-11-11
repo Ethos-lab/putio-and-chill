@@ -205,16 +205,12 @@ struct PlayerControlsView: View {
     private var controls: some View { controls(clearingStatusBar: nil) }
 
     /// iPhone Duo (it has a hinge) outside the side layout: the player gets no safe area there, and the status bar
-    /// sits in a top corner over the picture (held upright: top right, 144×82 pt). The top bar keeps that much clear
-    /// on that side: how far the corner's inset (iOS 26+) reaches past the screen's plain rounded corner below it.
-    /// Nil everywhere else, where the top bar stays as it is.
+    /// sits in a top corner over the picture (held upright: top right, 144×82 pt). The top bar keeps that much more
+    /// clear on that side: how far the corner reaches past the screen's plain rounded corner below it
+    /// (`StatusColumn.topOverhang`). Nil everywhere else, where the top bar stays as it is.
     private func statusBarClearance(_ proxy: GeometryProxy) -> (leading: CGFloat, trailing: CGFloat)? {
-        guard chrome.hasHinge, #available(iOS 26.0, *) else { return nil }
-        let corners = proxy.containerCornerInsets
-        let side: CGFloat = regular ? 32 : 20
-        let leading = corners.topLeading.width > corners.bottomLeading.width ? max(0, corners.topLeading.width - side) : 0
-        let trailing = corners.topTrailing.width > corners.bottomTrailing.width ? max(0, corners.topTrailing.width - side) : 0
-        return leading > 0 || trailing > 0 ? (leading, trailing) : nil
+        guard chrome.hasHinge else { return nil }
+        return StatusColumn.measure(proxy).topOverhang
     }
 
     private func controls(clearingStatusBar clearance: (leading: CGFloat, trailing: CGFloat)?) -> some View {
@@ -557,8 +553,8 @@ struct PlayerControlsView: View {
 extension PlayerControlsView {
     // MARK: Open: down the side
 
-    /// The column's width (its buttons plus padding), and the room it wants in the status bar's strip.
-    fileprivate static let sideColumnWidth: CGFloat = 66
+    /// The column's width (its buttons plus padding): the side rail's.
+    fileprivate static let sideColumnWidth = StatusColumn.railWidth
 
     /// iPhone Duo open: close and title top left, progress along the bottom, and transport and options in a column
     /// in the status bar's strip, under the status bar (mockup "Open · Player").
@@ -603,31 +599,15 @@ extension PlayerControlsView {
             }
             .frame(width: column)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .leading ? .topLeading : .topTrailing)
-            .padding(.top, statusColumnBottom(edge, proxy: proxy))
+            .padding(.top, StatusColumn.measure(proxy).bottom(edge))
             .padding(.bottom, insets.bottom + 4)
         }
     }
 
-    /// How wide the side column's space is, at the screen's edge: the status bar's strip (the screen's corner inset
-    /// on that side, iOS 26+: 84 pt on iPhone Duo; the player's own safe area leaves it out), at least the column.
+    /// How wide the side column's space is, at the screen's edge: the status bar's column (84 pt on iPhone Duo; the
+    /// player's own safe area leaves it out), at least the column itself (`StatusColumn.space`).
     fileprivate func sideColumnSpace(_ edge: HorizontalEdge, proxy: GeometryProxy) -> CGFloat {
-        var strip = edge == .leading ? proxy.safeAreaInsets.leading : proxy.safeAreaInsets.trailing
-        if #available(iOS 26.0, *) {
-            let corners = proxy.containerCornerInsets
-            strip = max(strip, edge == .leading ? corners.topLeading.width : corners.topTrailing.width)
-        }
-        return max(strip, Self.sideColumnWidth + 8)
-    }
-
-    /// Where the status bar's column ends on that side, from the top of the screen: the screen's corner inset there
-    /// (iOS 26+; 124 pt on iPhone Duo open), else the side rail's measured clearance.
-    private func statusColumnBottom(_ edge: HorizontalEdge, proxy: GeometryProxy) -> CGFloat {
-        if #available(iOS 26.0, *) {
-            let corners = proxy.containerCornerInsets
-            let column = edge == .leading ? corners.topLeading.height : corners.topTrailing.height
-            if column > 0 { return column }
-        }
-        return SideRail.statusBarClearance
+        StatusColumn.measure(proxy).space(edge, strip: edge == .leading ? proxy.safeAreaInsets.leading : proxy.safeAreaInsets.trailing)
     }
 
     /// Back 10 s, play/pause, forward 10 s; subtitles, audio, Picture in Picture, AirPlay, speed; next episode.
