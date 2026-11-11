@@ -8,13 +8,20 @@ public enum Watched {
     /// the credits of a very short video.
     ///
     /// A known credits start (from the server, a chapter or learned timing; never the estimate) lowers it when it is
-    /// plausible, so stopping in a movie's long credits counts as watched.
+    /// plausible and at 80% of the running time or later, so stopping in a movie's long credits counts as watched. (The
+    /// Next Episode card may come from a start at 50%; marking watched, which loses the resume point and tells the
+    /// servers, wants a later one.)
     public static func threshold(duration: Double, creditsStart: Double? = nil) -> Double? {
         guard duration.isFinite, duration > 0 else { return nil }
         let usual = duration - max(NextUp.creditsLength(duration: duration), min(duration * 0.1, 600))
-        if let creditsStart, Credits.isPlausible(creditsStart, duration: duration) { return min(usual, creditsStart) }
+        if let creditsStart, creditsStart >= duration * watchedCreditsShare, Credits.isPlausible(creditsStart, duration: duration) {
+            return min(usual, creditsStart)
+        }
         return usual
     }
+
+    /// The earliest a found credits start counts towards watched, as a share of the running time.
+    static let watchedCreditsShare = 0.8
 
     public static func isReached(position: Double, duration: Double, creditsStart: Double? = nil) -> Bool {
         guard let threshold = threshold(duration: duration, creditsStart: creditsStart) else { return false }

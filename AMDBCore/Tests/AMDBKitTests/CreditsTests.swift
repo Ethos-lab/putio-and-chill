@@ -46,6 +46,18 @@ import Testing
         }
     }
 
+    /// "Ending" and "Outro" are the credits only as the whole name ("The Ending" too): a concert film's "Outro Song"
+    /// or "A Happy Ending" half way through is story.
+    @Test func endingAndOutroMatchOnlyAsTheWholeName() {
+        for name in ["Ending", "The Ending", "ENDING", "Outro", "The Outro", "outro"] {
+            #expect(Credits.isCreditsName(name), "\(name)")
+        }
+        for name in ["A Happy Ending", "The Ending Begins", "Outro Song", "Ending Theme Reprise", "Never Ending"] {
+            #expect(!Credits.isCreditsName(name), "\(name)")
+        }
+        #expect(Credits.chapterStart(marks([("Part 1", 0, 1650), ("A Happy Ending", 1650, 1350)]), duration: 3000) == nil)
+    }
+
     @Test func openingCreditsNeverMatch() {
         #expect(Credits.chapterStart(marks([("Opening Credits", 1800, 100), ("Scene", 1900, 1100)]), duration: 3000) == nil)
         #expect(Credits.chapterStart(marks([("Intro Credits", 1600, 100)]), duration: 3000) == nil)

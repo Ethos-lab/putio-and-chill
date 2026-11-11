@@ -92,9 +92,12 @@ public enum Credits {
         return last.start
     }
 
-    private static let creditsWords = ["credits", "end credits", "closing credits", "end titles", "outro", "ending",
+    private static let creditsWords = ["credits", "end credits", "closing credits", "end titles",
                                        "generique", "abspann", "creditos", "titoli di coda", "aftiteling",
                                        "napisy koncowe", "титры"]
+    /// Words that name the credits only as the whole chapter name ("Ending", "The Outro"): inside a longer name
+    /// ("A Happy Ending", "Outro Song") they're story.
+    private static let wholeNameWords = ["ending", "outro"]
 
     private static func fold(_ text: String) -> String {
         let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
@@ -106,6 +109,8 @@ public enum Credits {
         let text = fold(name)
         let notTheCredits = [" opening ", " intro ", " post ", " mid ", " after ", " scene ", " stinger "]
         if notTheCredits.contains(where: text.contains) { return false }
+        let name = text.trimmingCharacters(in: .whitespaces)
+        if wholeNameWords.contains(where: { name == $0 || name == "the \($0)" }) { return true }
         return creditsWords.contains { text.contains(" \(fold($0).trimmingCharacters(in: .whitespaces)) ") }
     }
 }

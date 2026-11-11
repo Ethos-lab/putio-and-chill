@@ -425,4 +425,15 @@ import Testing
         #expect(Watched.threshold(duration: 7200, creditsStart: 7198) == 6600)
         #expect(Watched.threshold(duration: 7200, creditsStart: 6900) == 6600)
     }
+
+    /// The card may come from a start at 50%, but counting as watched needs one at 80% or later: a chapter named
+    /// "Outro" half way through a concert film doesn't make stopping just past it a finished film.
+    @Test func onlyALateFoundStartLowersTheThreshold() {
+        #expect(Watched.threshold(duration: 7200, creditsStart: 4320) == 6600, "60%")
+        #expect(!Watched.isReached(position: 4400, duration: 7200, creditsStart: 4320))
+        #expect(Watched.threshold(duration: 7200, creditsStart: 5759) == 6600, "just under 80%")
+        #expect(Watched.threshold(duration: 7200, creditsStart: 5760) == 5760, "80%")
+        #expect(Watched.threshold(duration: 7200, creditsStart: 6120) == 6120, "85%")
+        #expect(Watched.isReached(position: 6130, duration: 7200, creditsStart: 6120))
+    }
 }
