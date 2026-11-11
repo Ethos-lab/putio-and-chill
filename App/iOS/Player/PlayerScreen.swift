@@ -36,6 +36,8 @@ enum PlayerPresenter {
         // One video at a time: whatever still plays (in Picture in Picture, say) is closed and its position saved
         // first, instead of living on unseen next to the new one.
         PlayerCoordinator.current?.end()
+        // A "How was it?" waiting for a sheet to close would come up after this video, out of context: it's let go.
+        router.ratingWaiting = nil
         guard request.entry.isPutio else {
             presentFromSource(request, from: seconds, app: app, router: router)
             return
@@ -44,6 +46,7 @@ enum PlayerPresenter {
             router.player = nil
             // Videos stream from put.io (and offline copies sync with it): nothing plays while no source is connected.
             if !app.isSignedIn { router.toast = "Add a media server in Settings → Media Servers to play your videos." }
+            PlayerCoordinator.askHeld(app: app, router: router)
             return
         }
         let coordinator = PlayerCoordinator(request: request, putio: putio, app: app, router: router, localURL: localURL)
@@ -58,6 +61,7 @@ enum PlayerPresenter {
             router.player = nil
             router.toast = app.isSignedIn ? "This video's server isn't connected. Check Settings → Media Servers."
                 : "Add a media server in Settings → Media Servers to play your videos."
+            PlayerCoordinator.askHeld(app: app, router: router)
             return
         }
         Task {
@@ -71,14 +75,17 @@ enum PlayerPresenter {
             case let .cannotPlay(message):
                 router.player = nil
                 router.toast = message
+                PlayerCoordinator.askHeld(app: app, router: router)
                 return
             case .unreachable:
                 router.player = nil
                 router.toast = "Couldn't reach \(source.displayName). Try again in a moment."
+                PlayerCoordinator.askHeld(app: app, router: router)
                 return
             }
             guard let presenter = topViewController() else {
                 router.player = nil
+                PlayerCoordinator.askHeld(app: app, router: router)
                 return
             }
             let coordinator = PlayerCoordinator(request: request, putio: app.putio, source: start, app: app, router: router)
@@ -88,11 +95,19 @@ enum PlayerPresenter {
     }
 
     static func topViewController() -> UIViewController? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        var top = scene?.keyWindow?.rootViewController
+        var top = rootViewController
         while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
         return top
+    }
+
+    /// Something is presented over the app (a sheet, a full-screen page, a player), or still on its way out: a sheet
+    /// of the app's own (`MainView`'s) wouldn't show now.
+    static var rootPresents: Bool { rootViewController?.presentedViewController != nil }
+
+    private static var rootViewController: UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        return scene?.keyWindow?.rootViewController
     }
 }
 
@@ -148,7 +163,8 @@ final class PlayerCoordinator {
     private static var lastClose: Task<Void, Never>?
     /// A title watched to its end by a player that closed because the next episode was starting (autoplay, Next
     /// Episode): the next player's close asks about it if that player finishes nothing itself (`RatingAsk.onClose`).
-    private static var heldForRating: (prompt: RatingPrompt, at: Date)?
+    /// When the next player doesn't start after all, it's asked about then (`askHeld`).
+    private static var heldForRating = RatingHold<RatingPrompt>()
 
     let request: PlayerRequest
     private let engine: PlayerEngine
@@ -317,9 +333,10 @@ final class PlayerCoordinator {
         }
         engine.onPlay = { [weak self] in self?.resumedNow() }
         startSeconds = seconds
-        // Autoplay: the episode just finished by the player before, unless that was long ago (the next one didn't start).
-        if let held = Self.heldForRating, Date().timeIntervalSince(held.at) < 120 { heldFromBefore = held.prompt }
-        Self.heldForRating = nil
+        // Autoplay: the episode just finished by the player before, if this plays the same show and that was moments
+        // ago; any other held title is let go.
+        heldFromBefore = Self.heldForRating.take(startingShow: titleItem.flatMap { $0.mediaType == .tv ? $0.tmdbID : nil },
+                                                 at: Date())
         presenter.present(controller, animated: true)
         Task { [weak self] in await self?.begin() }
         progressTask = Task { [weak self] in await self?.run() }
@@ -618,7 +635,7 @@ final class PlayerCoordinator {
     private var ratingPrompt: RatingPrompt? {
         guard let item = titleItem else { return nil }
         return RatingPrompt(item: item, season: request.season ?? request.entry.match?.season,
-                            episode: request.episode ?? request.entry.match?.episode)
+                            episode: request.episode ?? request.entry.match?.episode, profile: app.profiles.activeID)
     }
 
     /// This play took the title to its watched point (not just closed again in the credits of one watched before).
@@ -634,9 +651,31 @@ final class PlayerCoordinator {
     private func askHowItWas(finished: RatingPrompt?, closing: Bool) {
         let step = RatingAsk.onClose(finished: finished, held: heldFromBefore, nextStarting: nextStarting || !closing)
         heldFromBefore = nil
-        if let hold = step.hold { Self.heldForRating = (hold, Date()) }
-        guard let ask = step.ask, app.shouldAskToRate(key: ask.key) else { return }
-        router.ratingPrompt = ask
+        if let hold = step.hold { Self.heldForRating.hold(hold, show: hold.season != nil ? hold.item.tmdbID : nil, at: Date()) }
+        if let ask = step.ask { Self.ask(ask, app: app, router: router) }
+        // Closed for the next episode, which isn't on its way anymore (its resume prompt already cancelled), or is
+        // chosen in a list first (its versions): asked about now, or once that list has closed.
+        if closing, nextStarting { Self.askHeld(app: app, router: router) }
+    }
+
+    /// The next episode isn't starting after all (its resume prompt was cancelled, its versions closed without
+    /// playing, its stream couldn't be had): the title held for it is asked about now.
+    static func askHeld(app: AppModel, router: Router) {
+        guard current == nil, router.player == nil, let held = heldForRating.release() else { return }
+        ask(held, app: app, router: router)
+    }
+
+    /// Shows "How was it?" (only if `AppModel.shouldAskToRate` allows it), or, while something else is presented over
+    /// the app (Settings, Versions, Fix Match, Add Source: a second sheet wouldn't show), once that has closed
+    /// (`MainView`). Never a prompt set that isn't on the screen.
+    private static func ask(_ prompt: RatingPrompt, app: AppModel, router: Router) {
+        guard app.shouldAskToRate(key: prompt.key) else { return }
+        if RatingAsk.canShowNow(somethingPresented: PlayerPresenter.rootPresents || router.presentsSomething,
+                                playerOpen: current != nil) {
+            router.ratingPrompt = prompt
+        } else {
+            router.ratingWaiting = prompt
+        }
     }
 
     /// Saves where playback is now (in the library at once, then to put.io), finishing even if the app is leaving.
@@ -672,7 +711,7 @@ final class PlayerCoordinator {
     static func endBeforeProfileSwitch() async {
         current?.end()
         // A title held for "How was it?" is the profile's before: the next one isn't asked about it.
-        heldForRating = nil
+        heldForRating.drop()
         guard let close = lastClose else { return }
         // Its local save is done at once; put.io's copy can wait on the network (offline: until the request gives
         // up), so the switch waits 3 seconds at most. The save itself carries on.

@@ -24,4 +24,49 @@ public enum RatingAsk {
     public static func onClose<Title>(finished: Title?, held: Title?, nextStarting: Bool) -> (ask: Title?, hold: Title?) {
         nextStarting ? (nil, finished ?? held) : (finished ?? held, nil)
     }
+
+    /// Whether the card can show now. While something else is presented over the app (Settings, Versions, Fix Match,
+    /// Add Source) a second sheet wouldn't show, and while a player is open it would be out of place: the card waits.
+    public static func canShowNow(somethingPresented: Bool, playerOpen: Bool) -> Bool {
+        !somethingPresented && !playerOpen
+    }
+
+    /// A card asked for one profile (nil: signed out) shows to, and saves for, only that profile.
+    public static func isStillFor(askedFor: String?, active: String?) -> Bool { askedFor == active }
 }
+
+/// A title finished by a player that closed because the next episode was starting (autoplay, Next Episode, a version of
+/// it), held for that next player's close (`RatingAsk.onClose`).
+public struct RatingHold<Title> {
+    /// Held longer than this when a player starts: the next episode didn't start after all.
+    public static var maxAge: TimeInterval { 120 }
+
+    private var held: (title: Title, show: Int?, at: Date)?
+
+    public init() {}
+
+    public var isEmpty: Bool { held == nil }
+
+    /// Holds the newest title finished (`show`: its show's TMDB id).
+    public mutating func hold(_ title: Title, show: Int?, at date: Date) { held = (title, show, date) }
+
+    /// A player starts on `startingShow`: it takes the held title only when it plays the same show and the title was
+    /// held moments ago. Anything else lets it go: asking over the new video would interrupt it, and asking at that
+    /// unrelated player's close would be out of context.
+    public mutating func take(startingShow: Int?, at date: Date) -> Title? {
+        defer { held = nil }
+        guard let held, let show = held.show, show == startingShow, date.timeIntervalSince(held.at) < Self.maxAge else { return nil }
+        return held.title
+    }
+
+    /// The next player doesn't start after all (its resume prompt cancelled, its versions closed, its stream not
+    /// found): the held title, to ask about now.
+    public mutating func release() -> Title? {
+        defer { held = nil }
+        return held?.title
+    }
+
+    /// Lets the held title go unasked (the profile is switching).
+    public mutating func drop() { held = nil }
+}
+

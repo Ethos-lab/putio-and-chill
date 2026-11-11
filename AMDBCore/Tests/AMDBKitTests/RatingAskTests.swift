@@ -1,4 +1,5 @@
 import AMDBCore
+import Foundation
 import Testing
 @testable import AMDBKit
 
@@ -72,5 +73,74 @@ import Testing
     @Test func nothingFinishedNothingAsked() {
         let step = RatingAsk.onClose(finished: String?.none, held: nil, nextStarting: false)
         #expect(step.ask == nil && step.hold == nil)
+    }
+
+    // MARK: The title held for the next player (`RatingHold`)
+
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    /// Autoplay: the next episode of the same show starts moments later and takes the title held for its close.
+    @Test func theNextEpisodeOfTheSameShowTakesTheHeldTitle() {
+        var hold = RatingHold<String>()
+        hold.hold("e:1:2:4", show: 1, at: now)
+        #expect(hold.take(startingShow: 1, at: now.addingTimeInterval(5)) == "e:1:2:4")
+        #expect(hold.isEmpty, "taken once")
+    }
+
+    /// Another show (or a movie) starts instead: the held title isn't carried to that unrelated player's close.
+    @Test func anotherShowStartingDropsTheHeldTitle() {
+        var hold = RatingHold<String>()
+        hold.hold("e:1:2:4", show: 1, at: now)
+        #expect(hold.take(startingShow: 2, at: now.addingTimeInterval(5)) == nil)
+        #expect(hold.isEmpty, "let go: not asked later out of context")
+        hold.hold("e:1:2:4", show: 1, at: now)
+        #expect(hold.take(startingShow: nil, at: now.addingTimeInterval(5)) == nil, "an unmatched file")
+        #expect(hold.isEmpty)
+    }
+
+    /// Held long ago (the next player never started and nothing asked): not carried.
+    @Test func aTitleHeldLongAgoIsNotCarried() {
+        var hold = RatingHold<String>()
+        hold.hold("e:1:2:4", show: 1, at: now)
+        #expect(hold.take(startingShow: 1, at: now.addingTimeInterval(RatingHold<String>.maxAge + 1)) == nil)
+        #expect(hold.isEmpty)
+    }
+
+    /// The next player doesn't start after all (its resume prompt cancelled, its versions closed, its stream not
+    /// found): the held title is let go to be asked about now, once, however long the prompt waited.
+    @Test func theNextNotStartingReleasesTheHeldTitleOnce() {
+        var hold = RatingHold<String>()
+        hold.hold("e:1:2:4", show: 1, at: now)
+        #expect(hold.release() == "e:1:2:4")
+        #expect(hold.release() == nil, "asked once")
+        #expect(hold.take(startingShow: 1, at: now) == nil, "nothing left for a later player")
+    }
+
+    /// A newer finished title replaces the one held; a profile switch drops it.
+    @Test func theNewestHeldWinsAndDropLetsGo() {
+        var hold = RatingHold<String>()
+        hold.hold("e:1:2:4", show: 1, at: now)
+        hold.hold("e:1:2:5", show: 1, at: now.addingTimeInterval(1800))
+        #expect(hold.take(startingShow: 1, at: now.addingTimeInterval(1805)) == "e:1:2:5")
+        hold.hold("e:1:2:6", show: 1, at: now)
+        hold.drop()
+        #expect(hold.release() == nil)
+    }
+
+    // MARK: When the card shows (`RatingAsk.canShowNow`)
+
+    /// Something already presented (Settings, Versions, Fix Match, Add Source) or a player open: the card waits.
+    @Test func theCardWaitsWhileSomethingElseIsUp() {
+        #expect(RatingAsk.canShowNow(somethingPresented: false, playerOpen: false))
+        #expect(!RatingAsk.canShowNow(somethingPresented: true, playerOpen: false))
+        #expect(!RatingAsk.canShowNow(somethingPresented: false, playerOpen: true))
+    }
+
+    /// A card waiting (or up) for one profile isn't shown to, or saved for, another.
+    @Test func aCardIsOnlyForTheProfileItWasAskedFor() {
+        #expect(RatingAsk.isStillFor(askedFor: "alex", active: "alex"))
+        #expect(!RatingAsk.isStillFor(askedFor: "alex", active: "sam"))
+        #expect(!RatingAsk.isStillFor(askedFor: nil, active: "alex"), "asked signed out, then signed in")
+        #expect(RatingAsk.isStillFor(askedFor: nil, active: nil))
     }
 }

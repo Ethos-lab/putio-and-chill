@@ -133,6 +133,9 @@ final class Router {
     /// "How was it?" (`RatingCard`): asked once the player has closed on a title watched in that play, or opened from
     /// a title page's rating.
     var ratingPrompt: RatingPrompt?
+    /// "How was it?" asked while something else was presented over the app (a second sheet wouldn't show): `MainView`
+    /// shows it once that has closed.
+    var ratingWaiting: RatingPrompt?
     var banner: Banner?
     var countdown: TrackedTransfer?
     var showSettings = false
@@ -151,6 +154,12 @@ final class Router {
     var addSource: AddSourceSheet?
     /// The Files folder picker, from the same cards (see `addSource`).
     var addingFolder = false
+
+    /// One of `MainView`'s sheets or full-screen pages is up, or about to be (set this update, not yet presented).
+    var presentsSomething: Bool {
+        versions != nil || seasonQuestion != nil || fixMatch != nil || ratingPrompt != nil || showSettings || showSurprise
+            || showBlast || showProfiles || addSource != nil || addingFolder
+    }
 
     func open(_ item: CatalogItem) { push(.title(item)) }
 

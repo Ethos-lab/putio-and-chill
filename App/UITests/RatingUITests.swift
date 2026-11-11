@@ -87,7 +87,14 @@ final class RatingUITests: XCTestCase {
         eight.tap()
         XCTAssertTrue(eight.isSelected, "the picked one is selected")
         XCTAssertTrue(save.isEnabled)
+        // On its side (the player usually leaves the phone so): the card is full height, Save in reach.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        XCTAssertTrue(save.isHittable, "Save shows on its side")
+        shot("rating-card-landscape")
         upright(app)
+        sleep(1)
+        XCTAssertTrue(save.isHittable)
         shot("rating-card")
         save.tap()
         XCTAssertTrue(card(app).waitForNonExistence(timeout: 5), "Save closes the card")
@@ -191,6 +198,20 @@ final class RatingUITests: XCTestCase {
         if startOver.waitForExistence(timeout: 3) { startOver.tap() }
         closePlayer(app)
         XCTAssertTrue(card(app).waitForExistence(timeout: 10), "asked once the player closes for good")
+        XCTAssertTrue(app.staticTexts["Severance · S2 E4 · Episode 4"].exists, "about the episode finished")
+        app.buttons["Not now"].tap()
+        XCTAssertTrue(card(app).waitForNonExistence(timeout: 5))
+    }
+
+    /// Autoplay reaches S2 E5, which has a saved position; its resume prompt is cancelled, so no player starts: the
+    /// episode finished (S2 E4) is asked about then, not held and lost.
+    func testCancellingTheNextEpisodesResumePromptAsksAboutTheOneFinished() {
+        let app = launchInTheCredits(["-demoResetSettings", "-demoNextResume"])
+        let resume = app.buttons["Resume from 10:00"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 40), "the countdown reaches S2 E5, which asks where to start")
+        XCTAssertFalse(card(app).exists, "nothing asked while the next episode starts")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(card(app).waitForExistence(timeout: 10), "asked once S2 E5 isn't starting after all")
         XCTAssertTrue(app.staticTexts["Severance · S2 E4 · Episode 4"].exists, "about the episode finished")
         app.buttons["Not now"].tap()
         XCTAssertTrue(card(app).waitForNonExistence(timeout: 5))

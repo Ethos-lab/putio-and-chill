@@ -15,11 +15,14 @@ struct RatingPrompt: Identifiable, Equatable {
     /// Opened from the title page on a rating already given: it starts there and offers "Remove rating". Otherwise
     /// it was asked after watching (and counts as asked once shown).
     var editing = false
+    /// The profile it's asked for (`Profiles.activeID`; nil signed out): the card shows to and saves for only that one.
+    let profile: String?
 
     var id: String { key }
 
     /// The movie, or an episode of a show; nil for anything without a title key (a file that isn't matched).
-    init?(item: CatalogItem, season: Int? = nil, episode: Int? = nil, episodeName: String? = nil, editing: Bool = false) {
+    init?(item: CatalogItem, season: Int? = nil, episode: Int? = nil, episodeName: String? = nil, editing: Bool = false,
+          profile: String?) {
         guard let key = TitleMarks.key(tmdbID: item.tmdbID, kind: item.mediaType, season: season, episode: episode) else { return nil }
         self.key = key
         self.item = item
@@ -27,6 +30,7 @@ struct RatingPrompt: Identifiable, Equatable {
         self.episode = item.mediaType == .tv ? episode : nil
         self.episodeName = episodeName
         self.editing = editing
+        self.profile = profile
     }
 }
 
@@ -38,6 +42,7 @@ struct RatingCard: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var selected: Int?
     @State private var episodeName: String?
     @State private var imdbURL: URL?
@@ -65,7 +70,7 @@ struct RatingCard: View {
                     }
                     if prompt.editing, app.rating(for: prompt.key) != nil {
                         Button("Remove rating", role: .destructive) {
-                            app.rate(key: prompt.key, value: nil)
+                            if isForActiveProfile { app.rate(key: prompt.key, value: nil) }
                             dismiss()
                         }
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.poor)
@@ -87,19 +92,34 @@ struct RatingCard: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Theme.sheet)
-        .presentationDetents(sizeClass == .compact ? [.medium, .large] : [.large])
+        .presentationDetents(detents)
         .formSized()
         .presentationBackground(Theme.sheet)
         .presentationDragIndicator(.visible)
         .onAppear {
             guard !started else { return }
             started = true
+            // Another profile was picked since it was asked: not this one's to answer.
+            guard isForActiveProfile else {
+                dismiss()
+                return
+            }
             selected = prompt.editing ? app.rating(for: prompt.key) : nil
             episodeName = prompt.episodeName
             // Shown: this device won't ask this profile about it again.
             if !prompt.editing { app.markAsked(key: prompt.key) }
         }
         .task { await load() }
+        // The profile changed under the card: it goes, saving nothing.
+        .onChange(of: app.profiles.activeID) { _, _ in if !isForActiveProfile { dismiss() } }
+    }
+
+    private var isForActiveProfile: Bool { RatingAsk.isStillFor(askedFor: prompt.profile, active: app.profiles.activeID) }
+
+    /// iPhone upright: half height first. On its side (the player usually leaves it so) half height would hide Save:
+    /// full height. iPad and Mac: the form sheet.
+    private var detents: Set<PresentationDetent> {
+        verticalSizeClass == .compact || sizeClass != .compact ? [.large] : [.medium, .large]
     }
 
     /// The movie, or "Severance · S2 E4 · Episode name".
@@ -139,12 +159,16 @@ struct RatingCard: View {
 
     private func save() {
         guard let selected else { return }
-        app.rate(key: prompt.key, value: selected)
+        if isForActiveProfile { app.rate(key: prompt.key, value: selected) }
         dismiss()
     }
 
     /// Saves the rating picked (if any) first, then opens IMDb's page for the title.
     private func rateOnIMDb(_ url: URL) {
+        guard isForActiveProfile else {
+            dismiss()
+            return
+        }
         if let selected { app.rate(key: prompt.key, value: selected) }
         openURL(url)
         if selected != nil { dismiss() }
@@ -228,7 +252,7 @@ struct YourRatingLine: View {
     /// A small glass capsule that opens the card (with a 44 pt touch area).
     private func chip(@ViewBuilder _ label: () -> some View) -> some View {
         Button {
-            router.ratingPrompt = RatingPrompt(item: item, editing: true)
+            router.ratingPrompt = RatingPrompt(item: item, editing: true, profile: app.profiles.activeID)
         } label: {
             label()
                 .foregroundStyle(.white)

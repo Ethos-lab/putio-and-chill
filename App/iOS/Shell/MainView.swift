@@ -67,7 +67,13 @@ struct MainView: View {
             if let prompt = router.resumePrompt {
                 ResumePrompt(request: prompt) { choice in
                     router.resumePrompt = nil
-                    if let choice { launch(prompt, from: choice) } else { router.player = nil }
+                    if let choice {
+                        launch(prompt, from: choice)
+                    } else {
+                        router.player = nil
+                        // The next episode (autoplay) isn't starting after all: the one finished is asked about now.
+                        PlayerCoordinator.askHeld(app: app, router: router)
+                    }
                 }
             }
         }
@@ -77,12 +83,17 @@ struct MainView: View {
             Task { await open(request) }
         }
         .onChange(of: router.tab, initial: true) { _, tab in visited.insert(tab) }
-        .sheet(item: $router.versions) { VersionsSheet(request: $0) }
+        .sheet(item: $router.versions, onDismiss: {
+            // The next episode's versions (from the player) closed without playing one: the episode finished is asked
+            // about now.
+            PlayerCoordinator.askHeld(app: app, router: router)
+        }) { VersionsSheet(request: $0) }
         .seasonQuestion($router.seasonQuestion) { asked, note in
             router.versions = VersionsRequest(query: asked.query, target: asked.target, playNow: [], note: note)
         }
         .sheet(item: $router.fixMatch) { FixMatchSheet(request: $0) }
         .sheet(item: $router.ratingPrompt) { RatingCard(prompt: $0) }
+        .task(id: router.ratingWaiting?.id) { await showWaitingRating() }
         .sheet(isPresented: $router.showSettings) { SettingsView() }
         .sheet(item: $router.addSource) { sheet in
             switch sheet {
@@ -275,6 +286,24 @@ struct MainView: View {
         router.picking || router.showProfiles || app.needsPicker
     }
 
+    /// "How was it?" asked while something else was presented over the app: shown once that has closed (and no player
+    /// is open), to the profile it was asked for.
+    private func showWaitingRating() async {
+        while !Task.isCancelled, let waiting = router.ratingWaiting {
+            guard RatingAsk.isStillFor(askedFor: waiting.profile, active: app.profiles.activeID) else {
+                router.ratingWaiting = nil
+                return
+            }
+            if RatingAsk.canShowNow(somethingPresented: PlayerPresenter.rootPresents || router.presentsSomething,
+                                    playerOpen: PlayerCoordinator.current != nil || router.player != nil) {
+                router.ratingWaiting = nil
+                router.ratingPrompt = waiting
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
     /// Widget / Live Activity / Siri links.
     private func open(_ link: DeepLink?) {
         // Nothing opens over Who's watching?: a video would play as whoever was applied. The link waits for the pick.
@@ -355,6 +384,7 @@ struct MainView: View {
         if request.source == .device, localURL == nil {
             router.player = nil
             withAnimation { router.toast = "This download isn't on this device anymore. Download it again." }
+            PlayerCoordinator.askHeld(app: app, router: router)
             return
         }
         PlayerPresenter.present(request, from: seconds, app: app, router: router, localURL: localURL)

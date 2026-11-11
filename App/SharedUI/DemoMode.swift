@@ -61,6 +61,12 @@ enum DemoMode {
 
     static var hasProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoProfiles") }
 
+    static var asksWithOneProfile: Bool { ProcessInfo.processInfo.arguments.contains("-demoWhoIsWatching") }
+    static var hasUnclaimedHistory: Bool { ProcessInfo.processInfo.arguments.contains("-demoUnclaimedHistory") }
+
+    /// `-demoNextResume`: Severance S2 E5 has a saved position, so the episode autoplay starts asks where to start.
+    static var nextResumes: Bool { ProcessInfo.processInfo.arguments.contains("-demoNextResume") }
+
     /// `-demoRatings`: the profile has rated the first demo movie 8 (its page shows "★ 8 Your rating"). Once the
     /// profile is applied (`startProfiles`): a rating belongs to it.
     @MainActor static func seedRatings(_ app: AppModel) {
@@ -69,8 +75,6 @@ enum DemoMode {
               app.ratings[key] == nil else { return }
         app.rate(key: key, value: 8)
     }
-    static var asksWithOneProfile: Bool { ProcessInfo.processInfo.arguments.contains("-demoWhoIsWatching") }
-    static var hasUnclaimedHistory: Bool { ProcessInfo.processInfo.arguments.contains("-demoUnclaimedHistory") }
 
     @MainActor static func makeModel() -> AppModel {
         // `-demoResetSettings`: the demo's saved settings start over (a UI test's first launch).
@@ -370,7 +374,7 @@ final class DemoPutio: PutioService, @unchecked Sendable {
                   createdAt: "2026-10-01T10:00:00", updatedAt: "2026-10-03T10:00:00", startFrom: 600),
         PutioFile(id: 5, name: "Home.Video.2019.mov", fileType: "VIDEO", size: 300_000_000, createdAt: "2026-09-01T10:00:00"),
         PutioFile(id: 6, name: "Severance.S02E05.1080p.WEB.H264-NTb.mkv", fileType: "VIDEO", size: 2_000_000_000,
-                  createdAt: "2026-08-20T10:00:00"),
+                  createdAt: "2026-08-20T10:00:00", startFrom: DemoMode.nextResumes ? 600 : nil),
     ].filter { !(DemoMode.upNextGet && $0.id == 6) }
 
     /// search-sources.json at the top of the demo put.io (`-demoNoSourcesFile`: none, so there's no Get).
