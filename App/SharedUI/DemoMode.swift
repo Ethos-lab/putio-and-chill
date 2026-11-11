@@ -51,6 +51,10 @@ enum DemoMode {
         return args[index + 1]
     }
 
+    /// `-demoCreditsAt <seconds>`: where the demo's server says the credits start (a Plex or Jellyfin marker), for
+    /// the demo episode's Next Episode card.
+    static var creditsAt: Double? { isEnabled ? value(after: "-demoCreditsAt").flatMap(Double.init) : nil }
+
     static var playFile: PutioFile? {
         playURL.map { PutioFile(id: playFileID, name: $0.lastPathComponent, fileType: "VIDEO", size: 50_000_000) }
     }

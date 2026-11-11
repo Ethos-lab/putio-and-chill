@@ -167,6 +167,16 @@ final class PlayerCoordinator {
     private var countdownDismissed = false
     /// The user chose Watch Credits: the card comes back when the episode ends.
     private var creditsDismissed = false
+    /// What's known about where the credits start: the server's marker (once it answers) and this show's learned
+    /// timing. The video's chapters come from the engine at each tick.
+    private var creditsHints = CreditsHints()
+    /// The server's marker is being asked for: until it answers (5 s at most) a guess shows no card, so resuming near
+    /// the end doesn't flash it at the estimate first.
+    private var creditsAskedUntil: ContinuousClock.Instant?
+    /// Watch Credits was chosen during this play: it teaches nothing about where the credits start.
+    private var choseWatchCredits = false
+    /// This play's lesson about the credits is done (Next Episode was pressed): closing adds nothing.
+    private var creditsLearned = false
     private var gettingNext: Task<Void, Never>?
     private var appliedLanguages = false
     private var inPictureInPicture = false
@@ -268,6 +278,7 @@ final class PlayerCoordinator {
         chrome.onNext = { [weak self] in self?.playNext() }
         chrome.onWatchCredits = { [weak self] in
             self?.creditsDismissed = true
+            self?.choseWatchCredits = true
             self?.chrome.nextUpCard = .hidden
         }
         chrome.onChooseNextVersion = { [weak self] in self?.chooseNextVersion() }
@@ -304,6 +315,7 @@ final class PlayerCoordinator {
         }
         Task { [weak self] in await self?.findNextUp() }
         Task { await chrome.subtitles?.restore() }
+        startCreditsHints()
     }
 
     private func run() async {
@@ -353,10 +365,12 @@ final class PlayerCoordinator {
             }
             let position = engine.position
             let total = engine.duration
+            let credits = creditsStart(duration: total)
+            // A found start (never the estimate) also counts as the watched point.
+            session.creditsStart = credits?.watchedFrom
             if position > 0 { await session.tick(seconds: position, duration: total) }
-            let remaining = total > 0 ? total - position : .infinity
             applySleepTimer(position: position, duration: total)
-            updateNextUpCard(remaining: remaining, duration: total)
+            updateNextUpCard(position: position, duration: total, credits: credits)
         }
     }
 
@@ -567,6 +581,7 @@ final class PlayerCoordinator {
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         engine.onPause = nil
         engine.onPlay = nil
+        learnCredits(pressedNext: false)
         closeNow()
         airPlaySubtitles?.tearDown()
         engine.tearDown()
@@ -629,6 +644,61 @@ final class PlayerCoordinator {
         Task { await session.resumed(seconds: position, duration: duration) }
     }
 
+    // MARK: Credits
+
+    /// An episode (of a show with a TMDB id, or with its season and episode known): its credits are estimated as an
+    /// episode's and learned per show.
+    private var isEpisode: Bool {
+        (request.season != nil && request.episode != nil) || showTMDBID != nil
+    }
+
+    /// The show this episode belongs to, which learned credits timing is kept under.
+    private var showTMDBID: Int? {
+        if let played = request.played { return played.kind == .tv ? played.tmdbID : nil }
+        if let match = request.entry.match, match.mediaType == .tv { return match.tmdbID }
+        return nil
+    }
+
+    /// The learned timing at once; the server's marker when it answers (playback doesn't wait for it).
+    private func startCreditsHints() {
+        let learned = isEpisode ? showTMDBID.flatMap { app.creditsMemory.learnedLength(showTMDBID: $0) } : nil
+        creditsHints = CreditsHints(learnedLength: learned, isEpisode: isEpisode)
+        if let demo = DemoMode.creditsAt {
+            creditsHints.serverStart = demo
+            return
+        }
+        guard let source else { return }
+        creditsAskedUntil = .now + .seconds(5)
+        let entry = request.entry
+        Task { [weak self] in
+            let start = await source.creditsStart(for: entry)
+            guard let self, !self.finished else { return }
+            self.creditsHints.serverStart = start
+            self.creditsAskedUntil = nil
+        }
+    }
+
+    /// Where the credits start now: the server's marker, the video's chapters, learned timing or an estimate.
+    private func creditsStart(duration: Double) -> CreditsStart? {
+        var hints = creditsHints
+        hints.chapters = engine.chapters
+        return Credits.start(duration: duration, hints: hints)
+    }
+
+    /// Learns where this show's credits start from where the viewer left an episode: Next Episode pressed before the
+    /// credits were expected (or with the card away), or the player closed. Once per play; never after Watch Credits;
+    /// not when the server or the chapters already say exactly. `CreditsMemory.record` keeps only stops close to the
+    /// end (not the last 10 s).
+    private func learnCredits(pressedNext: Bool) {
+        guard !creditsLearned else { return }
+        creditsLearned = true
+        guard !choseWatchCredits, isEpisode, let show = showTMDBID else { return }
+        let position = engine.position, duration = engine.duration
+        guard let credits = creditsStart(duration: duration), credits.source == .learned || credits.source == .estimate else { return }
+        if pressedNext, chrome.nextUpCard != .hidden, position >= credits.seconds { return }
+        app.creditsMemory.record(showTMDBID: show, position: position, duration: duration)
+    }
+
     // MARK: Next episode
 
     /// What comes after this episode, from TMDB, wherever playback started.
@@ -643,21 +713,23 @@ final class PlayerCoordinator {
     }
 
     /// The card shows when the credits start (or at the end after Watch Credits), and hides if you seek back.
-    private func updateNextUpCard(remaining: Double, duration: Double) {
+    private func updateNextUpCard(position: Double, duration: Double, credits: CreditsStart?) {
         chrome.nextUpAutoplay = app.settings.autoPlayNextEpisode && !countdownDismissed
         if let next = chrome.nextUp, !next.isInPutio, chrome.nextUpGetting == nil {
             let resolved = next.resolved(in: app.library)
             if resolved != next { chrome.nextUp = resolved }
         }
-        guard chrome.nextUp != nil, duration > 0, !countdownDismissed || chrome.nextUpGetting != nil else {
+        guard chrome.nextUp != nil, duration > 0, let credits, !countdownDismissed || chrome.nextUpGetting != nil else {
             if chrome.nextUpCard != .hidden { chrome.nextUpCard = .hidden }
             return
         }
-        let credits = NextUp.creditsLength(duration: duration)
+        let remaining = duration - position
+        let askingServer = creditsAskedUntil.map { ContinuousClock.now < $0 } ?? false
+        let inCredits = position >= credits.seconds && !askingServer
         let state: NextUpCardState
         if remaining < 1.5 {
             state = .end
-        } else if remaining <= credits {
+        } else if inCredits {
             state = creditsDismissed && chrome.nextUpGetting == nil ? .hidden : .credits
         } else {
             creditsDismissed = false
@@ -675,6 +747,7 @@ final class PlayerCoordinator {
 
     private func playNext() {
         guard let next = chrome.nextUp else { return }
+        learnCredits(pressedNext: true)
         // From the Next Episode card (the credits, or its countdown): this one is watched, wherever it stopped.
         if chrome.nextUpCard != .hidden {
             let session = session, position = engine.position, duration = engine.duration

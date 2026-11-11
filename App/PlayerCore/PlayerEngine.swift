@@ -37,6 +37,9 @@ final class PlayerEngine {
     var airPlaySubtitleRoute: AirPlaySubtitleRoute = .appDrawn
     /// What the subtitles menu says about AirPlay (the TV's caption style, timing), nil when not on AirPlay.
     var airPlaySubtitleNote: String?
+    /// The video's own chapters, when the player can read them (the built-in player's file; Apple's player on a file,
+    /// not an HLS stream). Credits detection looks for the credits among them.
+    var chapters: [ChapterMark] = []
 
     /// Speed used whenever playback runs.
     var rate: Float = 1 {
@@ -134,6 +137,7 @@ final class PlayerEngine {
         isExternalPlayback = false
         airPlaySubtitleRoute = .appDrawn
         airPlaySubtitleNote = nil
+        chapters = []
         next.attach(to: self)
         next.volume = volume
         onBackendChanged?()

@@ -73,6 +73,12 @@ final class AetherBackend: NSObject, PlayerBackend {
         player.$duration
             .sink { [weak self] value in self?.engine?.reportDuration(value) }
             .store(in: &subscriptions)
+        // The file's chapters (untitled ones come as "Chapter N"), for credits detection.
+        player.$mediaChapters
+            .sink { [weak self] chapters in
+                self?.engine?.chapters = chapters.map { ChapterMark(name: $0.name, start: $0.startSeconds, duration: $0.durationSeconds) }
+            }
+            .store(in: &subscriptions)
         player.$audioTracks.combineLatest(player.$activeAudioTrackIndex)
             .sink { [weak self] tracks, active in
                 self?.engine?.audioTracks = tracks.map { PlayerAudioTrack(id: String($0.id), name: Self.audioName($0)) }

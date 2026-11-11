@@ -27,6 +27,8 @@ final class AVPlayerBackend: PlayerBackend {
     private static let airPlayLog = Logger(subsystem: "app.amdb", category: "airplay")
     /// The audio track to pick again once a replaced stream is ready.
     private var pendingAudioIndex: Int?
+    private let url: URL
+    private var chaptersTask: Task<Void, Never>?
 
     /// The subtitle rendition to show from the stream itself (AirPlay: the TV draws it), by name and language.
     /// Nil keeps the stream's subtitles off, because on the device the app draws its own.
@@ -40,6 +42,7 @@ final class AVPlayerBackend: PlayerBackend {
     }
 
     init(url: URL) {
+        self.url = url
         player = AVPlayer(url: url)
         player.allowsExternalPlayback = true
         layerView.playerLayer.player = player
@@ -67,9 +70,12 @@ final class AVPlayerBackend: PlayerBackend {
             MainActor.assumeIsolated { self?.tick(time) }
         }
         observeItem()
+        loadChapters()
     }
 
     func tearDown() {
+        chaptersTask?.cancel()
+        chaptersTask = nil
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
@@ -292,6 +298,27 @@ final class AVPlayerBackend: PlayerBackend {
         engine?.audioTracks = group.options.enumerated().map { PlayerAudioTrack(id: String($0.offset), name: $0.element.displayName) }
         if let selected = item.currentMediaSelection.selectedMediaOption(in: group), let index = group.options.firstIndex(of: selected) {
             engine?.currentAudioID = String(index)
+        }
+    }
+
+    /// A file's chapters (an MP4's or MOV's chapter track), for credits detection. HLS streams (put.io's, a server's
+    /// transcode) have none, so they aren't asked. Anything that can't be read leaves no chapters.
+    private func loadChapters() {
+        guard url.pathExtension.lowercased() != "m3u8", let asset = player.currentItem?.asset else { return }
+        chaptersTask = Task { [weak self] in
+            let groups = (try? await asset.loadChapterMetadataGroups(bestMatchingPreferredLanguages: Locale.preferredLanguages)) ?? []
+            var chapters: [ChapterMark] = []
+            for (index, group) in groups.enumerated() {
+                let range = group.timeRange
+                guard range.start.seconds.isFinite, range.duration.seconds.isFinite else { continue }
+                let titleItem = AVMetadataItem.metadataItems(from: group.items, filteredByIdentifier: .commonIdentifierTitle).first
+                    ?? group.items.first { $0.commonKey == .commonKeyTitle }
+                let title = (try? await titleItem?.load(.stringValue)) ?? nil
+                chapters.append(ChapterMark(name: title ?? "Chapter \(index + 1)", start: range.start.seconds,
+                                            duration: range.duration.seconds))
+            }
+            guard !Task.isCancelled, let self, let engine = self.engine else { return }
+            engine.chapters = chapters
         }
     }
 
