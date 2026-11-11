@@ -855,12 +855,14 @@ extension AppModel {
             // Unread, or a profile file put.io has couldn't be read: put.io may have a main profile already, so none
             // is made blind; the next start tries again.
             guard read, profiles.unreadableInPutio.isEmpty else { return }
-            // The first time: everything the app has becomes the main profile's.
-            let main = Profile(name: info?.username ?? "Me", icon: .popcorn, isMain: true, settings: settings.personal, now: now)
+            // The first time: everything the app has becomes the main profile's, the ratings made signed out too.
+            let main = signedOutRatingsForFirstMain(
+                Profile(name: info?.username ?? "Me", icon: .popcorn, isMain: true, settings: settings.personal, now: now))
             guard let first = await capture(into: main, baseline: nil, now: now)?.profile,
                   account == profilesAccountGeneration else { return }
             await profiles.add(first)
             madeMain = true
+            signedOutRatingsGiven()
             giveEarlyRatingAsks(to: first.id)
         } else if let id = appliedProfileID, let local = profiles.all.first(where: { $0.id == id }) {
             // What changed here since its last save (the app may have quit first) goes into its profile.

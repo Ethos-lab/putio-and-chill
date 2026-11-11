@@ -177,7 +177,8 @@ public final class AppModel {
     public internal(set) var ratings: [String: TitleRating] = [:]
     /// Bumped when `ratings` change here or from elsewhere (the 30-second check's `ProfileChangeMark`).
     @ObservationIgnored var ratingsVersion = 0
-    /// The ratings made without put.io (`LocalState.signedOutRatings`): the app's while signed out, and only then.
+    /// The ratings made without put.io (`LocalState.signedOutRatings`): the app's while signed out, and only then;
+    /// the first main profile made from this device's data takes them.
     @ObservationIgnored var signedOutRatings: [String: TitleRating] = [:]
     /// Per profile id, the titles this device already asked to rate (`LocalState.ratingAsks`).
     @ObservationIgnored var ratingAsks: [String: [String: Date]] = [:]

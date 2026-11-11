@@ -84,8 +84,12 @@ Demo and UI tests: `-demoCreditsAt <seconds>` acts as a server marker for the de
   - null clears a rating.
   - Lenient decoding; unreadable entries are kept and written back, as with `seen`.
   - Merge: newest `at` wins; on a tie, null wins.
-  - A rating never goes to another put.io account's profile. Unlike `seen` and My List, the device's own ratings
-    don't become a main profile's: ratings made while signed out stay on the device and show only while signed out.
+  - A rating never goes to another put.io account's profile.
+  - Ratings made while signed out are kept on the device and show only while signed out. The first time the app
+    signs in to a put.io account that has no profiles yet, they go into the main profile it makes, like `seen` and
+    My List, and the device keeps no copy of its own. If the account already has profiles, they stay on the device.
+  - The device remembers which titles it asked about while signed out, apart from those asked while signed in; both
+    go to that first main profile in the same way.
 - Shown:
   - iOS title page meta line: "★ 8 Your rating" when rated, "Rate" when watched and unrated. Either opens the card.
   - Episode rows: "★ 8" before the IMDb score.

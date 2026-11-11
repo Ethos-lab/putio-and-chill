@@ -126,10 +126,11 @@ public struct LocalState: Codable, Sendable, Equatable {
     public var creditsSamples: [Int: [Double]] = [:]
     /// The ratings of the profile the app holds (`AppModel.ratings`), of which put.io account; its file has them too.
     public var heldRatings: HeldRatings?
-    /// The ratings made without put.io (media servers only): this device's own, never any account's profile's.
+    /// The ratings made without put.io (media servers only): this device's own. They go to an account only as part
+    /// of the first main profile made from this device's data (then none are left here).
     public var signedOutRatings: [String: TitleRating] = [:]
-    /// Per profile id ("" before any profile), the titles (`TitleMarks.key`) this device already asked to rate, and
-    /// when: never asked again here. This device's only, never in a profile file.
+    /// Per profile id ("" signed in before any profile, "signed-out" signed out), the titles (`TitleMarks.key`) this
+    /// device already asked to rate, and when: never asked again here. This device's only, never in a profile file.
     public var ratingAsks: [String: [String: Date]] = [:]
     public init() {}
 

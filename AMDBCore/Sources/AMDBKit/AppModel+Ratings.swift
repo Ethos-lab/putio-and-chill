@@ -8,6 +8,8 @@ import Foundation
 extension AppModel {
     /// Titles asked about kept per profile on this device: the newest.
     static let maxRatingAsks = 500
+    /// The `ratingAsks` key of the asks made while signed out (this device's own, like `signedOutRatings`).
+    static let signedOutRatingAsks = "signed-out"
 
     /// The profile's rating of a title (`TitleMarks.key`), 1–10; nil when it has none (or cleared it).
     public func rating(for key: String) -> Int? { ratings[key]?.value }
@@ -66,16 +68,42 @@ extension AppModel {
         keepRatingsOnDevice()
     }
 
-    /// The first profile, made from this device's data (the main profile): what was asked before any profile was
-    /// asked of it.
+    /// The first profile, made from this device's data (the main profile): what was asked signed out and what was
+    /// asked before any profile was asked of it. Its ratings came along (`signedOutRatingsForFirstMain`).
     func giveEarlyRatingAsks(to id: String) {
-        guard let early = ratingAsks.removeValue(forKey: "") else { return }
-        ratingAsks[id] = Self.newestAsks((ratingAsks[id] ?? [:]).merging(early) { max($0, $1) })
+        let early = [Self.signedOutRatingAsks, ""].compactMap { ratingAsks.removeValue(forKey: $0) }
+        guard !early.isEmpty else { return }
+        let asked = early.reduce(ratingAsks[id] ?? [:]) { $0.merging($1) { max($0, $1) } }
+        ratingAsks[id] = Self.newestAsks(asked)
         keepRatingsOnDevice()
     }
 
-    /// Whose asks count now: the applied profile's ("" before any profile).
-    var ratingAsksProfile: String { appliedProfileID ?? "" }
+    /// Whose asks count now: signed out, this device's own (`signedOutRatingAsks`); signed in, the applied profile's
+    /// ("" before any profile).
+    var ratingAsksProfile: String {
+        profilesAccountKey == nil ? Self.signedOutRatingAsks : appliedProfileID ?? ""
+    }
+
+    /// The first main profile, made from this device's data (`seen`, My List): the ratings made signed out go into
+    /// it too, merged with any it has. The device's own copy is then cleared (`signedOutRatingsGiven`): they're the
+    /// profile's, and signing out later shows no second, stale copy.
+    func signedOutRatingsForFirstMain(_ main: Profile) -> Profile {
+        var main = main
+        main.ratings = TitleRatings.merged(main.ratings, signedOutRatings)
+        return main
+    }
+
+    /// The first main profile holds the signed-out ratings now (`signedOutRatingsForFirstMain`): none left here.
+    func signedOutRatingsGiven() {
+        guard !signedOutRatings.isEmpty else { return }
+        signedOutRatings = [:]
+        // Signed out while the profile was being added: what shows is that copy, gone too.
+        if profilesAccountKey == nil {
+            ratings = [:]
+            ratingsVersion += 1
+        }
+        keepRatingsOnDevice()
+    }
 
     /// `ratings` changed: the 30-second check captures, and the device keeps them.
     func ratingsChanged() {
@@ -89,13 +117,15 @@ extension AppModel {
         let account = profilesAccountKey
         let held = HeldRatings(profileID: appliedProfileID, ratings: ratings, account: account)
         if account == nil { signedOutRatings = ratings }
+        let signedOut = signedOutRatings
         let asks = ratingAsks
         let previous = ratingsKept
         let store = store
         ratingsKept = Task {
             await previous?.value
             await store.update { state in
-                if account == nil { state.signedOutRatings = held.ratings } else { state.heldRatings = held }
+                if account != nil { state.heldRatings = held }
+                state.signedOutRatings = signedOut
                 state.ratingAsks = asks
             }
         }
@@ -103,7 +133,8 @@ extension AppModel {
 
     /// put.io signed in, out or to another account (`configureProfiles`): the ratings are that account's, never the
     /// one's before. Those of its profile the app holds (its copy here; the start applies the profile picked), none
-    /// before one is; signed out, this device's own (`signedOutRatings`), which never go to an account's profile.
+    /// before one is; signed out, this device's own (`signedOutRatings`), which go to an account's profile only as
+    /// part of its first main profile (`signedOutRatingsForFirstMain`).
     func useAccountsRatings() {
         if profilesAccountKey == nil {
             ratings = signedOutRatings

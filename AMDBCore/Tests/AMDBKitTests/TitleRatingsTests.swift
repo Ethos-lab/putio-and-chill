@@ -393,12 +393,13 @@ extension AppProfilesTests {
         let stateFile = Self.temporaryStateFile()
         defer { try? FileManager.default.removeItem(at: stateFile.deletingLastPathComponent()) }
         let store = LocalStore(fileURL: stateFile)
-        let held = HeldRatings(profileID: "someone-else", ratings: [Self.ratedMovie: TitleRating(value: 2, at: Self.now)])
+        let held = HeldRatings(profileID: "someone-else", ratings: [Self.ratedMovie: TitleRating(value: 2, at: Self.now)],
+                               account: "putio-\(AppModel.tokenHash("p"))")
         await store.update { $0.heldRatings = held }
         let app = makeApp(store: LocalStore(fileURL: stateFile))
         #expect(app.ratings.isEmpty)
         // Nobody's profile (before any), but of no account it says: not this one's.
-        await store.update { $0.heldRatings = HeldRatings(profileID: nil, ratings: held.ratings) }
+        await store.update { $0.heldRatings = HeldRatings(profileID: nil, ratings: held.ratings, account: nil) }
         #expect(makeApp(store: LocalStore(fileURL: stateFile)).ratings.isEmpty)
         // Nor another account's.
         await store.update { $0.heldRatings = HeldRatings(profileID: nil, ratings: held.ratings, account: "putio-other") }
@@ -555,6 +556,85 @@ extension AppProfilesTests {
         #expect(await mainInPutio(a)?.ratings.mapValues(\.value) == [Self.ratedMovie: 9])
     }
 
+    /// Rated and asked signed out, then the first sign-in to an account without profiles: like `seen` and My List,
+    /// they become the new main profile's (in its file), and the device keeps no signed-out copy of them.
+    @Test func signedOutRatingsGoToTheFirstMainProfile() async throws {
+        let directory = ProfilesTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stateFile = directory.appending(path: "state.json")
+        let defaults = testDefaults()
+        let putio = FakePutio()
+        let app = makeApp(putio, tokens: [.tmdb: "t"], defaults: defaults, store: LocalStore(fileURL: stateFile))
+        app.rate(key: Self.ratedMovie, value: 8, now: Self.now)
+        app.markAsked(key: Self.ratedEpisode, now: Self.now)
+        #expect(app.ratingAsks.keys.sorted() == [AppModel.signedOutRatingAsks])
+
+        app.setToken("p", for: .putio)
+        #expect(app.ratings.isEmpty, "not this account's until the main profile is made")
+        // Asked signed in, before any profile: kept apart from the signed-out asks.
+        app.markAsked(key: "m:42", now: Self.now)
+        #expect(app.ratingAsks.keys.sorted() == ["", AppModel.signedOutRatingAsks])
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        let main = try #require(app.profiles.active)
+        #expect(main.isMain)
+        #expect(await mainInPutio(putio)?.ratings == [Self.ratedMovie: TitleRating(value: 8, at: Self.now)])
+        #expect(app.rating(for: Self.ratedMovie) == 8)
+        for key in [Self.ratedMovie, Self.ratedEpisode, "m:42"] {
+            #expect(!app.shouldAskToRate(key: key), "\(key)")
+        }
+        #expect(app.ratingAsks == [main.id: [Self.ratedEpisode: Self.now, "m:42": Self.now]])
+        await app.ratingsKept?.value
+        let kept = await app.store.snapshot
+        #expect(kept.signedOutRatings.isEmpty)
+        #expect(kept.ratingAsks == app.ratingAsks)
+
+        // Signed out again: they're the profile's now, with no stale copy here.
+        app.signOutOfPutio()
+        #expect(app.ratings.isEmpty)
+        await app.ratingsKept?.value
+        let relaunched = makeApp(putio, tokens: [.tmdb: "t"], defaults: defaults, store: LocalStore(fileURL: stateFile))
+        #expect(relaunched.ratings.isEmpty)
+        // Back in: the main profile has them.
+        app.setToken("p", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(20))
+        #expect(app.rating(for: Self.ratedMovie) == 8)
+    }
+
+    /// The same start, but the account already has a main profile: none of it goes there, and it's all still on the
+    /// device once signed out again.
+    @Test func signedOutRatingsStayOffAnAccountThatHasAMain() async throws {
+        let directory = ProfilesTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stateFile = directory.appending(path: "state.json")
+        let defaults = testDefaults()
+        let b = FakePutio()
+        let elsewhere = makeApp(b)
+        await elsewhere.startProfiles(now: Self.now)
+        elsewhere.rate(key: Self.ratedEpisode, value: 4, now: Self.now)
+        await elsewhere.ratingsSave?.value
+
+        let app = makeApp(b, tokens: [.tmdb: "t"], defaults: defaults, store: LocalStore(fileURL: stateFile))
+        app.rate(key: Self.ratedMovie, value: 8, now: Self.now.addingTimeInterval(1))
+        app.markAsked(key: "m:42", now: Self.now)
+        app.setToken("p", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(app.profiles.active?.isMain == true)
+        #expect(app.rating(for: Self.ratedMovie) == nil)
+        #expect(app.rating(for: Self.ratedEpisode) == 4)
+        #expect(app.shouldAskToRate(key: "m:42"), "the signed-out asks aren't the profile's")
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(20))
+        await app.ratingsSave?.value
+        #expect(await mainInPutio(b)?.ratings == [Self.ratedEpisode: TitleRating(value: 4, at: Self.now)])
+
+        app.signOutOfPutio()
+        #expect(app.ratings.mapValues(\.value) == [Self.ratedMovie: 8])
+        #expect(!app.shouldAskToRate(key: "m:42"))
+        await app.ratingsKept?.value
+        let relaunched = makeApp(b, tokens: [.tmdb: "t"], defaults: defaults, store: LocalStore(fileURL: stateFile))
+        #expect(relaunched.ratings.mapValues(\.value) == [Self.ratedMovie: 8])
+        #expect(!relaunched.shouldAskToRate(key: "m:42"))
+    }
+
     /// Signed out as another profile: the main profile's copy is applied, but none of that account's ratings show.
     @Test func signingOutAsAnotherProfileShowsNoneOfTheAccountsRatings() async throws {
         let (app, _, b) = try await twoAccounts()
@@ -635,6 +715,22 @@ extension AppProfilesTests {
         #expect(app.ratingAsks == [main.id: [Self.ratedMovie: Self.now]])
         await app.ratingsKept?.value
         #expect(await app.store.snapshot.ratingAsks == app.ratingAsks)
+    }
+
+    /// A state file from before signed-out asks had their own key: its "" asks load, count before any profile, and
+    /// go to the first main profile, as before.
+    @Test func olderAsksWithoutAProfileStillLoad() async throws {
+        let stateFile = Self.temporaryStateFile()
+        defer { try? FileManager.default.removeItem(at: stateFile.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: stateFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"ratingAsks":{"":{"m:603":800000000}}}"#.utf8).write(to: stateFile)
+        let app = makeApp(FakePutio(), store: LocalStore(fileURL: stateFile))
+        #expect(!app.ratingAsks.isEmpty)
+        #expect(!app.shouldAskToRate(key: Self.ratedMovie))
+        await app.startProfiles(now: Self.now)
+        let main = try #require(app.profiles.active)
+        #expect(Array(app.ratingAsks.keys) == [main.id])
+        #expect(!app.shouldAskToRate(key: Self.ratedMovie))
     }
 
     /// A profile deleted (here, or on another device) takes this device's asks with it; another account's profiles

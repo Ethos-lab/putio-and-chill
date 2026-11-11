@@ -81,7 +81,7 @@ public struct HeldRatings: Codable, Sendable, Equatable {
     /// The put.io account they're of (`AppModel.profilesAccountKey`); nil in a copy that didn't say (never read back).
     public var account: String?
 
-    public init(profileID: String?, ratings: [String: TitleRating], account: String? = nil) {
+    public init(profileID: String?, ratings: [String: TitleRating], account: String?) {
         self.profileID = profileID; self.ratings = ratings; self.account = account
     }
 }
