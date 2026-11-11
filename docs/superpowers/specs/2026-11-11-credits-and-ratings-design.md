@@ -34,19 +34,24 @@ the start) and where that came from. The first layer that gives a plausible answ
    - Built-in player: AetherEngine's `mediaChapters`.
    - Apple's player: `AVAsset` chapter metadata groups. For a non-HLS file only; put.io's HLS streams have none.
    - A chapter whose name matches a credits word wins: "credits", "end credits", "closing credits", "end titles",
-     "outro", "ending", "générique", "abspann", "créditos", "titoli di coda", "aftiteling", "napisy końcowe", "титры".
-     Matching ignores case and diacritics. Names with "opening" or "intro" never match.
+     "générique", "abspann", "créditos", "titoli di coda", "aftiteling", "napisy końcowe", "титры", as whole words.
+     "ending" and "outro" match only as the whole chapter name, optionally after "the" ("Ending", "The Outro"; not
+     "A Happy Ending" or "Outro Song"). Matching ignores case and diacritics. Names with "opening" or "intro" never
+     match.
    - Otherwise, the last chapter counts as the credits only when all of these hold:
      - there are at least 4 chapters;
      - the last one starts at or after 85% of the running time;
-     - it lasts at most min(8 min, 12% of the running time);
+     - for an episode it lasts at most 180 s (a longer one is the last act); for a movie at most min(8 min, 12% of
+       the running time);
      - the chapters are not evenly spaced. Automatic chapters every N minutes don't count: all durations except the
        last within 2 s of each other means they are automatic.
 3. **Learned** (`.learned`), per show on this device, for episodes only.
    - When someone presses Next Episode earlier than the credits were expected, or closes the player within the
      window, the app records how long before the end that was.
-   - The window is the last min(15% of the running time, 8 min), but not in the last 10 s.
-   - After 2 or more of a show's last 6 samples, the median is that show's credits length.
+   - The window is the last min(5% of the running time, 150 s), but not in the last 10 s. A stop further from the end
+     is the viewer leaving early, not the credits. Samples an older build kept outside this window are ignored.
+   - After 2 or more of a show's last 6 samples, the median is that show's credits length. A learned length over
+     180 s is never used.
    - Pressing "Watch Credits" records nothing.
 4. **Estimate** (`.estimate`)
    - Episodes: 3.5% of the running time, 30–90 s. That's about 50 s for 25 min and 90 s for 45 min or more.
@@ -59,7 +64,8 @@ Uses:
 - The Next Episode card (iOS, iPad, Mac) and the next-offer actions (Apple TV) appear at `start`. Their behaviour
   after that is unchanged.
 - Watched: `Watched.threshold(duration:creditsStart:)` = min(today's threshold, creditsStart) when a server,
-  chapter or learned start is known, so stopping in a movie's 12-minute credits counts as watched.
+  chapter or learned start is known and lies at or after 80% of the running time, so stopping in a movie's 12-minute
+  credits counts as watched. An earlier found start (50–80%) may still bring the card, but never marks watched.
   `PlaybackSession` gets `creditsStart` from the player.
 
 Demo and UI tests: `-demoCreditsAt <seconds>` acts as a server marker for the demo stream.

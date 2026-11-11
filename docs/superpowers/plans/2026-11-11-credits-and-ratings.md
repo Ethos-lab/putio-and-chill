@@ -28,11 +28,15 @@ Spec: `docs/superpowers/specs/2026-11-11-credits-and-ratings-design.md`. It is b
   - never sign in to, scrape or write to IMDb;
   - "Rate on IMDb" is a plain `https://www.imdb.com/title/<tt>/` link, with no IMDb logo.
 - Plausibility for server, chapter and learned starts: between 50% of the running time and 5 s before the end.
+  Watched uses a found start only at or after 80% of the running time.
+- Chapters: "ending" and "outro" match only as the whole chapter name (optionally after "the"). An episode's unnamed
+  last chapter counts only when it lasts at most 180 s; a movie's at most min(480 s, 12%).
 - Episode estimate: `min(90, max(30, duration * 0.035))`. Movie estimate unchanged: `min(60, max(20, duration * 0.025))`.
 - Learned:
-  - samples are taken only between 10 s and min(15% of the running time, 480 s) before the end;
+  - samples are taken only between 10 s and min(5% of the running time, 150 s) before the end; older samples outside
+    that are ignored when read;
   - the store keeps the last 6 per show;
-  - the median is used from 2 samples.
+  - the median is used from 2 samples, and a learned length over 180 s is never used.
 - Ratings:
   - top-level key `ratings`, entry `{ "v": Int 1...10 or null, "at": date }`; `at` is the file's ISO 8601 date to the
     millisecond, as for `seen`, and reading also accepts milliseconds since 1970 as a number;
@@ -169,7 +173,7 @@ public enum Credits {
 - Two samples, 80 and 90 → 85.
 - Seven samples → only the last 6 count.
 - A sample 5 s before the end is ignored.
-- A sample 20 min before the end of a 45-min episode is ignored (window = min(15%, 480 s)).
+- A sample 20 min before the end of a 45-min episode is ignored (window = min(5%, 150 s)).
 - The value survives a new instance on the same store.
 
 - [ ] Write the failing tests, implement, run `swift test`, then commit "Credits: learn where each show's credits start".
