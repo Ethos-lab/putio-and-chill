@@ -416,6 +416,151 @@ import Testing
         #expect(library.exportWatchState().positions[-42] != nil)
     }
 
+    // MARK: Pruning only what's known to be gone
+
+    /// put.io's tree, plus a folder outside the library ("Downloads": not Movies or TV) with a video in it.
+    static func treeWithDownloads() -> FakePutio {
+        let putio = LibraryIndexTests.tree()
+        putio.add(PutioFile(id: 3, name: "Downloads", fileType: "FOLDER"), to: 0)
+        putio.add(PutioFile(id: 50, name: "Heat.1995.mkv", fileType: "VIDEO", size: 2_000_000_000, parentId: 3), to: 3)
+        return putio
+    }
+
+    /// Another profile's library (no put.io fallback for its positions).
+    func samsLibrary(_ putio: FakePutio, maxFolders: Int = 2000) -> LibraryIndex {
+        let library = LibraryIndex(store: LocalStore(fileURL: nil), maxFolders: maxFolders)
+        library.configure(putio: putio, catalog: LibraryIndexTests.catalog)
+        library.adoptWatchState(ProfileWatchState(), followsShared: false)
+        return library
+    }
+
+    func refresh(_ library: LibraryIndex, days: [Double]) async {
+        for day in days { await library.refresh(now: Self.t0.addingTimeInterval(day * Self.day)) }
+    }
+
+    @Test func aFilePlayedFromFilesIsNeverPruned() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        // Sam plays it from the Files tab: it's in no folder the library reads.
+        library.notePlayed(LibraryEntry(file: try await putio.file(id: 50), match: nil, folderName: "Downloads"))
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        await refresh(library, days: [1, 31, 62])
+        #expect(library.missingSince[50] == nil, "put.io still has it")
+        #expect(library.longGone(now: Self.t0.addingTimeInterval(62 * Self.day)).isEmpty)
+        #expect(library.exportWatchState().positions[50]?.seconds == 700)
+    }
+
+    @Test func theFolderCapStartsNoClock() async throws {
+        let putio = LibraryIndexTests.tree()
+        // Only the top of put.io is read: Movies (and Heat in it) is past the cap.
+        let library = samsLibrary(putio, maxFolders: 1)
+        await library.refresh(now: Self.t0)
+        #expect(!library.entries.contains { $0.id == 11 })
+        library.noteProgress(fileID: 11, seconds: 700, now: Self.t0)
+        await refresh(library, days: [1, 40])
+        #expect(library.missingSince[11] == nil)
+        #expect(library.exportWatchState().positions[11]?.seconds == 700)
+    }
+
+    @Test func aPickedFolderThatFailsStartsNoClock() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        library.scope = LibraryScope(pickedFolders: [PutioFolderRef(id: 3, path: "Downloads")])
+        await library.refresh(now: Self.t0)
+        #expect(library.entries.contains { $0.id == 50 })
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        // put.io can't list the picked folder for a while: the walk goes on without it.
+        putio.failingFolders = [3]
+        await refresh(library, days: [1, 40])
+        #expect(!library.entries.contains { $0.id == 50 })
+        #expect(library.missingSince[50] == nil)
+        #expect(library.exportWatchState().positions[50]?.seconds == 700)
+    }
+
+    @Test func aFileThatCantBeCheckedStartsNoClock() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        try await putio.deleteFiles(ids: [50])
+        putio.failingLookups = [50]
+        await refresh(library, days: [1, 40])
+        #expect(library.missingSince[50] == nil, "put.io didn't say")
+        #expect(library.exportWatchState().positions[50] != nil)
+    }
+
+    @Test func aFileDeletedFromPutioOutsideTheLibraryIsPruned() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        library.notePlayed(LibraryEntry(file: try await putio.file(id: 50), match: nil, folderName: "Downloads"))
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        library.removeFromContinueWatching(.resume(try entry(library, 50)))
+        // Deleted on put.io's site.
+        try await putio.deleteFiles(ids: [50])
+        await refresh(library, days: [1])
+        #expect(library.missingSince[50] == Self.t0.addingTimeInterval(Self.day))
+        await refresh(library, days: [32])
+        let state = library.exportWatchState()
+        #expect(state.positions[50] == nil)
+        #expect(state.hiddenCards[50] == nil)
+    }
+
+    @Test func aFileStillOnPutioLosesItsClock() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        library.notePlayed(LibraryEntry(file: try await putio.file(id: 50), match: nil, folderName: "Downloads"))
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        // Said to be deleted (then restored from put.io's trash, say): put.io has it after all.
+        await library.forget([50], now: Self.t0)
+        #expect(library.missingSince[50] == Self.t0)
+        await refresh(library, days: [1])
+        #expect(library.missingSince[50] == nil)
+        await refresh(library, days: [40])
+        #expect(library.exportWatchState().positions[50]?.seconds == 700)
+    }
+
+    @Test func putioIsAskedAboutAFewFilesAtATime() async throws {
+        let putio = LibraryIndexTests.tree()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        // Positions of 30 files put.io no longer has (from another device, from before), none of them here.
+        let ids = (0..<30).map { Int64(1000 + $0) }
+        library.noteProfileCopy(positions: Dictionary(uniqueKeysWithValues: ids.map {
+            ($0, WatchProgress(seconds: 700, at: Self.t0, source: .otherDevice))
+        }), hiddenCards: [:], now: Self.t0)
+        var asked: [[Int64]] = []
+        for hour in 0..<4 {
+            let before = putio.fileLookups.count
+            await library.refresh(now: Self.t0.addingTimeInterval(Self.day + Double(hour) * 3600))
+            asked.append(Array(putio.fileLookups[before...]))
+        }
+        #expect(asked.map(\.count) == [LibraryIndex.goneChecksPerUpdate, LibraryIndex.goneChecksPerUpdate,
+                                       30 - 2 * LibraryIndex.goneChecksPerUpdate, 0], "none twice in a day")
+        #expect(Set(asked.joined()) == Set(ids))
+        #expect(Set(library.missingSince.keys) == Set(ids))
+    }
+
+    @Test func anotherSourcesPartialReadStartsNoClock() async throws {
+        let a = FakeSource.item("a", name: "Heat.1995.mkv"), b = FakeSource.item("b", name: "Dune.Part.Two.2024.mkv")
+        let source = FakeSource(items: [a, b])
+        let library = LibraryIndex(store: LocalStore(fileURL: nil))
+        library.configure(sources: [source], putio: nil, catalog: LibraryIndexTests.catalog)
+        library.adoptWatchState(ProfileWatchState(), followsShared: false)
+        await library.refresh(now: Self.t0)
+        library.noteProgress(fileID: b.entry.id, seconds: 700, now: Self.t0)
+        // The server's read stopped at a limit: what it didn't get to may still be there.
+        source.items = [a]
+        source.partial = true
+        await refresh(library, days: [1])
+        #expect(library.missingSince[b.entry.id] == nil)
+        source.partial = false
+        await refresh(library, days: [2])
+        #expect(library.missingSince[b.entry.id] == Self.t0.addingTimeInterval(2 * Self.day), "read in full: gone")
+    }
+
     @Test func aCaptureLeavesLongGoneFilesOutOfTheProfile() async throws {
         let app = AppProfilesTests().makeApp()
         await app.startProfiles(now: ProfilesTests.now)

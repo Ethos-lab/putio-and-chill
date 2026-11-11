@@ -179,12 +179,15 @@ public struct WebDAVSource: MediaSource {
 
     /// Every video on the server (see `walk`); a walk that stops at a limit keeps what it found, and says so in the
     /// log.
-    public func library() async throws -> [SourceItem] {
+    public func library() async throws -> [SourceItem] { try await libraryRead().items }
+
+    /// `library`, in full unless the walk stopped at a limit or passed over a folder.
+    public func libraryRead() async throws -> SourceLibrary {
         let read = try await walk()
         if let limit = read.stoppedAt {
             Self.log.notice("WebDAV \(server.id, privacy: .public): read stopped at its \(limit.rawValue, privacy: .public) limit; \(read.items.count) videos kept")
         }
-        return read.items
+        return SourceLibrary(items: read.items, complete: read.complete)
     }
 
     /// Every video on the server, breadth first from the top: down to `maxDepth` folders deep, up to `maxFiles`
@@ -207,6 +210,7 @@ public struct WebDAVSource: MediaSource {
         var listings: [(depth: Int, entries: [WebDAVEntry])] = [(0, top)]
         var listed = 1
         var stoppedAt: WebDAVWalk.Limit?
+        var passedOver = 0
         while true {
             for (depth, entries) in listings {
                 let subtitles = entries.filter { !$0.isFolder && SidecarSubtitles.isSubtitle($0.name) }
@@ -229,16 +233,17 @@ public struct WebDAVSource: MediaSource {
             queue.removeFirst(batch.count)
             listed += batch.count
             guard let next = try await Self.list(batch, client: client, within: remaining) else { stoppedAt = .time; break }
-            listings = next
+            listings = next.compactMap { listing in listing.entries.map { (depth: listing.depth, entries: $0) } }
+            passedOver += next.count - listings.count
         }
-        return WebDAVWalk(items: items, stoppedAt: stoppedAt)
+        return WebDAVWalk(items: items, stoppedAt: stoppedAt, passedOver: passedOver)
     }
 
-    /// Lists the folders at once; results in the batch's order. A folder that fails comes back empty (only a
+    /// Lists the folders at once; results in the batch's order. A folder that fails comes back as nil entries (only a
     /// cancellation goes through). nil when `within` passes first.
     private static func list(_ batch: [(path: String, depth: Int)], client: WebDAVClient,
-                             within budget: Duration) async throws -> [(depth: Int, entries: [WebDAVEntry])]? {
-        try await withThrowingTaskGroup(of: [(depth: Int, entries: [WebDAVEntry])]?.self) { group in
+                             within budget: Duration) async throws -> [(depth: Int, entries: [WebDAVEntry]?)]? {
+        try await withThrowingTaskGroup(of: [(depth: Int, entries: [WebDAVEntry]?)]?.self) { group in
             group.addTask { try await list(batch, client: client) }
             group.addTask {
                 try await Task.sleep(for: budget)
@@ -249,8 +254,8 @@ public struct WebDAVSource: MediaSource {
         }
     }
 
-    private static func list(_ batch: [(path: String, depth: Int)], client: WebDAVClient) async throws -> [(depth: Int, entries: [WebDAVEntry])] {
-        try await withThrowingTaskGroup(of: (Int, [WebDAVEntry]).self) { group in
+    private static func list(_ batch: [(path: String, depth: Int)], client: WebDAVClient) async throws -> [(depth: Int, entries: [WebDAVEntry]?)] {
+        try await withThrowingTaskGroup(of: (Int, [WebDAVEntry]?).self) { group in
             for (index, folder) in batch.enumerated() {
                 group.addTask {
                     do {
@@ -258,11 +263,11 @@ public struct WebDAVSource: MediaSource {
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
-                        return (index, [])
+                        return (index, nil)
                     }
                 }
             }
-            var results = [[WebDAVEntry]](repeating: [], count: batch.count)
+            var results = [[WebDAVEntry]?](repeating: nil, count: batch.count)
             for try await (index, entries) in group { results[index] = entries }
             return zip(batch, results).map { ($0.depth, $1) }
         }
@@ -367,4 +372,9 @@ struct WebDAVWalk: Sendable {
     enum Limit: String, Sendable { case files, folders, time }
     let items: [SourceItem]
     let stoppedAt: Limit?
+    /// Folders below the top that couldn't be listed (passed over).
+    var passedOver = 0
+
+    /// Every video the server has: no limit reached, no folder passed over.
+    var complete: Bool { stoppedAt == nil && passedOver == 0 }
 }

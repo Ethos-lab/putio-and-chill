@@ -380,6 +380,24 @@ private func folderEntry(_ relativePath: String, id: String = "F1", size: Int64?
         #expect(whole.stoppedAt == nil)
         #expect(whole.items.count == 150)
         #expect(FolderSource.Limits.standard.maxVisited == FolderRules.maxVisited)
+        #expect(whole.complete)
+        #expect(!visited.complete && !timed.complete && !files.complete, "stopped at a limit: not all of it")
+    }
+
+    /// A read in full or not (`libraryRead`): a folder below the top that can't be read is passed over, and what's
+    /// in it may still be there.
+    @Test func aReadThatPassesOverAFolderIsntInFull() async throws {
+        let tree = try TempTree()
+        try tree.file("Film.mkv")
+        try tree.file("Locked/Other.mkv")
+        #expect(try await source(tree).libraryRead().complete)
+        let locked = tree.root.appending(path: "Locked", directoryHint: .isDirectory)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        let read = try await source(tree).libraryRead()
+        #expect(read.items.map(\.entry.file.name) == ["Film.mkv"])
+        #expect(!read.complete)
+        #expect(try await !source(tree, limits: .init(maxFiles: 1)).libraryRead().complete)
     }
 
     /// A folder that stopped answering holds one blocked read at most: later refreshes, plays and subtitle reads fail

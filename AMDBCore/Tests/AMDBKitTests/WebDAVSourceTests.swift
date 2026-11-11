@@ -181,6 +181,9 @@ private func davEntry(_ path: String, server: String = "D1", size: Int64? = 1000
         let tree = DAVTree(davLibrary, failing: ["/shows/": 403])
         let items = try await source(tree).library()
         #expect(items.count == 4)
+        // Passed over: what's in it may still be there.
+        #expect(try await !source(DAVTree(davLibrary, failing: ["/shows/": 403])).libraryRead().complete)
+        #expect(try await source(DAVTree(davLibrary)).libraryRead().complete)
         let denied = DAVTree(davLibrary, failing: ["/": 401])
         await #expect(throws: AppError.unauthorized(service: "webdav")) { try await source(denied).library() }
     }
@@ -217,6 +220,8 @@ private func davEntry(_ path: String, server: String = "D1", size: Int64? = 1000
         let files = try await source(DAVTree(davLibrary), limits: .init(maxFiles: 2)).walk()
         #expect(files.stoppedAt == .files)
         #expect(files.items.count == 2)
+        #expect(whole.complete)
+        #expect(!folders.complete && !timed.complete && !files.complete, "stopped at a limit: not all of it")
         #expect(WebDAVSource.Limits.standard.maxFolders == 5_000)
         #expect(WebDAVSource.defaultReachTimeout == .seconds(15))
     }

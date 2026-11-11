@@ -88,6 +88,7 @@ final class FakePutio: PutioService, @unchecked Sendable {
             listCalls += 1
             // Like put.io: a deleted folder can't be listed.
             if deletedFolders.contains(parentID) { throw AppError.http(service: "putio", status: 404) }
+            if failingFolders.contains(parentID) { throw AppError.http(service: "putio", status: 503) }
             return (PutioFileList(parent: filesByID[parentID], files: children[parentID] ?? []), parentID == 0 ? .zero : listingPause)
         }
         if pause > .zero { try await Task.sleep(for: pause) }
@@ -119,8 +120,20 @@ final class FakePutio: PutioService, @unchecked Sendable {
     /// The names inside a folder, sorted (for checking where things ended up).
     func names(in parent: Int64) -> [String] { lock.withLock { (children[parent] ?? []).map(\.name).sorted() } }
 
+    /// Folders put.io can't list right now (a server error: what's in them is still there).
+    var failingFolders: Set<Int64> = []
+    /// Files asked about one by one (`file(id:)`), in order.
+    private(set) var fileLookups: [Int64] = []
+    /// Files put.io can't be asked about right now (a server error, not a missing file).
+    var failingLookups: Set<Int64> = []
+
     func file(id: Int64) async throws -> PutioFile {
-        guard let file = lock.withLock({ filesByID[id] }) else { throw AppError.http(service: "putio", status: 404) }
+        let (file, fails) = lock.withLock { () -> (PutioFile?, Bool) in
+            fileLookups.append(id)
+            return (filesByID[id], failingLookups.contains(id))
+        }
+        if fails { throw AppError.http(service: "putio", status: 503) }
+        guard let file else { throw AppError.http(service: "putio", status: 404) }
         return file
     }
 
@@ -516,11 +529,20 @@ final class FakeSource: MediaSource, @unchecked Sendable {
                           known: known, progress: progress)
     }
 
-    func library() async throws -> [SourceItem] {
+    func library() async throws -> [SourceItem] { try await libraryRead().items }
+
+    private var storedPartial = false
+    /// Reads stop at a limit (a WebDAV or folder walk's): what's handed out may not be all there is.
+    var partial: Bool {
+        get { lock.withLock { storedPartial } }
+        set { lock.withLock { storedPartial = newValue } }
+    }
+
+    func libraryRead() async throws -> SourceLibrary {
         if let hold = lock.withLock({ storedHoldLibrary }) { await hold() }
-        let (fails, items) = lock.withLock { (storedFails, storedItems) }
+        let (fails, items, partial) = lock.withLock { (storedFails, storedItems, storedPartial) }
         if fails { throw AppError.transport("server unreachable") }
-        return items
+        return SourceLibrary(items: items, complete: !partial)
     }
 
     private var storedHoldLibrary: (@Sendable () async -> Void)?

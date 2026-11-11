@@ -154,26 +154,105 @@ extension LibraryIndex {
 
     /// How long a file is gone from the library before its position and removed card leave the profile.
     public static let forgetMissingAfter: TimeInterval = 30 * 86_400
+    /// put.io files asked about after an update, at most (`confirmGone`).
+    static let goneChecksPerUpdate = 12
 
-    /// After a read of the sources (`read`: those read in full): files that left the library (were in it, `before`,
-    /// with their source) and put.io's files the profile has a position or removed card for start being missing
-    /// (`missingSince`), once; a file in the library again isn't missing. Another source's file never seen here (a
-    /// server another device of the profile has) is never missing: this device can't tell.
-    func noteMissing(before: [Int64: SourceKey?], read: Set<SourceKey>, now: Date) {
+    /// After an update: files that left the library, or that the profile holds something of (a position, a removed
+    /// card), start being missing (`missingSince`), once, only when they're known to be gone:
+    /// - another source's video that a read of that source in full (`readInFull`: not stopped at a limit, no folder
+    ///   passed over) didn't find. One that left in a read that wasn't in full waits for the next one that is
+    ///   (`leftUnread`). Another source's file never seen here (a server another device of the profile has) is never
+    ///   missing: this device can't tell;
+    /// - put.io's files put.io said it no longer has (`goneFiles`: asked by `confirmGone` or `checkPositions`), or
+    ///   deleted here (`forget`). put.io's walk says nothing either way: it reads only the library's folders (a file
+    ///   played from Files, or moved out of them, is still there), and can stop at its folder cap or pass over a picked
+    ///   folder put.io didn't list.
+    /// A file in the library again isn't missing.
+    func noteMissing(before: [Int64: SourceKey?], readInFull: Set<SourceKey>, now: Date) {
         let present = Set(entries.map(\.id))
         var missing = missingSince.filter { !present.contains($0.key) }
         func start(_ id: Int64) { if missing[id] == nil { missing[id] = now } }
+        var unsure = leftUnread.filter { !present.contains($0.key) }
         for (id, key) in before where !present.contains(id) {
-            if let key, read.contains(key) { start(id) }
+            guard let key, key != .putio else { continue }
+            if !readInFull.contains(key) { unsure[id] = key }
         }
-        if read.contains(.putio) {
-            for id in Set(positions.keys).union(hiddenCards.keys) where SourceID.isPutio(id) && !present.contains(id) { start(id) }
+        for (id, key) in unsure where readInFull.contains(key) {
+            start(id)
+            unsure[id] = nil
         }
+        for id in Set(positions.keys).union(hiddenCards.keys) where goneFiles.contains(id) && !present.contains(id) { start(id) }
         // Remembered while the profile holds something of the file, else a while past when it would have gone.
         missing = missing.filter { id, since in
             positions[id] != nil || hiddenCards[id] != nil || now.timeIntervalSince(since) < 3 * Self.forgetMissingAfter
         }
         if missing != missingSince { missingSince = missing }
+        unsure = unsure.filter { positions[$0.key] != nil || hiddenCards[$0.key] != nil }
+        if unsure != leftUnread { leftUnread = unsure }
+    }
+
+    /// put.io files the profile holds something of (a position, a removed card) that aren't in the library: put.io is
+    /// asked about each (`file(id:)`), at most `goneChecksPerUpdate` an update and each once a day (this session),
+    /// those with no clock yet first, then those closest to being dropped. Not there (404): gone (`goneFiles`), its
+    /// clock starts. There (outside the library's folders, back from the trash): any clock stops. No answer in
+    /// `timeout`, or another error: nothing changes. Returns whether anything did.
+    func confirmGone(now: Date, timeout: Duration = positionTimeout) async -> Bool {
+        guard let putio = putioService else { return false }
+        let present = Set(entries.map(\.id))
+        let due = Set(positions.keys).union(hiddenCards.keys).filter { id in
+            guard SourceID.isPutio(id), !present.contains(id) else { return false }
+            guard let checked = goneCheckedAt[id] else { return true }
+            return abs(now.timeIntervalSince(checked)) >= 86_400
+        }
+        let asked = due.sorted { a, b in
+            switch (missingSince[a], missingSince[b]) {
+            case (nil, nil): return a < b
+            case (nil, _): return true
+            case (_, nil): return false
+            case let (x?, y?): return x != y ? x < y : a < b
+            }
+        }.prefix(Self.goneChecksPerUpdate)
+        guard !asked.isEmpty else { return false }
+        let account = generation
+        enum Answer: Sendable { case gone, there, unknown }
+        let answers = await withTaskGroup(of: (Int64, Answer).self) { group -> [Int64: Answer] in
+            for id in asked {
+                group.addTask {
+                    do {
+                        _ = try await Self.withTimeout(timeout) { try await putio.file(id: id) }
+                        return (id, .there)
+                    } catch AppError.http(_, status: 404) {
+                        return (id, .gone)
+                    } catch {
+                        return (id, .unknown)
+                    }
+                }
+            }
+            var answers: [Int64: Answer] = [:]
+            for await (id, answer) in group { answers[id] = answer }
+            return answers
+        }
+        // Signed out (or another account) meanwhile: these answers aren't about its files.
+        guard account == generation else { return false }
+        var missing = missingSince
+        var gone = goneFiles
+        for (id, answer) in answers {
+            switch answer {
+            case .gone:
+                gone.insert(id)
+                if missing[id] == nil { missing[id] = now }
+            case .there:
+                gone.remove(id)
+                missing[id] = nil
+            case .unknown:
+                continue
+            }
+            goneCheckedAt[id] = now
+        }
+        guard missing != missingSince || gone != goneFiles else { return false }
+        missingSince = missing
+        goneFiles = gone
+        return true
     }
 
     /// Files missing from the library for `forgetMissingAfter` or longer (and not back since).

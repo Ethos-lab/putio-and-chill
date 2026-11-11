@@ -172,7 +172,10 @@ public struct FolderSource: MediaSource {
     /// limit keeps what it found, and says so in the log). A walk stuck in one file past that (and `limits.grace`)
     /// isn't waited for: what it had found by then is kept. While an earlier read of this folder is stuck, this fails
     /// at once (`FolderAccessError.unreadable`) instead of starting another.
-    public func library() async throws -> [SourceItem] {
+    public func library() async throws -> [SourceItem] { try await libraryRead().items }
+
+    /// `library`, in full unless the walk stopped at a limit or passed over something it couldn't read.
+    public func libraryRead() async throws -> SourceLibrary {
         let (id, limits, locate, access, beforeEachFile) = (id, limits, locate, access, beforeEachFile)
         let progress = FolderScanProgress()
         let scanned: FolderScan
@@ -189,7 +192,7 @@ public struct FolderSource: MediaSource {
             // The overall limit passed while the walk was stuck in one file: what it found so far is kept.
             let partial = progress.scan(sourceID: id, stoppedAt: .time)
             Self.log.notice("Folder \(id, privacy: .public): read stopped waiting at its time limit; \(partial.items.count) videos kept")
-            return partial.items
+            return SourceLibrary(items: partial.items, complete: false)
         } catch let error as FolderAccessError {
             throw error
         } catch let error as AppError {
@@ -202,7 +205,7 @@ public struct FolderSource: MediaSource {
         if let limit = scanned.stoppedAt {
             Self.log.notice("Folder \(id, privacy: .public): read stopped at its \(limit.rawValue, privacy: .public) limit; \(scanned.items.count) videos kept")
         }
-        return scanned.items
+        return SourceLibrary(items: scanned.items, complete: scanned.complete)
     }
 
     /// Every video below `root` (see `walk`), without time limits.
@@ -239,7 +242,9 @@ public struct FolderSource: MediaSource {
         guard limits.maxFiles > 0,
               let walk = fileManager.enumerator(at: root, includingPropertiesForKeys: keys,
                                                 options: [.skipsHiddenFiles, .skipsPackageDescendants],
-                                                errorHandler: { _, _ in true }) else { return FolderScan(items: [], stoppedAt: nil) }
+                                                errorHandler: { _, _ in progress.passedOver(); return true }) else {
+            return FolderScan(items: [], stoppedAt: nil)
+        }
         let prefixes = rootPrefixes(root)
         var ids = Set<Int64>()
         var videoCount = 0
@@ -254,7 +259,10 @@ public struct FolderSource: MediaSource {
             guard let url = walk.nextObject() as? URL else { break }
             seen += 1
             let name = url.lastPathComponent
-            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else {
+                progress.passedOver()
+                continue
+            }
             if values.isSymbolicLink == true { continue }
             if values.isDirectory == true {
                 // A folder at enumerator level n is n folders below the top.
@@ -409,17 +417,20 @@ final class FolderScanProgress: @unchecked Sendable {
     private var videos: [(file: PutioFile, relative: String, size: Int64?)] = []
     private var subtitles: [String: [String]] = [:]
     private var reachedFlag = false
+    private var passedOverFlag = false
 
     /// The top was listed (the folder answered).
     var hasReached: Bool { lock.withLock { reachedFlag } }
     func reached() { lock.withLock { reachedFlag = true } }
+    /// Something below the top couldn't be read (a folder, a file's details): skipped.
+    func passedOver() { lock.withLock { passedOverFlag = true } }
 
     func addVideo(_ file: PutioFile, relative: String, size: Int64?) { lock.withLock { videos.append((file, relative, size)) } }
     func addSubtitle(_ relative: String, folder: String) { lock.withLock { subtitles[folder, default: []].append(relative) } }
 
     /// The videos found so far, each with the subtitle files seen next to it.
     func scan(sourceID: String, stoppedAt: FolderScan.Limit?) -> FolderScan {
-        let (videos, subtitles) = lock.withLock { (self.videos, self.subtitles) }
+        let (videos, subtitles, passedOver) = lock.withLock { (self.videos, self.subtitles, passedOverFlag) }
         let items = videos.map { video in
             let name = (video.relative as NSString).lastPathComponent
             let sidecars = (subtitles[FolderSource.folder(of: video.relative)] ?? [])
@@ -429,7 +440,7 @@ final class FolderScanProgress: @unchecked Sendable {
                                                   folderName: FolderRules.showFolderName(path: video.relative.precomposedStringWithCanonicalMapping),
                                                   source: .folder(ref)))
         }
-        return FolderScan(items: items, stoppedAt: stoppedAt)
+        return FolderScan(items: items, stoppedAt: stoppedAt, passedOver: passedOver)
     }
 }
 
@@ -438,4 +449,9 @@ struct FolderScan: Sendable {
     enum Limit: String, Sendable { case files, visited, time }
     let items: [SourceItem]
     let stoppedAt: Limit?
+    /// Something below the top couldn't be read and was skipped.
+    var passedOver = false
+
+    /// Every video the folder has: no limit reached, nothing skipped.
+    var complete: Bool { stoppedAt == nil && !passedOver }
 }
