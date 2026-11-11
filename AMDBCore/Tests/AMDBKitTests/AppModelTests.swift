@@ -35,6 +35,33 @@ final class ProviderCalls: @unchecked Sendable {
         #expect(model.isReady)
     }
 
+    /// Settings change at every tap in Settings: a library update under way goes on (no services rebuilt), and what
+    /// reads the settings follows them.
+    @Test func aSettingChangedDuringALibraryUpdateDoesntStopIt() async throws {
+        let putio = LibraryIndexTests.tree()
+        putio.listDelay = .milliseconds(150)
+        let model = makeModel([.putio: "p", .tmdb: "t"], catalog: LibraryIndexTests.catalog, putio: putio)
+        let generation = model.library.generation
+        let update = Task { await model.library.refresh() }
+        try await Task.sleep(for: .milliseconds(40))
+        var settings = model.settings
+        settings.subtitleLanguage = "en"
+        model.updateSettings(settings)
+        settings.keepOneVersion.toggle()
+        settings.makeRoom.toggle()
+        model.updateSettings(settings)
+        await update.value
+        #expect(model.library.generation == generation)
+        #expect(!model.library.entries.isEmpty, "the update wasn't thrown away")
+        #expect(model.transfers.keepOneVersion == settings.keepOneVersion)
+        #expect(model.transfers.room.isEnabled == settings.makeRoom)
+        settings.tvFolder = PutioFolderRef(id: 2, path: "Movies/Severance S02")
+        model.updateSettings(settings)
+        #expect(model.transfers.layout == FolderLayout(settings: settings))
+        #expect(model.library.scope == LibraryScope(layout: FolderLayout(settings: settings)))
+        #expect(model.settings == settings)
+    }
+
     @Test func settingTokensRebuilds() {
         let model = makeModel([:])
         model.setToken("p", for: .putio)

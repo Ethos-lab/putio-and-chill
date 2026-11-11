@@ -393,10 +393,24 @@ public final class AppModel {
         rebuild()
     }
 
+    /// Saves the settings (Settings applies each change as it's made). Services are built from the tokens, not the
+    /// settings, so nothing is rebuilt: a rebuild would stop a library update under way at every tap. What reads the
+    /// settings at build time follows them (`applySettings`); the rest reads them where it's used.
     public func updateSettings(_ newSettings: AppSettings) {
+        let old = settings
         settings = newSettings
         newSettings.save(to: userDefaults)
-        rebuild()
+        guard hasBuilt else { return rebuild() }
+        if newSettings.sources != old.sources { rebuildSearcher() }
+        applySettings()
+    }
+
+    /// The parts set from the settings: where downloads go and what the library reads, Make Room, Keep One Version.
+    private func applySettings() {
+        transfers.layout = FolderLayout(settings: settings)
+        transfers.room.isEnabled = settings.makeRoom
+        transfers.keepOneVersion = settings.keepOneVersion
+        library.scope = LibraryScope(layout: transfers.layout)
     }
 
     /// Files changed in put.io (file manager, trash, deletes): free space now, the library once the changes settle
@@ -928,10 +942,7 @@ public final class AppModel {
         if putioTokenChanged { configureProfiles(accountChanged: putioChanged) }
         configureIMDb()
         transfers.configure(putio: putio, library: library)
-        transfers.layout = FolderLayout(settings: settings)
-        transfers.room.isEnabled = settings.makeRoom
-        transfers.keepOneVersion = settings.keepOneVersion
         transfers.room.watchLog = { [weak self] in self?.watchLog.entries ?? [] }
-        library.scope = LibraryScope(layout: transfers.layout)
+        applySettings()
     }
 }
