@@ -314,6 +314,51 @@ import Testing
         #expect(library.exportWatchState().titles == [Self.episodeKey: TitleMark(watched: true, at: ProfileFile.rounded(finished))])
     }
 
+    static func logged(_ fileID: Int64, seconds: Int = 0, at: Date, watched: Bool = true) -> WatchLogEntry {
+        WatchLogEntry(fileID: fileID, name: "Severance.S02E04.mkv", tmdbID: 95396, kind: .tv, season: 2, episode: 4,
+                      title: "Severance", seconds: seconds, at: at, watched: watched)
+    }
+
+    /// The tester's case: an episode watched and deleted before marks, downloaded again since. Its old position has no
+    /// file to match, but the watch log knows the play's title.
+    @Test func marksComeFromTheWatchLog() async throws {
+        let library = library()
+        let watched = Self.t0.addingTimeInterval(0.123_4)
+        // The old copy is gone from put.io; the profile's file still has its position (equal to the log's).
+        library.goneFiles = [900]
+        let old = WatchProgress(seconds: 0, at: watched, source: .otherDevice, watchedAt: watched, finishedAt: watched)
+        library.adoptWatchState(ProfileWatchState(positions: [900: old]), followsShared: false)
+        library.noteOtherDevices([Self.logged(900, at: watched)], now: Self.t0)
+        #expect(library.exportWatchState().titles == [Self.episodeKey: TitleMark(watched: true, at: ProfileFile.rounded(watched))])
+        await library.record(file: Self.file(901), match: Self.episode)
+        #expect(library.isWatched(try entry(library, 901)), "the copy downloaded again")
+    }
+
+    @Test func aStartedPlayInTheLogMarksNothingAndAnOlderWatchedOneLosesToARewatch() async throws {
+        let library = library()
+        library.goneFiles = [900, 901]
+        library.noteOtherDevices([Self.logged(900, seconds: 600, at: Self.t0, watched: false)], now: Self.t0)
+        #expect(library.exportWatchState().titles.isEmpty, "started isn't seen")
+        library.noteProfileCopy(positions: [:], hiddenCards: [:],
+                                titles: [Self.episodeKey: TitleMark(watched: false, at: Self.t0.addingTimeInterval(Self.day))])
+        library.noteOtherDevices([Self.logged(901, at: Self.t0)], now: Self.t0)
+        #expect(library.exportWatchState().titles[Self.episodeKey]?.watched == false)
+    }
+
+    /// A play first known from another device's log, of a file this library doesn't have yet: added to the library
+    /// before its position, so the play marks its title.
+    @Test func anotherDevicesFirstPlayMarksItsTitle() async throws {
+        let library = library()
+        library.noteOtherDevices([Self.logged(902, at: Self.t0)], now: Self.t0)
+        #expect(library.entries.contains { $0.id == 902 })
+        #expect(library.exportWatchState().titles[Self.episodeKey]?.watched == true)
+        // Started again on another device, a day later, on another new copy: the title is unwatched again.
+        library.noteOtherDevices([Self.logged(903, seconds: 900, at: Self.t0.addingTimeInterval(Self.day), watched: false)],
+                                 now: Self.t0)
+        #expect(library.exportWatchState().titles[Self.episodeKey]
+            == TitleMark(watched: false, at: ProfileFile.rounded(Self.t0.addingTimeInterval(Self.day))))
+    }
+
     @Test func marksComeFromTheSavedLibraryAtLaunch() async throws {
         let cache = LibraryCache(fileURL: nil)
         let finished = Self.t0

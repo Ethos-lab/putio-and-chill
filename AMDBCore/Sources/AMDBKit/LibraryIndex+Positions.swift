@@ -110,22 +110,23 @@ extension LibraryIndex {
     /// Sets a file's position and marks its title (`TitleMarks`) when the file is a matched movie or episode: seen
     /// when it was watched to the end; started again (unwatched) on a rewatch, replacing a watched mark older than
     /// it: the file's own (it was watched, and played again past `Watched.rewatchSeconds`), or, when `play` (a play
-    /// here or on another device, dated when it happened), a play of another copy of a title seen before.
-    func setPosition(_ id: Int64, _ new: WatchProgress, play: Bool = false) {
+    /// here or on another device, dated when it happened), a play of another copy of a title seen before. `title`: what
+    /// the file is when the library doesn't have it (a watch log's play).
+    func setPosition(_ id: Int64, _ new: WatchProgress, play: Bool = false, title: LibraryMatch? = nil) {
         let old = positions[id]
         positions[id] = new
         if let finished = new.finishedAt {
             guard finished != old?.finishedAt else { return }
-            noteTitleMark(TitleMark(watched: true, at: ProfileFile.rounded(finished)), fileID: id)
+            noteTitleMark(TitleMark(watched: true, at: ProfileFile.rounded(finished)), fileID: id, title: title)
         } else if new.seconds >= Watched.rewatchSeconds, old?.isWatched == true || play {
-            noteTitleMark(TitleMark(watched: false, at: ProfileFile.rounded(new.at)), fileID: id)
+            noteTitleMark(TitleMark(watched: false, at: ProfileFile.rounded(new.at)), fileID: id, title: title)
         }
     }
 
-    /// `mark` for the title of `fileID`, when it's newer than the one there; an unwatched mark only replaces a watched
-    /// one (nothing to undo otherwise).
-    private func noteTitleMark(_ mark: TitleMark, fileID: Int64) {
-        guard let key = TitleMarks.key(entries.first(where: { $0.id == fileID })?.match) else { return }
+    /// `mark` for the title of `fileID` (the library's match, else `title`), when it's newer than the one there; an
+    /// unwatched mark only replaces a watched one (nothing to undo otherwise).
+    private func noteTitleMark(_ mark: TitleMark, fileID: Int64, title: LibraryMatch? = nil) {
+        guard let key = TitleMarks.key(entries.first(where: { $0.id == fileID })?.match ?? title) else { return }
         let current = titleMarks[key]
         guard mark.watched || current?.watched == true, (current?.at ?? .distantPast) < mark.at else { return }
         titleMarks[key] = mark
@@ -146,6 +147,18 @@ extension LibraryIndex {
                 let at = positions[entry.id]?.watchedAt ?? Date(timeIntervalSince1970: 0)
                 marks[key] = TitleMark(watched: true, at: ProfileFile.rounded(at))
             }
+        }
+        if marks != titleMarks { titleMarks = marks }
+    }
+
+    /// Marks titles seen from the watch log's plays watched to the end (each as of its play), whether or not the
+    /// library has the file now: a play of a file deleted since still says what was seen (the log keeps each play's
+    /// title). A newer mark stays.
+    func recordTitleMarks(fromLog log: [WatchLogEntry]) {
+        var marks = titleMarks
+        for item in log where item.isWatched {
+            guard let key = TitleMarks.key(item.entry.match) else { continue }
+            _ = TitleMarks.note(TitleMark(watched: true, at: ProfileFile.rounded(item.at)), for: key, in: &marks)
         }
         if marks != titleMarks { titleMarks = marks }
     }
@@ -361,21 +374,24 @@ extension LibraryIndex {
 
     /// Plays from the user's other Apple devices (`WatchLog`): newer positions win, and a file this library doesn't
     /// have shows from what the log knows about it until the next update.
-    public func noteOtherDevices(_ log: [WatchLogEntry]) {
+    public func noteOtherDevices(_ log: [WatchLogEntry], now: Date = Date()) {
         guard !log.isEmpty else { return }
         for item in log {
             let incoming = WatchProgress(seconds: item.seconds, at: item.at, source: .otherDevice, watchedAt: item.at,
                                          finishedAt: item.isWatched ? item.at : nil)
             let merged = WatchProgress.merged(positions[item.fileID], incoming)
-            if merged != positions[item.fileID] { setPosition(item.fileID, merged, play: true) }
-            if let duration = item.duration, duration > 0, durations[item.fileID] == nil { durations[item.fileID] = duration }
             // A watched episode too: its show's next one is up next. Only put.io's files: another source's item (from
-            // an older build's log) can't be played from the log, so it's never added as a card of its own.
+            // an older build's log) can't be played from the log, so it's never added as a card of its own. Added
+            // before the position is set, so the play marks its title.
             if SourceID.isPutio(item.fileID), merged.seconds >= 30 || merged.isWatched, !goneFiles.contains(item.fileID),
                !entries.contains(where: { $0.id == item.fileID }) {
                 notePlayed(item.entry)
             }
+            if merged != positions[item.fileID] { setPosition(item.fileID, merged, play: true, title: item.entry.match) }
+            if let duration = item.duration, duration > 0, durations[item.fileID] == nil { durations[item.fileID] = duration }
         }
+        // Plays from before marks, and of files gone since.
+        recordTitleMarks(fromLog: log)
         Task { await persist() }
     }
 
