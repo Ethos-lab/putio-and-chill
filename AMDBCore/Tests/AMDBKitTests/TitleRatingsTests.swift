@@ -310,6 +310,61 @@ extension AppProfilesTests {
         #expect(files.first { $0.id == sara.id }?.ratings.mapValues(\.value) == [Self.ratedMovie: 3, Self.ratedEpisode: 6])
     }
 
+    /// Falling back to the main profile's copy, or to the defaults without one: its ratings, or none; never the
+    /// profile's before.
+    @Test(arguments: [true, false])
+    func fallingBackToMainOrTheDefaultsTakesItsRatings(withMainCopy: Bool) async throws {
+        let putio = FakePutio()
+        let app = makeApp(putio)
+        await app.startProfiles(now: Self.now)
+        let main = try #require(app.profiles.active)
+        app.rate(key: Self.ratedMovie, value: 8, now: Self.now.addingTimeInterval(1))
+        let sara = sara(app)
+        await app.profiles.add(sara)
+        await app.switchProfile(to: sara.id, now: Self.now.addingTimeInterval(10))
+        app.rate(key: Self.ratedEpisode, value: 6, now: Self.now.addingTimeInterval(11))
+
+        app.resetToMainOrDefaults(withMainCopy ? app.profiles.all.first(where: \.isMain) : nil, withoutPutio: true)
+        #expect(app.ratings.mapValues(\.value) == (withMainCopy ? [Self.ratedMovie: 8] : [:]))
+        await app.profileReset?.value
+        await app.ratingsKept?.value
+        let held = await app.store.snapshot.heldRatings
+        #expect(held?.ratings == app.ratings)
+        #expect(held?.profileID == (withMainCopy ? main.id : nil))
+        if withMainCopy {
+            await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(20))
+            #expect(await mainInPutio(putio)?.ratings.mapValues(\.value) == [Self.ratedMovie: 8])
+        }
+    }
+
+    /// The profile the app holds is deleted on another device: the main profile takes over with its own ratings, and
+    /// gets none of the deleted one's.
+    @Test func aProfileDeletedElsewhereLeavesItsRatingsBehind() async throws {
+        let putio = FakePutio()
+        let here = makeApp(putio)
+        await here.startProfiles(now: Self.now)
+        let main = try #require(here.profiles.active)
+        here.rate(key: Self.ratedMovie, value: 8, now: Self.now.addingTimeInterval(1))
+        await here.ratingsSave?.value
+        let kid = Profile(name: "Kid", icon: .paw, isMain: false, settings: here.settings.personal, now: Self.now)
+        await here.profiles.add(kid)
+        await here.switchProfile(to: kid.id, now: Self.now.addingTimeInterval(2))
+        here.rate(key: Self.ratedEpisode, value: 3, now: Self.now.addingTimeInterval(3))
+        here.rate(key: Self.ratedMovie, value: 2, now: Self.now.addingTimeInterval(3))
+        await here.ratingsSave?.value
+
+        let there = makeApp(putio)
+        await there.startProfiles(now: Self.now.addingTimeInterval(5))
+        #expect(await there.deleteProfile(kid.id))
+
+        here.rate(key: "m:700", value: 7, now: Self.now.addingTimeInterval(10))
+        await here.ratingsSave?.value
+        #expect(here.appliedProfileID == main.id)
+        #expect(here.ratings.mapValues(\.value) == [Self.ratedMovie: 8])
+        await here.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(20))
+        #expect(await mainInPutio(putio)?.ratings.mapValues(\.value) == [Self.ratedMovie: 8])
+    }
+
     @Test(arguments: [true, false])
     func ratingsSurviveARelaunch(main: Bool) async throws {
         let putio = FakePutio()
