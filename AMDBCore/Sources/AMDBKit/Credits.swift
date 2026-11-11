@@ -56,7 +56,7 @@ public enum Credits {
         if let server = hints.serverStart, isPlausible(server, duration: duration) {
             return CreditsStart(seconds: server, source: .server)
         }
-        if let chapter = chapterStart(hints.chapters, duration: duration) {
+        if let chapter = chapterStart(hints.chapters, duration: duration, isEpisode: hints.isEpisode) {
             return CreditsStart(seconds: chapter, source: .chapter)
         }
         // Never more than 3 minutes (an older build learned from stops up to 8 minutes before the end).
@@ -75,8 +75,9 @@ public enum Credits {
     }
 
     /// The credits chapter: the first one named like credits (a post-credits scene comes after them), else a short
-    /// last chapter among uneven ones.
-    public static func chapterStart(_ unsorted: [ChapterMark], duration: Double) -> Double? {
+    /// last chapter among uneven ones: an episode's at most 3 minutes (a longer one is its last act), a movie's at most
+    /// min(8 minutes, 12%).
+    public static func chapterStart(_ unsorted: [ChapterMark], duration: Double, isEpisode: Bool = false) -> Double? {
         guard duration.isFinite, duration > 0 else { return nil }
         let chapters = unsorted.sorted { $0.start < $1.start }
         if let named = chapters.first(where: { isCreditsName($0.name) && isPlausible($0.start, duration: duration) }) {
@@ -84,7 +85,7 @@ public enum Credits {
         }
         guard chapters.count >= 4, let last = chapters.last,
               last.start >= duration * 0.85,
-              last.duration <= min(480, duration * 0.12),
+              last.duration <= (isEpisode ? 180 : min(480, duration * 0.12)),
               isPlausible(last.start, duration: duration) else { return nil }
         let others = chapters.dropLast().map(\.duration)
         if let low = others.min(), let high = others.max(), high - low <= 2 { return nil }

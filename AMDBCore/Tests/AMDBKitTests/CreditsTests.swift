@@ -12,6 +12,18 @@ import Testing
                ("Chapter 4", 1500, 900), ("Chapter 5", 2400, 300), ("Chapter 6", 2700, 300)])
     }
 
+    /// The same, but the last chapter lasts 2.5 minutes (an episode's credits).
+    var unevenEpisode: [ChapterMark] {
+        marks([("Chapter 1", 0, 300), ("Chapter 2", 300, 700), ("Chapter 3", 1000, 500),
+               ("Chapter 4", 1500, 900), ("Chapter 5", 2400, 450), ("Chapter 6", 2850, 150)])
+    }
+
+    /// A 42-minute episode's act breaks: the last act starts at 90% and runs 4 minutes 12 s.
+    var actBreaks: [ChapterMark] {
+        marks([("Chapter 1", 0, 500), ("Chapter 2", 500, 800), ("Chapter 3", 1300, 600),
+               ("Chapter 4", 1900, 368), ("Chapter 5", 2268, 252)])
+    }
+
     @Test func serverWinsOverChaptersAndLearned() {
         let hints = CreditsHints(serverStart: 2800, chapters: marks([("End Credits", 2700, 300)]), learnedLength: 75, isEpisode: true)
         #expect(Credits.start(duration: 3000, hints: hints) == CreditsStart(seconds: 2800, source: .server))
@@ -98,10 +110,27 @@ import Testing
     }
 
     @Test func chapterBeatsLearned() {
-        let hints = CreditsHints(serverStart: nil, chapters: uneven, learnedLength: 75, isEpisode: true)
-        #expect(Credits.start(duration: 3000, hints: hints) == CreditsStart(seconds: 2700, source: .chapter))
+        let hints = CreditsHints(serverStart: nil, chapters: unevenEpisode, learnedLength: 75, isEpisode: true)
+        #expect(Credits.start(duration: 3000, hints: hints) == CreditsStart(seconds: 2850, source: .chapter))
     }
 
+    /// An episode's unnamed last chapter counts only when it lasts at most 3 minutes: a 4-minute last act isn't the
+    /// credits. A movie's may last min(8 minutes, 12%).
+    @Test func anEpisodesLastActIsNotItsCredits() {
+        #expect(Credits.chapterStart(actBreaks, duration: 2520, isEpisode: true) == nil)
+        #expect(Credits.start(duration: 2520, hints: CreditsHints(chapters: actBreaks, isEpisode: true))?.source == .estimate)
+        #expect(Credits.chapterStart(actBreaks, duration: 2520) == 2268, "a movie's")
+        #expect(Credits.start(duration: 2520, hints: CreditsHints(chapters: actBreaks))
+            == CreditsStart(seconds: 2268, source: .chapter))
+        #expect(Credits.chapterStart(unevenEpisode, duration: 3000, isEpisode: true) == 2850)
+        #expect(Credits.chapterStart(uneven, duration: 3000, isEpisode: true) == nil, "5 minutes")
+    }
+
+    /// A chapter named like credits counts in an episode however long it is.
+    @Test func anEpisodesNamedCreditsChapterStillCounts() {
+        let named = marks([("Part 1", 0, 2268), ("End Credits", 2268, 252)])
+        #expect(Credits.chapterStart(named, duration: 2520, isEpisode: true) == 2268)
+    }
 
     @Test func estimateLengths() {
         func length(_ duration: Double, episode: Bool) -> Double {
