@@ -298,6 +298,40 @@ import Testing
         #expect(read.watch.titles.isEmpty)
     }
 
+    static func object(_ data: Data) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    /// A newer build's marks this build can't read are written back as they were, so a save here doesn't remove them.
+    @Test func marksThisBuildCantReadSurviveASave() throws {
+        var profile = ProfileFileTests.profile()
+        profile.watch.titles = ["m:603": TitleMark(watched: true, at: Self.t0)]
+        var object = try Self.object(ProfileFile.encode(profile))
+        var seen = try #require(object["seen"] as? [String: Any])
+        seen["m:604"] = ["watchedAt": "a newer kind of date"]
+        seen["e:1:1:1"] = ["rewatchedAt": "2027-01-15T08:00:00.000Z", "times": 2]
+        seen["m:605"] = ["watchedAt": "not a date either"]
+        object["seen"] = seen
+        let read = try ProfileFile.decode(JSONSerialization.data(withJSONObject: object))
+        #expect(read.watch.titles == ["m:603": TitleMark(watched: true, at: Self.t0)])
+
+        // Saved here after a change, merged with another copy on the way, and watched here (m:605: this build's own).
+        var changed = read
+        changed.watch.titles["m:700"] = TitleMark(watched: true, at: Self.t0.addingTimeInterval(60))
+        changed.watch.titles["m:605"] = TitleMark(watched: true, at: Self.t0.addingTimeInterval(90))
+        changed.updatedAt = Self.t0.addingTimeInterval(120)
+        let other = ProfileFileTests.profile()
+        let saved = Profiles.asSaved(Profile.merged(other, changed, now: Self.t0.addingTimeInterval(120)))
+        let written = try #require(try Self.object(ProfileFile.encode(saved))["seen"] as? [String: Any])
+        #expect(written["m:604"] as? [String: String] == ["watchedAt": "a newer kind of date"])
+        let rewatched = try #require(written["e:1:1:1"] as? [String: Any])
+        #expect(rewatched["rewatchedAt"] as? String == "2027-01-15T08:00:00.000Z")
+        #expect(rewatched["times"] as? Int == 2)
+        #expect(written["m:605"] as? [String: String] == ["watchedAt": ProfileFile.string(from: Self.t0.addingTimeInterval(90))])
+        #expect(written["m:603"] != nil && written["m:700"] != nil)
+        #expect(saved.watch.titles.count == 3)
+    }
+
     // MARK: Migration
 
     @Test func marksComeFromPositionsWatchedBeforeThisBuild() async throws {

@@ -161,13 +161,16 @@ public struct Profile: Codable, Sendable, Equatable, Identifiable {
     public var subtitleChoices: [Int64: SubtitleChoice]
     /// Top-level fields this build doesn't know, as JSON, written back unchanged (not part of Codable).
     public var extra: Data?
+    /// Marks of the file's `seen` this build can't read (a newer build's), as a JSON object by title key, written back
+    /// unchanged for titles this build has no mark of its own (not part of Codable).
+    public var unreadSeen: Data?
 
     public init(id: String = UUID().uuidString.lowercased(), name: String, icon: ProfileIcon, isMain: Bool,
                 settings: PersonalSettings, now: Date) {
         version = Self.version; self.id = id; self.name = name; picture = ProfilePicture(icon: icon); self.isMain = isMain
         createdAt = now; identityAt = now; updatedAt = now; self.settings = settings; settingsAt = now
         watch = ProfileWatchState(); myList = []; followed = []; imdbLink = nil; imdbLinkAt = now; recentSearches = []
-        subtitleChoices = [:]; extra = nil
+        subtitleChoices = [:]; extra = nil; unreadSeen = nil
     }
 
     /// The same content ignoring `updatedAt` (to tell whether anything changed since the last save).
