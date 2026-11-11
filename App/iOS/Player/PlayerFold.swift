@@ -29,19 +29,22 @@ enum PlayerStage: Equatable {
 
 /// The picture again, mirrored under the fold when half-folded (the effects are SwiftUI's, see the half-folded
 /// layout): a second layer on the same AVPlayer, so nothing is decoded twice. Where no AVPlayer draws the picture (the
-/// built-in player's software path), a copy of the picture's view five times a second.
+/// built-in player's software path), a copy of the picture's view five times a second while it plays (one copy, kept,
+/// while paused). It's drawn at `scale` of the picture's size (the layout blurs it, then scales it back up), so the
+/// blur works on a small image.
 struct VideoReflection: UIViewRepresentable {
     let player: AVPlayer?
     /// The picture's view, copied when there's no AVPlayer.
     let source: UIView
-    /// Where the picture sits in `source` (all of it, now that the picture's view is fitted to the picture).
-    let crop: CGRect
+    /// How big this view is next to the picture (1/4).
+    let scale: CGFloat
     let fill: Bool
+    let playing: Bool
 
     func makeUIView(context: Context) -> ReflectionSurface { ReflectionSurface() }
 
     func updateUIView(_ view: ReflectionSurface, context: Context) {
-        view.show(player: player, source: source, crop: crop, fill: fill)
+        view.show(player: player, source: source, scale: scale, fill: fill, playing: playing)
     }
 
     static func dismantleUIView(_ view: ReflectionSurface, coordinator: ()) { view.stop() }
@@ -50,8 +53,11 @@ struct VideoReflection: UIViewRepresentable {
 final class ReflectionSurface: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    /// The AVPlayer to show while on screen: the layer is attached only while this view is in a window.
+    private var player: AVPlayer?
     private weak var source: UIView?
-    private var crop: CGRect = .zero
+    private var scale: CGFloat = 1
+    private var playing = false
     private var timer: Timer?
     private var copy: UIView?
 
@@ -65,48 +71,66 @@ final class ReflectionSurface: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(player: AVPlayer?, source: UIView, crop: CGRect, fill: Bool) {
+    func show(player: AVPlayer?, source: UIView, scale: CGFloat, fill: Bool, playing: Bool) {
         let gravity: AVLayerVideoGravity = fill ? .resizeAspectFill : .resizeAspect
         if playerLayer.videoGravity != gravity { playerLayer.videoGravity = gravity }
-        if let player {
-            stopCopying()
-            if playerLayer.player !== player { playerLayer.player = player }
-        } else {
-            playerLayer.player = nil
-            self.source = source
-            self.crop = crop
-            startCopying()
-        }
+        self.player = player
+        self.source = player == nil ? source : nil
+        self.scale = scale
+        self.playing = playing
+        refresh()
     }
 
     func stop() {
-        stopCopying()
-        playerLayer.player = nil
+        player = nil
+        source = nil
+        refresh()
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { stopCopying() } else if playerLayer.player == nil, source != nil { startCopying() }
+        refresh()
+    }
+
+    /// Attaches what's wanted while on screen; detaches the layer and stops copying otherwise.
+    private func refresh() {
+        let onScreen = window != nil
+        let wanted = onScreen ? player : nil
+        if playerLayer.player !== wanted { playerLayer.player = wanted }
+        guard onScreen, player == nil, source != nil else {
+            stopCopying(removingCopy: player != nil || !onScreen || source == nil)
+            return
+        }
+        if playing {
+            startCopying()
+        } else {
+            // Paused: one copy of the picture as it is, then nothing until it plays again.
+            stopCopying(removingCopy: false)
+            if copy == nil { copyPicture() }
+        }
     }
 
     private func startCopying() {
-        guard timer == nil, window != nil else { return }
+        guard timer == nil else { return }
         copyPicture()
         timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.copyPicture() }
         }
     }
 
-    private func stopCopying() {
+    private func stopCopying(removingCopy: Bool) {
         timer?.invalidate()
         timer = nil
+        guard removingCopy else { return }
         copy?.removeFromSuperview()
         copy = nil
     }
 
     private func copyPicture() {
         guard window != nil, let source, let snapshot = source.snapshotView(afterScreenUpdates: false) else { return }
-        snapshot.frame = CGRect(x: -crop.minX, y: -crop.minY, width: source.bounds.width, height: source.bounds.height)
+        snapshot.bounds = CGRect(origin: .zero, size: source.bounds.size)
+        snapshot.transform = CGAffineTransform(scaleX: scale, y: scale)
+        snapshot.center = CGPoint(x: source.bounds.width * scale / 2, y: source.bounds.height * scale / 2)
         copy?.removeFromSuperview()
         addSubview(snapshot)
         copy = snapshot

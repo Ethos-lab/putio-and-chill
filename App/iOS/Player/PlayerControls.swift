@@ -152,6 +152,7 @@ struct PlayerControlsView: View {
             if let subtitles = chrome.subtitles {
                 SubtitleOverlayView(finder: subtitles, engine: engine, videoRect: videoRect(in: proxy.size),
                                     style: chrome.subtitleStyle, liftedBy: visible ? lift(stage) : 0)
+                    .modifier(SideColumnClearance(stage: stage, width: visible ? sideClearance(stage, proxy: proxy) : 0))
             }
             if visible {
                 Group {
@@ -257,10 +258,21 @@ struct PlayerControlsView: View {
                 circleButton("info", label: detailsLabel, size: 44) { chrome.onDetails() }
             }
             if chrome.playingFromDevice {
-                Label("On this device", systemImage: "arrow.down.circle.fill")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 12).frame(height: 32)
-                    .glassCapsule()
+                if chrome.hasHinge {
+                    // iPhone Duo: the row can be narrow (the status bar takes a corner). The title gives way first,
+                    // then the pill becomes its icon.
+                    ViewThatFits(in: .horizontal) {
+                        onDeviceLabel.fixedSize()
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                            .glassCapsule()
+                            .accessibilityLabel("On this device")
+                    }
+                    .layoutPriority(1)
+                } else {
+                    onDeviceLabel
+                }
             }
             if airPlayAndPiPHere {
                 // The built-in player can't send the picture over AirPlay (only the sound): no video devices first there.
@@ -275,6 +287,13 @@ struct PlayerControlsView: View {
                 }
             }
         }
+    }
+
+    private var onDeviceLabel: some View {
+        Label("On this device", systemImage: "arrow.down.circle.fill")
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 12).frame(height: 32)
+            .glassCapsule()
     }
 
     private var centerTransport: some View {
@@ -755,6 +774,8 @@ extension PlayerControlsView {
             }
         }
         .task {
+            // Read now (it may have changed while another layout showed), then follow it while this one shows.
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
             for await _ in NotificationCenter.default.publisher(for: Notification.Name.NSProcessInfoPowerStateDidChange)
                 .map({ _ in () }).receive(on: RunLoop.main).values {
                 lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -773,14 +794,16 @@ extension PlayerControlsView {
             Color(red: 0.02, green: 0.02, blue: 0.024)
             if foldEffects, !engine.isExternalPlayback, video.width > 0, video.height > 0 {
                 let _ = chrome.pictureVersion
-                VideoReflection(player: engine.backend.mirrorPlayer, source: engine.backend.videoView,
-                                crop: CGRect(origin: .zero, size: video.size), fill: chrome.fillsScreen)
-                    .frame(width: video.width, height: video.height)
-                    .scaleEffect(x: 1.06, y: -1.06, anchor: .top)
-                    // Flipped about its top edge: moved down by its height so it starts right under the fold.
-                    .offset(x: video.midX - width / 2, y: video.height * 1.06)
-                    .blur(radius: 14)
+                let small: CGFloat = 0.25
+                // Drawn and blurred at a quarter of the picture's size (the blur's 3.5 pt there is 14 pt once scaled
+                // back up), then flipped about its top edge and moved down by its height, so it starts right under the fold.
+                VideoReflection(player: engine.backend.mirrorPlayer, source: engine.backend.videoView, scale: small,
+                                fill: chrome.fillsScreen, playing: engine.isPlaying)
+                    .frame(width: video.width * small, height: video.height * small)
+                    .blur(radius: 14 * small)
                     .saturation(1.3)
+                    .scaleEffect(x: 1.06 / small, y: -1.06 / small, anchor: .top)
+                    .offset(x: video.midX - width / 2, y: video.height * 1.06)
                     .opacity(0.5)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .mask {
