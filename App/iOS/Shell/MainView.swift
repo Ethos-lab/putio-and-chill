@@ -14,10 +14,9 @@ struct MainView: View {
     @State private var safeInsets = EdgeInsets()
     /// iPhone Duo: how far down the status bar's column reaches on each side (the screen's top corner insets).
     @State private var statusColumn = StatusColumn()
-    /// The top tab bar's width, what its passing pills take of it, and the space it's centered in: whether the bar
-    /// reaches a pushed page's back button (`backUnderBar`).
+    /// The top tab bar's width (with whatever pills it shows) and the space it's centered in: whether the bar reaches
+    /// a pushed page's back button (`backUnderBar`).
     @State private var barWidth: CGFloat = 0
-    @State private var pillsWidth: CGFloat = 0
     @State private var barSpace: CGFloat = 0
     @State private var backUnderBar = false
     @State private var cleanupReview: [LibraryEntry]?
@@ -45,7 +44,6 @@ struct MainView: View {
             } else {
                 GlassTabBar()
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
-                    .onPreferenceChange(TransientPillsWidthKey.self) { pillsWidth = $0 }
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
                     .ignoresSafeArea(.keyboard)
@@ -216,16 +214,16 @@ struct MainView: View {
         return (railEdge, max(0, SideRail.width + 8 - strip(railEdge)))
     }
 
-    /// Where the centered top bar's leading end is (regular width, no rail), without the update and transfer pills
-    /// that come and go; nil with no top bar.
+    /// Where the centered top bar's leading end is (regular width, no rail), as wide as it is now (an update or a
+    /// transfer pill widens it); nil with no top bar.
     private var barLayout: CGFloat? {
         guard railEdge == nil, sizeClass != .compact, barWidth > 0 else { return nil }
-        return (barSpace - (barWidth - pillsWidth)) / 2
+        return (barSpace - barWidth) / 2
     }
 
-    /// In a narrow window (the open iPhone Duo held upright, a narrow iPad window) the centered top bar reaches the
-    /// back button pushed pages put at their top left: then that button moves down below the bar (the pages don't
-    /// move). On when the bar starts within 8 pt of the button's visible edge, off again only once it's 16 pt clear,
+    /// In a narrow window (the open iPhone Duo held upright, an iPad mini with an update and a transfer showing) the
+    /// centered top bar reaches the back button pushed pages put at their top left: then that button moves down below
+    /// the bar (the pages don't move). On when the bar starts within 8 pt of the button's visible edge, off again only once it's 16 pt clear,
     /// so it doesn't flip back and forth at the line.
     static func backUnderBar(_ barLeading: CGFloat?, was: Bool) -> Bool {
         guard let barLeading else { return false }
