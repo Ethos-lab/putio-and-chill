@@ -45,11 +45,13 @@ struct HomeView: View {
     }
 
     /// `sides`: how far the text and rows stay in from each side (the safe area's, when the artwork goes under it).
-    /// `fit`: the hero's height and text width on the open iPhone Duo (`HeroFit`).
+    /// `fit`: the hero's height and the text's width around an iPhone Duo's fold (`HeroFit`).
     private func content(sides: EdgeInsets, fit: HeroFit) -> some View {
         VStack(alignment: .leading, spacing: 30) {
             if let model, !model.hero.isEmpty {
                 HeroCarousel(items: model.hero, textInsets: sides, fit: fit)
+                    // A level fold: the next row starts below its strip (the stack adds 30 itself).
+                    .modifier(ExtraBottom(length: fit.clearanceBelow - 30))
             } else {
                 Color.clear.frame(height: 160)
             }
@@ -58,13 +60,14 @@ struct HomeView: View {
                     // Browsing works without an account; this is where Continue Watching will be after signing in.
                     SignInCard(title: "Play your put.io library here",
                                message: "Browse, save to My List and watch trailers now. Sign in with put.io to play the movies and shows in your account, pick up where you left off and download for offline viewing.")
+                        .capWidth(fit.textMaxWidth)
                         .padding(.horizontal, Metrics.gutter(sizeClass))
                 }
                 // iPhone Duo: Continue Watching right under the hero, where its first row shows (the mockups); the
                 // "Can't decide?" card follows it. Elsewhere the card comes first, as before.
-                if railEdge == nil { SurpriseCard() }
+                if railEdge == nil { SurpriseCard(maxWidth: fit.textMaxWidth) }
                 continueWatching
-                if railEdge != nil { SurpriseCard() }
+                if railEdge != nil { SurpriseCard(maxWidth: fit.textMaxWidth) }
                 if !app.myList.items.isEmpty {
                     CatalogRowView(row: CatalogRow(id: "mylist", title: "My List", items: app.myList.items.map(\.catalogItem))) {
                         router.openMyList()
@@ -107,6 +110,35 @@ extension View {
     /// iPhone Duo: Home's text and rows stay in the safe area while its artwork runs under the status bar's strip.
     /// Without side insets (every other device) nothing changes.
     func safeColumn(_ insets: EdgeInsets) -> some View { modifier(SafeColumn(insets: insets)) }
+
+    /// iPhone Duo: no wider than `width` (to keep text off the fold). With no cap the view is left exactly as it is: no
+    /// frame is added, since even `.frame(maxWidth: nil)` changes how a pill's label wraps.
+    func capWidth(_ width: CGFloat?) -> some View { modifier(MaxWidth(width: width)) }
+}
+
+private struct MaxWidth: ViewModifier {
+    let width: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let width {
+            content.frame(maxWidth: width, alignment: .leading)
+        } else {
+            content
+        }
+    }
+}
+
+/// Extra room under a view when `length` is positive; otherwise the view is left as it is.
+private struct ExtraBottom: ViewModifier {
+    let length: CGFloat
+
+    func body(content: Content) -> some View {
+        if length > 0 {
+            content.padding(.bottom, length)
+        } else {
+            content
+        }
+    }
 }
 
 /// Keeps a column inside the safe area's side insets even when a row is wider than the screen (the largest text
@@ -131,6 +163,8 @@ private struct SafeColumn: ViewModifier {
 /// "Can't decide?": Surprise me (something new) or Blast from the past (something watched before). The buttons sit
 /// beside the words when they fit, under them on a phone.
 private struct SurpriseCard: View {
+    /// iPhone Duo open: the card ends before the fold, so its words don't run across it (`HeroFit.textMaxWidth`).
+    var maxWidth: CGFloat?
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -155,6 +189,7 @@ private struct SurpriseCard: View {
         .padding(14)
         .glassRounded(18)
         .frame(maxWidth: 720)
+        .capWidth(maxWidth)
         .padding(.horizontal, Metrics.gutter(sizeClass))
     }
 
