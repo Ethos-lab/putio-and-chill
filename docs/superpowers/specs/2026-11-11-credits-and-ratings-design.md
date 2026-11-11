@@ -77,11 +77,15 @@ Demo and UI tests: `-demoCreditsAt <seconds>` acts as a server marker for the de
   - has Save, Not now, and on iPhone, iPad and Mac "Rate on IMDb". That saves first, then opens
     `https://www.imdb.com/title/<tt>/` for the movie or the episode. If the episode id is unknown it opens the show.
   - On Apple TV there is no browser, so there is no IMDb button.
-- Stored per profile as `ratings` at the top level of the profile file: key → `{ "v": 1…10 or null, "at": ms }`.
+- Stored per profile as `ratings` at the top level of the profile file: key → `{ "v": 1…10 or null, "at": date }`.
+  - `at` is written as the file's other dates are, as `seen` does: ISO 8601 to the millisecond
+    (`"2027-01-15T08:00:00.250Z"`). Reading also accepts a number of milliseconds since 1970.
   - Keys are the same as `seen`: `m:<tmdb>` / `e:<tmdb>:<s>:<e>`.
   - null clears a rating.
   - Lenient decoding; unreadable entries are kept and written back, as with `seen`.
   - Merge: newest `at` wins; on a tie, null wins.
+  - A rating never goes to another put.io account's profile. Unlike `seen` and My List, the device's own ratings
+    don't become a main profile's: ratings made while signed out stay on the device and show only while signed out.
 - Shown:
   - iOS title page meta line: "★ 8 Your rating" when rated, "Rate" when watched and unrated. Either opens the card.
   - Episode rows: "★ 8" before the IMDb score.

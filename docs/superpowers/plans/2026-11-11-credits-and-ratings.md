@@ -34,7 +34,8 @@ Spec: `docs/superpowers/specs/2026-11-11-credits-and-ratings-design.md`. It is b
   - the store keeps the last 6 per show;
   - the median is used from 2 samples.
 - Ratings:
-  - top-level key `ratings`, entry `{ "v": Int 1...10 or null, "at": ms }`;
+  - top-level key `ratings`, entry `{ "v": Int 1...10 or null, "at": date }`; `at` is the file's ISO 8601 date to the
+    millisecond, as for `seen`, and reading also accepts milliseconds since 1970 as a number;
   - keys from `TitleMarks.key`;
   - newest `at` wins, and null wins a tie;
   - unreadable entries are preserved, as `unreadSeen` does for `seen`.
