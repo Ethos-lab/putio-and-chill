@@ -5,6 +5,8 @@ import SwiftUI
 struct ReadyBanner: View {
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPhone Duo: the tabs are in a side rail, so there's no top bar to clear.
+    @Environment(\.sideRailEdge) private var railEdge
 
     var body: some View {
         if let banner = router.banner {
@@ -49,7 +51,8 @@ struct ReadyBanner: View {
             .glassRounded(20)
             .frame(maxWidth: 520)
             .padding(.horizontal, 16)
-            .padding(.top, sizeClass == .compact ? 8 : 72)
+            // Below the top bar where there is one (regular width without a side rail).
+            .padding(.top, sizeClass != .compact && railEdge == nil ? 72 : 8)
             .transition(.move(edge: .top).combined(with: .opacity))
             .task(id: banner.id) {
                 try? await Task.sleep(for: .seconds(8))
