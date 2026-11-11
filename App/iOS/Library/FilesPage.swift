@@ -10,6 +10,8 @@ struct FilesPage: View {
     @Environment(Router.self) private var router
     @Environment(OfflineDownloader.self) private var downloader
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPhone Duo: the tabs are in a side rail, so there's no bottom bar to keep clear of.
+    @Environment(\.sideRailEdge) private var railEdge
     @Environment(\.openURL) private var openURL
     @AppStorage("filesSort") private var sortRaw = FileSort.name.rawValue
     @State private var model: FileBrowserModel?
@@ -57,7 +59,7 @@ struct FilesPage: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
                 if selecting { selectionBar }
-                Color.clear.frame(height: sizeClass == .compact ? Metrics.tabBarInset(sizeClass) : 8)
+                Color.clear.frame(height: sizeClass == .compact && railEdge == nil ? Metrics.tabBarInset(sizeClass) : 8)
             }
         }
         .refreshable {
@@ -590,6 +592,8 @@ struct TrashPage: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPhone Duo: the tabs are in a side rail, so there's no bottom bar to keep clear of.
+    @Environment(\.sideRailEdge) private var railEdge
     @State private var model: TrashModel?
     @State private var confirmEmpty = false
     @State private var forever: Set<Int64>?
@@ -660,7 +664,7 @@ struct TrashPage: View {
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .topLeading) { BackButton() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Color.clear.frame(height: sizeClass == .compact ? Metrics.tabBarInset(sizeClass) : 8)
+            Color.clear.frame(height: sizeClass == .compact && railEdge == nil ? Metrics.tabBarInset(sizeClass) : 8)
         }
         .refreshable { await model?.load() }
         .task {

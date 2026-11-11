@@ -99,8 +99,7 @@ private struct HeroPage: View {
                 .padding(.top, 4)
             }
             .padding(.horizontal, Metrics.gutter(sizeClass))
-            .padding(.leading, textInsets.leading)
-            .padding(.trailing, textInsets.trailing)
+            .modifier(SafeTextColumn(insets: textInsets))
             .padding(.bottom, 44)
         }
         .task(id: item.id) {
@@ -122,6 +121,24 @@ private struct HeroPage: View {
                 if app.canGet { Label("Get & Watch", systemImage: "play.fill") } else { Label("More Info", systemImage: "info.circle") }
             }
             .buttonStyle(.primaryPill)
+        }
+    }
+}
+
+/// iPhone Duo: the hero's text stays in the safe area while its artwork runs under the status bar's strip, even when
+/// a line is wider than the screen (the largest text sizes): it's cut at the safe area's edge, not drawn under the
+/// time. Without side insets (every other device) nothing changes.
+private struct SafeTextColumn: ViewModifier {
+    let insets: EdgeInsets
+
+    func body(content: Content) -> some View {
+        if insets == EdgeInsets() {
+            content
+        } else {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
+                .padding(insets)
         }
     }
 }

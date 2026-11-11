@@ -31,6 +31,11 @@ final class PlayerViewController: UIViewController, @MainActor AVPictureInPictur
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // The allowed orientations follow the size classes (`landscapeOnly`), which change when an iPhone Duo is
+        // folded or unfolded mid-video: ask again then.
+        registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { (controller: PlayerViewController, _: UITraitCollection) in
+            controller.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
         view.backgroundColor = .black
         videoContainer.frame = view.bounds
         videoContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]

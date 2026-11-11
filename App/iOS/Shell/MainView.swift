@@ -211,6 +211,8 @@ struct MainView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .leading ? .bottomLeading : .bottomTrailing)
             // Into the strip: the overlay itself stays within the safe area.
             .padding(edge == .leading ? .leading : .trailing, -strip(edge))
+            // Never up into the status bar: the rail gets only the height below it (and fits itself to that).
+            .padding(.top, SideRail.statusBarClearance)
             .padding(.bottom, 4)
             .ignoresSafeArea(.keyboard)
     }
@@ -390,10 +392,7 @@ private struct TabStack: View {
                 .safeAreaInset(edge: sizeClass == .compact ? .bottom : .top, spacing: 0) {
                     Color.clear.frame(height: railClearance == nil ? Metrics.tabBarInset(sizeClass) : 0)
                 }
-                // iPhone Duo: clear of the side rail instead (nothing when it fits in the status bar's strip).
-                .safeAreaInset(edge: railClearance?.edge ?? .trailing, spacing: 0) {
-                    Color.clear.frame(width: railClearance?.width ?? 0)
-                }
+                .modifier(RailClearanceInset(clearance: railClearance))
                 .navigationDestination(for: Route.self) { route in
                     switch route {
                     case let .title(item): TitleView(item: item)
@@ -427,6 +426,20 @@ private struct TabStack: View {
         case .search: SearchView()
         case .upcoming: ComingUpView()
         case .library: LibraryView()
+        }
+    }
+}
+
+/// iPhone Duo: tab content keeps clear of the side rail where it reaches past the status bar's strip (nothing when it
+/// fits in the strip). Other devices don't get the modifier at all.
+private struct RailClearanceInset: ViewModifier {
+    let clearance: (edge: HorizontalEdge, width: CGFloat)?
+
+    func body(content: Content) -> some View {
+        if let clearance {
+            content.safeAreaInset(edge: clearance.edge, spacing: 0) { Color.clear.frame(width: clearance.width) }
+        } else {
+            content
         }
     }
 }

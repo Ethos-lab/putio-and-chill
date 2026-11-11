@@ -54,7 +54,7 @@ struct LibraryUpdatePill: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if app.library.isRefreshing, !app.library.entries.isEmpty {
+        if app.library.isRefreshing || DemoMode.showsLibraryUpdate, !app.library.entries.isEmpty {
             Button { router.tab = .library } label: {
                 // Spins for as long as the update runs. A keyframe loop, not a state flip in onAppear: that flip lands
                 // in the pill's own insertion transaction and SwiftUI drops it, so the icon sat still.
@@ -92,6 +92,8 @@ struct TransferPill: View {
                 layout {
                     ProgressRing(progress: Double(percent) / 100, lineWidth: 2.5).frame(width: 16, height: 16)
                     Text("\(percent)%").font(.caption.monospacedDigit().weight(.semibold))
+                        // The side rail's column has a fixed width.
+                        .dynamicTypeSize(vertical ? ...DynamicTypeSize.large : ...DynamicTypeSize.accessibility5)
                 }
                 .padding(.horizontal, vertical ? 6 : 10).padding(.vertical, 8)
                 .frame(minWidth: vertical ? 44 : nil, minHeight: vertical ? 44 : nil)

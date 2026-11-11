@@ -44,10 +44,15 @@ private struct VerticalBarEdgeReader: ViewModifier {
 /// iPhone Duo: the tab bar as a glass rail down the side the system puts its bars on, in the strip under the status
 /// bar. Top to bottom: the profile, the tabs (the same ones the bottom or top bar shows at this width), the library
 /// update and transfers while they run, and Settings. It sits at the bottom of the strip, like the system's own
-/// vertical bars (Photos), so it never meets the time and the other status icons at the top.
+/// vertical bars (Photos), and never grows past the height it's given (MainView keeps the status bar out of it): when
+/// everything doesn't fit, the tabs lose their labels, then the two status pills share one slot, then the tabs scroll.
 struct SideRail: View {
     /// The rail's width (its buttons plus the padding around them).
     static let width: CGFloat = buttonWidth + padding * 2
+    /// How far from the top of the strip the rail may reach: below the status bar's time and icons. The system doesn't
+    /// report where they end (iOS 27.2: the status bar frame is 2 pt tall, no occlusion regions, no top safe-area inset),
+    /// so this is measured: they end at about 98 pt open and 157 pt closed (where the outer camera sits above them).
+    static let statusBarClearance: CGFloat = 164
     private static let buttonWidth: CGFloat = 56
     private static let padding: CGFloat = 5
 
@@ -56,17 +61,44 @@ struct SideRail: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// Browse reopens Movies or TV, whichever was used last (as on the iPhone's bar).
     @State private var lastBrowse: AppTab = .movies
-    @Namespace private var selection
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            column(labels: true, onePill: false)
+            column(labels: false, onePill: false)
+            column(labels: false, onePill: true)
+            column(labels: false, onePill: true, scrolls: true)
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, Self.padding)
+        .glassCapsule()
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        .animation(.snappy, value: router.tab)
+        .animation(.snappy, value: app.library.isRefreshing)
+        .onChange(of: router.tab, initial: true) { _, tab in if tab == .movies || tab == .tv { lastBrowse = tab } }
+    }
+
+    private func column(labels: Bool, onePill: Bool, scrolls: Bool = false) -> some View {
         VStack(spacing: 2) {
             if app.profiles.isEnabled, app.profiles.active != nil {
                 ProfileButton()
                 RailDivider()
             }
-            tabs
-            LibraryUpdatePill(vertical: true)
-            TransferPill(vertical: true)
+            if scrolls {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 2) { tabs(labels: labels) }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            } else {
+                tabs(labels: labels)
+            }
+            if onePill, hasTransfers {
+                // One slot: the transfers (the library update shows again once they're done).
+                TransferPill(vertical: true)
+            } else {
+                LibraryUpdatePill(vertical: true)
+                TransferPill(vertical: true)
+            }
             RailDivider()
             Button { router.showSettings = true } label: {
                 Image(systemName: "gearshape.fill").font(.system(size: 17, weight: .semibold))
@@ -76,23 +108,20 @@ struct SideRail: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
+            .accessibilityShowsLargeContentViewer()
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, Self.padding)
-        .glassCapsule()
-        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: router.tab)
-        .animation(.snappy, value: app.library.isRefreshing)
-        .onChange(of: router.tab, initial: true) { _, tab in if tab == .movies || tab == .tv { lastBrowse = tab } }
     }
+
+    private var hasTransfers: Bool { app.transfers.tracked.contains { !$0.notified } }
 
     /// Compact width (closed): the iPhone bar's five tabs, Movies and TV sharing Browse. Wider (open): every tab, as
     /// on the iPad's bar.
-    @ViewBuilder private var tabs: some View {
+    @ViewBuilder private func tabs(labels: Bool) -> some View {
         if sizeClass == .compact {
             ForEach(PhoneTabBar.Item.allCases, id: \.self) { item in
                 let selected = item.contains(router.tab)
-                tab(item.title, short: item == .upcoming ? "Coming" : item.title, symbol: item.symbol, selected: selected) {
+                tab(item.title, short: item == .upcoming ? "Coming" : item.title, symbol: item.symbol, labels: labels,
+                    selected: selected) {
                     if selected { router.popToRoot(router.tab); return }
                     router.tab = switch item {
                     case .home: .home
@@ -106,32 +135,35 @@ struct SideRail: View {
         } else {
             ForEach(AppTab.allCases) { tab in
                 let selected = router.tab == tab
-                self.tab(tab.title, short: tab == .upcoming ? "Coming" : tab.title, symbol: tab.symbol, selected: selected) {
+                self.tab(tab.title, short: tab == .upcoming ? "Coming" : tab.title, symbol: tab.symbol, labels: labels,
+                         selected: selected) {
                     if selected { router.popToRoot(tab) } else { router.tab = tab }
                 }
             }
         }
     }
 
-    private func tab(_ title: String, short: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func tab(_ title: String, short: String, symbol: String, labels: Bool, selected: Bool,
+                     action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).frame(height: 22)
-                Text(short).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                if labels {
+                    Text(short).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                }
             }
             .foregroundStyle(selected ? .white : .white.opacity(0.62))
-            .frame(width: Self.buttonWidth, height: 52)
+            .frame(width: Self.buttonWidth, height: labels ? 52 : 44)
             .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.16))
-                        .matchedGeometryEffect(id: "selection", in: selection)
-                }
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(selected ? 0.16 : 0))
             }
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        // The labels don't grow with the text size (the rail has a fixed width): hold to see them large.
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
     }
 }
 
