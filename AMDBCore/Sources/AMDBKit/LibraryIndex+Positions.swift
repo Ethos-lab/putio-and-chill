@@ -128,7 +128,7 @@ extension LibraryIndex {
     private func noteTitleMark(_ mark: TitleMark, fileID: Int64, title: LibraryMatch? = nil) {
         guard let key = TitleMarks.key(entries.first(where: { $0.id == fileID })?.match ?? title) else { return }
         let current = titleMarks[key]
-        guard mark.watched || current?.watched == true, (current?.at ?? .distantPast) < mark.at else { return }
+        guard mark.watched || current?.watched == true, TitleMarks.wins(mark, over: current) else { return }
         titleMarks[key] = mark
     }
 
@@ -142,7 +142,7 @@ extension LibraryIndex {
             guard let key = TitleMarks.key(entry.match) else { continue }
             if let finished = positions[entry.id]?.finishedAt {
                 let mark = TitleMark(watched: true, at: ProfileFile.rounded(finished))
-                if (marks[key]?.at ?? .distantPast) < mark.at { marks[key] = mark }
+                _ = TitleMarks.note(mark, for: key, in: &marks)
             } else if marks[key] == nil, isFileWatched(entry) {
                 let at = positions[entry.id]?.watchedAt ?? Date(timeIntervalSince1970: 0)
                 marks[key] = TitleMark(watched: true, at: ProfileFile.rounded(at))
@@ -409,7 +409,7 @@ extension LibraryIndex {
             if merged != positions[id] { setPosition(id, merged) }
         }
         for (id, mark) in cards where hiddenCards[id] != mark && !gone.contains(id) { hiddenCards[id] = mark }
-        let marks = titleMarks.merging(titles) { mine, theirs in theirs.at > mine.at ? theirs : mine }
+        let marks = titleMarks.merging(titles, uniquingKeysWith: TitleMarks.newer)
         if marks != titleMarks { titleMarks = marks }
         if !incoming.isEmpty || !cards.isEmpty || !titles.isEmpty { Task { await persist() } }
     }

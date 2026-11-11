@@ -91,7 +91,7 @@ Shared by everyone (unchanged, on the device or in the account):
 - Merge (local copy with put.io's file, and with this device's changes since): per item, newest wins. Positions by
   their date; list entries (My List, followed shows) by when they were added or removed. Removals are kept as dated
   tombstones (pruned after 90 days) so a removed title doesn't come back from an older copy. Title marks: per title, newest
-  wins; unwatched marks pruned after 90 days, watched ones kept. Personal settings: the
+  wins (the same millisecond: unwatched wins, in every merge); unwatched marks pruned after 90 days, watched ones kept. Personal settings: the
   whole settings block, newest wins.
 - A profile deleted on another device disappears at the next read; if it was active here, the picker shows.
 - put.io unreachable: keep working on the local copy, retry the write later.

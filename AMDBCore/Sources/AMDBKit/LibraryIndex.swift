@@ -391,7 +391,7 @@ public final class LibraryIndex {
         if readsWatchState {
             for (id, saved) in snapshot.allPositions { positions[id] = WatchProgress.merged(saved, positions[id] ?? saved) }
             for (id, mark) in snapshot.hiddenCards ?? [:] where hiddenCards[id] == nil { hiddenCards[id] = mark }
-            let marks = titleMarks.merging(snapshot.titleMarks ?? [:]) { mine, saved in saved.at > mine.at ? saved : mine }
+            let marks = titleMarks.merging(snapshot.titleMarks ?? [:], uniquingKeysWith: TitleMarks.newer)
             if marks != titleMarks { titleMarks = marks }
         }
         for (id, since) in snapshot.missingSince ?? [:] where (missingSince[id] ?? .distantFuture) > since { missingSince[id] = since }

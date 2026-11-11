@@ -254,6 +254,44 @@ import Testing
         #expect(TitleMarks.merged(b, a, now: Self.t0) == merged)
     }
 
+    /// Two marks of a title from the same millisecond: unwatched wins, whichever copy comes first and wherever they
+    /// meet (two profile copies, a copy from another device, the saved library, a play here), so copies converge.
+    @Test func aTieGoesToUnwatchedEverywhere() async throws {
+        let watched = TitleMark(watched: true, at: Self.t0), unwatched = TitleMark(watched: false, at: Self.t0)
+        #expect(TitleMarks.merged(["m:1": watched], ["m:1": unwatched], now: Self.t0) == ["m:1": unwatched])
+        #expect(TitleMarks.merged(["m:1": unwatched], ["m:1": watched], now: Self.t0) == ["m:1": unwatched])
+        var a = ProfileFileTests.profile(), b = a
+        a.watch.titles = ["m:1": watched]
+        b.watch.titles = ["m:1": unwatched]
+        #expect(Profile.merged(a, b, now: Self.t0).watch.titles == ["m:1": unwatched])
+        #expect(Profile.merged(b, a, now: Self.t0).watch.titles == ["m:1": unwatched])
+
+        let library = library()
+        await library.record(file: Self.file(12), match: Self.episode)
+        library.noteProfileCopy(positions: [:], hiddenCards: [:], titles: [Self.episodeKey: watched])
+        library.noteProfileCopy(positions: [:], hiddenCards: [:], titles: [Self.episodeKey: unwatched])
+        #expect(library.exportWatchState().titles[Self.episodeKey] == unwatched, "another device's copy")
+        library.noteProfileCopy(positions: [:], hiddenCards: [:], titles: [Self.episodeKey: watched])
+        #expect(library.exportWatchState().titles[Self.episodeKey] == unwatched)
+
+        // A play here started again in the same millisecond the title was marked watched.
+        let other = self.library()
+        await other.record(file: Self.file(12), match: Self.episode)
+        other.noteProfileCopy(positions: [:], hiddenCards: [:], titles: [Self.episodeKey: watched])
+        other.noteProgress(fileID: 12, seconds: 900, now: Self.t0)
+        #expect(other.exportWatchState().titles[Self.episodeKey] == unwatched, "a play here")
+
+        // The saved library and what's in memory.
+        let cache = LibraryCache(fileURL: nil)
+        await cache.save(LibrarySnapshot(entries: [LibraryEntry(file: Self.file(12), match: Self.episode, folderName: nil)],
+                                         updatedAt: Self.t0, titleMarks: [Self.episodeKey: unwatched]))
+        let launched = LibraryIndex(store: LocalStore(fileURL: nil), cache: cache)
+        launched.configure(putio: FakePutio(), catalog: nil)
+        launched.noteProfileCopy(positions: [:], hiddenCards: [:], titles: [Self.episodeKey: watched])
+        await launched.loadCached()
+        #expect(launched.exportWatchState().titles[Self.episodeKey] == unwatched, "the saved library")
+    }
+
     @Test func oldUnwatchedMarksAreDroppedButWatchedOnesStay() {
         let old = Self.t0.addingTimeInterval(-100 * Self.day)
         let marks: [String: TitleMark] = ["m:1": TitleMark(watched: false, at: old), "m:2": TitleMark(watched: true, at: old),
