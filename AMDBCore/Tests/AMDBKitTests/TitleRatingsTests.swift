@@ -124,6 +124,44 @@ struct TitleRatingsTests {
         #expect(saved.ratings.count == 3)
     }
 
+    /// Builds 53 and 54 keep `ratings` as an unknown field and can write an old copy of it back (with a newer position,
+    /// say): the newest-wins merge here keeps every newer rating and clear, and that build's change.
+    @Test func anOlderBuildWritingBackOldRatingsLosesNone() throws {
+        let day: TimeInterval = 86_400
+        var mine = ProfileFileTests.profile()
+        mine.ratings = [Self.movie: TitleRating(value: 6, at: Self.t0), Self.episode: TitleRating(value: 9, at: Self.t0),
+                        "m:604": TitleRating(value: 3, at: Self.t0)]
+        mine.updatedAt = Self.t0
+        let first = try ProfileFile.encode(mine)
+        // This device then: the movie rated again, the episode's rating cleared, another movie rated.
+        mine.ratings[Self.movie] = TitleRating(value: 8, at: Self.t0.addingTimeInterval(day))
+        mine.ratings[Self.episode] = TitleRating(value: nil, at: Self.t0.addingTimeInterval(day))
+        mine.ratings["m:605"] = TitleRating(value: 10, at: Self.t0.addingTimeInterval(day))
+        mine.updatedAt = Self.t0.addingTimeInterval(day)
+        // The older build read the first file, kept "ratings" as it was, and saved later with a new position.
+        var old = try Self.object(first)
+        var watch = try #require(old["watch"] as? [String: Any])
+        var positions = watch["positions"] as? [String: Any] ?? [:]
+        positions["42"] = ["seconds": 600, "at": ProfileFile.string(from: Self.t0.addingTimeInterval(2 * day)),
+                           "source": "device", "pending": false]
+        watch["positions"] = positions
+        old["watch"] = watch
+        old["updatedAt"] = ProfileFile.string(from: Self.t0.addingTimeInterval(2 * day))
+        let theirs = try ProfileFile.decode(JSONSerialization.data(withJSONObject: old))
+        #expect(theirs.ratings[Self.movie]?.value == 6, "the old rating")
+        for merged in [Profile.merged(mine, theirs, now: Self.t0.addingTimeInterval(2 * day)),
+                       Profile.merged(theirs, mine, now: Self.t0.addingTimeInterval(2 * day))] {
+            let saved = Profiles.asSaved(merged)
+            #expect(saved.ratings == mine.ratings)
+            #expect(saved.ratings[Self.episode] == TitleRating(value: nil, at: Self.t0.addingTimeInterval(day)), "the clear stays")
+            #expect(saved.watch.positions[42]?.seconds == 600, "that build's change is kept too")
+            #expect(!saved.sameContent(as: theirs), "sent back to put.io")
+            let written = try #require(try Self.object(ProfileFile.encode(saved))["ratings"] as? [String: [String: Any]])
+            #expect(written[Self.episode]?["v"] is NSNull)
+            #expect(written[Self.movie]?["v"] as? Int == 8)
+        }
+    }
+
     @Test func aBrokenRatingsFieldCostsNothingElse() throws {
         var profile = ProfileFileTests.profile()
         profile.watch.titles = [Self.movie: TitleMark(watched: true, at: Self.t0)]
