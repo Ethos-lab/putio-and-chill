@@ -58,6 +58,16 @@ import Testing
         #expect(Credits.chapterStart(marks([("Part 1", 0, 1650), ("A Happy Ending", 1650, 1350)]), duration: 3000) == nil)
     }
 
+    /// Credits words inside other words never match.
+    @Test func creditsWordsInsideOtherWordsDoNotMatch() {
+        for name in ["Trending", "Spending", "Pending", "Discredits", "Outrospective", "Accredits"] {
+            #expect(!Credits.isCreditsName(name), "\(name)")
+        }
+        for name in ["End Credits", "Credits", "Closing Credits", "End Titles", "Credits (continued)"] {
+            #expect(Credits.isCreditsName(name), "\(name)")
+        }
+    }
+
     @Test func openingCreditsNeverMatch() {
         #expect(Credits.chapterStart(marks([("Opening Credits", 1800, 100), ("Scene", 1900, 1100)]), duration: 3000) == nil)
         #expect(Credits.chapterStart(marks([("Intro Credits", 1600, 100)]), duration: 3000) == nil)

@@ -169,6 +169,15 @@ import Testing
         #expect(resolve(tracker(isEpisode: false)) == CreditsStart(seconds: 2540, source: .estimate))
     }
 
+    /// Only a found start (server, chapter, learned) is the watched point the players hand the session; the estimate
+    /// never is.
+    @Test func anEstimateGivesNoWatchedPoint() {
+        #expect(resolve(tracker())?.watchedFrom == nil)
+        #expect(resolve(tracker(isEpisode: false))?.watchedFrom == nil)
+        #expect(resolve(tracker(learned: 75))?.watchedFrom == 2525)
+        #expect(resolve(tracker(demoStart: 2560))?.watchedFrom == 2560)
+    }
+
     @Test func theStartIsWorkedOutOnceUntilSomethingChanges() async {
         let source = MarkerSource()
         let tracker = tracker(source: source)
