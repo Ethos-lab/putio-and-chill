@@ -8,7 +8,7 @@ Next Episode comes at the right time
 
 Rate what you watched
 • When you finish a movie or an episode and close the player, the app asks "How was it?" with 1 to 10. Once per title; "Not now" is fine.
-• Each profile has its own ratings, saved with the profile. You see yours on the title's page and on episode rows ("★ 8").
+• Each profile has its own ratings, saved with the profile. You see yours on the title's page and on episode rows (a star and your number).
 • On iPhone, iPad and Mac, "Rate on IMDb" opens the title on IMDb so you can rate it there too. The app never signs in to IMDb or rates for you.
 • Tap your rating on a movie's page to change or remove it.
 • Don't want to be asked? Settings → "Ask for a rating after watching".
