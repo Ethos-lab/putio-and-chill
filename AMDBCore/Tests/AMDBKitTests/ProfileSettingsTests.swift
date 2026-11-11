@@ -69,3 +69,36 @@ extension AppProfilesTests {
         #expect(inPutio.settings.subtitleLanguage == "en")
     }
 }
+
+extension AppProfilesTests {
+    /// Another profile's IMDb link is its own through the 30-second check, coming back, a relaunch and another device
+    /// (tester report on build 53: the link is per profile in the model; the fix made it findable in Settings).
+    @Test func anotherProfilesIMDbLinkSurvivesASaveARelaunchAndAnotherDevice() async throws {
+        let putio = FakePutio()
+        let defaults = testDefaults()
+        let directory = ProfilesTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let app = makeApp(putio, tokens: [.putio: "p", .tmdb: "t", .imdb: Self.mainLink], defaults: defaults, directory: directory)
+        await app.startProfiles(now: Self.now)
+        let sara = self.sara(app)
+        await app.profiles.add(sara)
+        await app.switchProfile(to: sara.id)
+        #expect(await app.connectIMDb(Self.saraLink) == nil)
+        await app.saveActiveProfileIfChanged(now: Date().addingTimeInterval(30), throttled: true)
+        #expect(app.imdbLink == Self.saraLink, "30 s")
+        await app.refreshProfiles(force: true, now: Date().addingTimeInterval(40))
+        #expect(app.imdbLink == Self.saraLink, "refresh")
+        #expect(app.imdbWatchlist.isConnected)
+        let relaunched = makeApp(putio, tokens: [.putio: "p", .tmdb: "t", .imdb: Self.mainLink], defaults: defaults, directory: directory)
+        #expect(relaunched.imdbLink == Self.saraLink, "at launch")
+        #expect(relaunched.imdbWatchlist.isConnected, "at launch")
+        await relaunched.startProfiles(now: Date().addingTimeInterval(100))
+        #expect(relaunched.imdbLink == Self.saraLink, "after start")
+        #expect(relaunched.imdbWatchlist.isConnected, "after start")
+        let other = makeApp(putio, tokens: [.putio: "p", .tmdb: "t", .imdb: Self.mainLink])
+        await other.startProfiles(now: Date().addingTimeInterval(200))
+        await other.switchProfile(to: sara.id)
+        #expect(other.imdbLink == Self.saraLink, "another device")
+        #expect(other.imdbWatchlist.isConnected, "another device")
+    }
+}

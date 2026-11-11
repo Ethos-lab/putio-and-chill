@@ -99,7 +99,7 @@ Everything Putio & Chill does, by area. Unless noted, a feature works on iPhone,
 
 ## IMDb Watchlist
 
-- Settings → Connected Services → IMDb: paste your IMDb profile or watchlist link (the watchlist must be public).
+- Settings → IMDb (each profile its own): paste your IMDb profile or watchlist link (the watchlist must be public).
 - Your watchlist shows as a row on Home (iPhone, iPad and Apple TV) and as a full page with Movies / Shows filters;
   every title opens its page with Get & Watch. Read-only; refreshed every 15 minutes or on pull to refresh.
 

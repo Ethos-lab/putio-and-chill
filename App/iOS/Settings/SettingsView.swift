@@ -125,6 +125,10 @@ struct SettingsView: View {
                     link("Subtitles", "captions.bubble.fill", .orange, value: subtitlesSummary) { subtitlesPage }
                     link("Notifications", "bell.badge.fill", .red,
                          value: draft.episodeAlerts ? "\(app.episodeAlerts.followed.count) shows" : "Off") { notificationsPage }
+                    // The profile's own (each profile connects its watchlist), so here rather than among the shared
+                    // services: a profile without one finds where to connect it.
+                    link("IMDb", "bookmark.fill", .yellow, value: imdbSummary) { Form { imdbSection } }
+                        .accessibilityIdentifier("settings-imdb")
                 }
                 // Search sources live in put.io; Smart Get only when there's something to get with.
                 if app.putio != nil {
@@ -302,8 +306,14 @@ struct SettingsView: View {
     }
 
     private var servicesSummary: String {
-        let count = [app.catalog != nil, app.hasRatings, app.hasSubtitleSearch, app.imdbWatchlist.isConnected].filter { $0 }.count
+        let count = [app.catalog != nil, app.hasRatings, app.hasSubtitleSearch].filter { $0 }.count
         return "\(count) connected"
+    }
+
+    private var imdbSummary: String {
+        guard app.imdbWatchlist.isConnected else { return "Not connected" }
+        let count = app.imdbWatchlist.items.count
+        return app.imdbWatchlist.items.isEmpty && app.imdbWatchlist.isLoading ? "Connected" : "\(count) title\(count == 1 ? "" : "s")"
     }
 
     private var versionLine: String {
@@ -641,7 +651,8 @@ struct SettingsView: View {
         } header: {
             Text("IMDb")
         } footer: {
-            Text("Your IMDb watchlist shows on Home (here and on Apple TV). Paste the link to your IMDb watchlist or profile (IMDb app: Watchlist → Share → Copy link). It must be public: on imdb.com open your Watchlist → Edit → Privacy → Public. Your public ratings and check-ins tell Surprise me what you've watched, and Blast from the past picks from them. The app only reads.")
+            Text((app.profiles.isEnabled ? "Each profile connects its own IMDb. " : "")
+                 + "Your IMDb watchlist shows on Home (here and on Apple TV). Paste the link to your IMDb watchlist or profile (IMDb app: Watchlist → Share → Copy link). It must be public: on imdb.com open your Watchlist → Edit → Privacy → Public. Your public ratings and check-ins tell Surprise me what you've watched, and Blast from the past picks from them. The app only reads.")
         }
     }
 
@@ -693,7 +704,6 @@ struct SettingsView: View {
             } footer: {
                 Text("Extra ratings come from MDBList with your own free MDBList key: IMDb, Rotten Tomatoes, Metacritic and Letterboxd scores on title pages.")
             }
-            imdbSection
         }
     }
 }

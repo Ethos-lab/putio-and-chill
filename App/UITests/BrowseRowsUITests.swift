@@ -49,7 +49,10 @@ final class BrowseRowsUITests: XCTestCase {
         app.launchArguments = ["-demo", "-demoScreen", "settings"]
         app.launch()
         let sources = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sources'")).firstMatch
-        XCTAssertTrue(sources.waitForExistence(timeout: 20))
+        // Below the profile's own rows (Playback … IMDb): scrolled to on smaller screens.
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Playback'")).firstMatch.waitForExistence(timeout: 20))
+        for _ in 0..<3 where !(sources.exists && sources.isHittable) { app.swipeUp() }
+        XCTAssertTrue(sources.waitForExistence(timeout: 5))
         XCTAssertTrue(sources.label.contains("3 on"), sources.label)
         sources.tap()
         XCTAssertTrue(app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Sample Source A'")).firstMatch.waitForExistence(timeout: 5))
@@ -61,7 +64,7 @@ final class BrowseRowsUITests: XCTestCase {
         for _ in 0..<4 where !(services.exists && services.isHittable) { app.swipeUp() }
         XCTAssertTrue(services.waitForExistence(timeout: 5))
         services.tap()
-        XCTAssertTrue(app.textFields["IMDb profile or watchlist link"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["MDBList"].firstMatch.waitForExistence(timeout: 5))
         for _ in 0..<3 { app.swipeUp() }
         XCTAssertTrue(noLabel(app, containing: "chill"))
         shot("services")

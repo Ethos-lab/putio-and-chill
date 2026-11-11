@@ -202,7 +202,7 @@ struct TVIMDbConnect: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Text("Paste your IMDb watchlist link. Select the field and your iPhone offers its keyboard, or connect it on your iPhone or iPad (Settings → Connected Services → IMDb) and it appears here.")
+            Text("Paste your IMDb watchlist link. Select the field and your iPhone offers its keyboard, or connect it on your iPhone or iPad (Settings → IMDb, as the same profile) and it appears here.")
                 .font(.system(size: 26)).foregroundStyle(TVMetrics.secondaryText).frame(maxWidth: 1200, alignment: .leading)
             HStack(spacing: 24) {
                 TextField("imdb.com/user/…/watchlist", text: $link)

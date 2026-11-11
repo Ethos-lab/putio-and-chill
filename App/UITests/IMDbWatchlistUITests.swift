@@ -15,15 +15,15 @@ final class IMDbWatchlistUITests: XCTestCase {
         }
     }
 
-    /// Settings → Connected Services: a private watchlist explains itself; a public one connects and shows on Home.
+    /// Settings → IMDb: a private watchlist explains itself; a public one connects and shows on Home.
     func testConnectIMDbWatchlist() {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-demoScreen", "settings"]
         app.launch()
-        let services = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Connected Services'")).firstMatch
-        for _ in 0..<4 where !(services.exists && services.isHittable) { app.swipeUp() }
-        XCTAssertTrue(services.waitForExistence(timeout: 20))
-        services.tap()
+        let imdb = app.descendants(matching: .any).matching(identifier: "settings-imdb").firstMatch
+        for _ in 0..<4 where !(imdb.exists && imdb.isHittable) { app.swipeUp() }
+        XCTAssertTrue(imdb.waitForExistence(timeout: 20))
+        imdb.tap()
         let field = app.textFields["IMDb profile or watchlist link"]
         for _ in 0..<4 where !(field.exists && field.isHittable) { app.swipeUp() }
         XCTAssertTrue(field.waitForExistence(timeout: 5))
