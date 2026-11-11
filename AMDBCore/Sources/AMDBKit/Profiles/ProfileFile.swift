@@ -13,9 +13,16 @@ public enum ProfileFile {
         let data = try encoder.encode(profile)
         let unknown = try fields(profile.extra)
         let unknownSettings = try fields(profile.settings.extra)
-        guard !unknown.isEmpty || !unknownSettings.isEmpty,
+        let unreadSeen = try fields(profile.unreadSeen)
+        guard !unknown.isEmpty || !unknownSettings.isEmpty || !unreadSeen.isEmpty,
               var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
         for (key, value) in unknown where object[key] == nil { object[key] = value }
+        if !unreadSeen.isEmpty {
+            // This build's own mark of a title replaces one it couldn't read.
+            var seen = object[Profile.CodingKeys.seen.stringValue] as? [String: Any] ?? [:]
+            for (key, value) in unreadSeen where seen[key] == nil { seen[key] = value }
+            object[Profile.CodingKeys.seen.stringValue] = seen
+        }
         if !unknownSettings.isEmpty, var settings = object["settings"] as? [String: Any] {
             for (key, value) in unknownSettings where settings[key] == nil { settings[key] = value }
             object["settings"] = settings
@@ -32,7 +39,19 @@ public enum ProfileFile {
         if let settings = object["settings"] as? [String: Any] {
             profile.settings.extra = try unknownFields(of: settings, known: PersonalSettings.CodingKeys.allCases.map(\.stringValue))
         }
+        if let seen = object[Profile.CodingKeys.seen.stringValue] as? [String: Any] {
+            let unread = seen.filter { profile.watch.titles[$0.key] == nil }
+            profile.unreadSeen = unread.isEmpty ? nil : try JSONSerialization.data(withJSONObject: unread, options: options)
+        }
         return profile
+    }
+
+    /// Two JSON objects of fields as one (`a`'s value for a key both have); nil when there are none.
+    static func union(_ a: Data?, _ b: Data?) -> Data? {
+        guard let b else { return a }
+        guard let a else { return b }
+        guard let x = try? fields(a), let y = try? fields(b) else { return a }
+        return try? JSONSerialization.data(withJSONObject: x.merging(y) { kept, _ in kept }, options: options)
     }
 
     /// The keys of `object` this build doesn't know, as a JSON object (nil: none).
@@ -175,7 +194,8 @@ extension Profile {
         settings = try c.decode(PersonalSettings.self, forKey: .settings)
         settingsAt = try c.decode(Date.self, forKey: .settingsAt)
         watch = try c.decodeIfPresent(ProfileWatchState.self, forKey: .watch) ?? ProfileWatchState()
-        // A mark this build can't read (a newer build's) is skipped, not the whole profile.
+        // A mark this build can't read (a newer build's) is skipped, not the whole profile (`ProfileFile` keeps it as
+        // it was, in `unreadSeen`).
         let seen = (try? c.decodeIfPresent([String: LenientMark].self, forKey: .seen)).flatMap { $0 } ?? [:]
         watch.titles = seen.compactMapValues(\.mark)
         myList = try c.decodeIfPresent([MyListChange].self, forKey: .myList) ?? []
@@ -185,6 +205,7 @@ extension Profile {
         recentSearches = try c.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
         subtitleChoices = try c.decode(fileIDs: SubtitleChoice.self, forKey: .subtitleChoices)
         extra = nil
+        unreadSeen = nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -200,6 +221,7 @@ extension Profile {
         try c.encode(settings, forKey: .settings)
         try c.encode(settingsAt, forKey: .settingsAt)
         try c.encode(watch, forKey: .watch)
+        // (Marks this build couldn't read are added by `ProfileFile.encode`.)
         if !watch.titles.isEmpty { try c.encode(watch.titles, forKey: .seen) }
         try c.encode(myList, forKey: .myList)
         try c.encode(followed, forKey: .followed)
@@ -234,6 +256,7 @@ extension Profile {
         m.recentSearches = newer.recentSearches
         m.subtitleChoices = newer.subtitleChoices.merging(older.subtitleChoices) { kept, _ in kept }
         m.extra = newer.extra ?? older.extra
+        m.unreadSeen = ProfileFile.union(newer.unreadSeen, older.unreadSeen)
         return m
     }
 

@@ -254,6 +254,44 @@ import Testing
         #expect(TitleMarks.merged(b, a, now: Self.t0) == merged)
     }
 
+    /// Two marks of a title from the same millisecond: unwatched wins, whichever copy comes first and wherever they
+    /// meet (two profile copies, a copy from another device, the saved library, a play here), so copies converge.
+    @Test func aTieGoesToUnwatchedEverywhere() async throws {
+        let watched = TitleMark(watched: true, at: Self.t0), unwatched = TitleMark(watched: false, at: Self.t0)
+        #expect(TitleMarks.merged(["m:1": watched], ["m:1": unwatched], now: Self.t0) == ["m:1": unwatched])
+        #expect(TitleMarks.merged(["m:1": unwatched], ["m:1": watched], now: Self.t0) == ["m:1": unwatched])
+        var a = ProfileFileTests.profile(), b = a
+        a.watch.titles = ["m:1": watched]
+        b.watch.titles = ["m:1": unwatched]
+        #expect(Profile.merged(a, b, now: Self.t0).watch.titles == ["m:1": unwatched])
+        #expect(Profile.merged(b, a, now: Self.t0).watch.titles == ["m:1": unwatched])
+
+        let library = library()
+        await library.record(file: Self.file(12), match: Self.episode)
+        library.noteProfileCopy(positions: [:], hiddenCards: [:], titles: [Self.episodeKey: watched])
+        library.noteProfileCopy(positions: [:], hiddenCards: [:], titles: [Self.episodeKey: unwatched])
+        #expect(library.exportWatchState().titles[Self.episodeKey] == unwatched, "another device's copy")
+        library.noteProfileCopy(positions: [:], hiddenCards: [:], titles: [Self.episodeKey: watched])
+        #expect(library.exportWatchState().titles[Self.episodeKey] == unwatched)
+
+        // A play here started again in the same millisecond the title was marked watched.
+        let other = self.library()
+        await other.record(file: Self.file(12), match: Self.episode)
+        other.noteProfileCopy(positions: [:], hiddenCards: [:], titles: [Self.episodeKey: watched])
+        other.noteProgress(fileID: 12, seconds: 900, now: Self.t0)
+        #expect(other.exportWatchState().titles[Self.episodeKey] == unwatched, "a play here")
+
+        // The saved library and what's in memory.
+        let cache = LibraryCache(fileURL: nil)
+        await cache.save(LibrarySnapshot(entries: [LibraryEntry(file: Self.file(12), match: Self.episode, folderName: nil)],
+                                         updatedAt: Self.t0, titleMarks: [Self.episodeKey: unwatched]))
+        let launched = LibraryIndex(store: LocalStore(fileURL: nil), cache: cache)
+        launched.configure(putio: FakePutio(), catalog: nil)
+        launched.noteProfileCopy(positions: [:], hiddenCards: [:], titles: [Self.episodeKey: watched])
+        await launched.loadCached()
+        #expect(launched.exportWatchState().titles[Self.episodeKey] == unwatched, "the saved library")
+    }
+
     @Test func oldUnwatchedMarksAreDroppedButWatchedOnesStay() {
         let old = Self.t0.addingTimeInterval(-100 * Self.day)
         let marks: [String: TitleMark] = ["m:1": TitleMark(watched: false, at: old), "m:2": TitleMark(watched: true, at: old),
@@ -298,6 +336,71 @@ import Testing
         #expect(read.watch.titles.isEmpty)
     }
 
+    static func object(_ data: Data) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    /// A newer build's marks this build can't read are written back as they were, so a save here doesn't remove them.
+    @Test func marksThisBuildCantReadSurviveASave() throws {
+        var profile = ProfileFileTests.profile()
+        profile.watch.titles = ["m:603": TitleMark(watched: true, at: Self.t0)]
+        var object = try Self.object(ProfileFile.encode(profile))
+        var seen = try #require(object["seen"] as? [String: Any])
+        seen["m:604"] = ["watchedAt": "a newer kind of date"]
+        seen["e:1:1:1"] = ["rewatchedAt": "2027-01-15T08:00:00.000Z", "times": 2]
+        seen["m:605"] = ["watchedAt": "not a date either"]
+        object["seen"] = seen
+        let read = try ProfileFile.decode(JSONSerialization.data(withJSONObject: object))
+        #expect(read.watch.titles == ["m:603": TitleMark(watched: true, at: Self.t0)])
+
+        // Saved here after a change, merged with another copy on the way, and watched here (m:605: this build's own).
+        var changed = read
+        changed.watch.titles["m:700"] = TitleMark(watched: true, at: Self.t0.addingTimeInterval(60))
+        changed.watch.titles["m:605"] = TitleMark(watched: true, at: Self.t0.addingTimeInterval(90))
+        changed.updatedAt = Self.t0.addingTimeInterval(120)
+        let other = ProfileFileTests.profile()
+        let saved = Profiles.asSaved(Profile.merged(other, changed, now: Self.t0.addingTimeInterval(120)))
+        let written = try #require(try Self.object(ProfileFile.encode(saved))["seen"] as? [String: Any])
+        #expect(written["m:604"] as? [String: String] == ["watchedAt": "a newer kind of date"])
+        let rewatched = try #require(written["e:1:1:1"] as? [String: Any])
+        #expect(rewatched["rewatchedAt"] as? String == "2027-01-15T08:00:00.000Z")
+        #expect(rewatched["times"] as? Int == 2)
+        #expect(written["m:605"] as? [String: String] == ["watchedAt": ProfileFile.string(from: Self.t0.addingTimeInterval(90))])
+        #expect(written["m:603"] != nil && written["m:700"] != nil)
+        #expect(saved.watch.titles.count == 3)
+    }
+
+    /// Build 53 keeps `seen` as an unknown field and can write an old copy of it back (with newer positions, say):
+    /// the newest-wins merge here keeps every newer mark.
+    @Test func build53WritingBackAnOldSeenLosesNoMark() throws {
+        var mine = ProfileFileTests.profile()
+        mine.watch.titles = [Self.episodeKey: TitleMark(watched: true, at: Self.t0), "m:603": TitleMark(watched: true, at: Self.t0)]
+        mine.updatedAt = Self.t0
+        let first = try ProfileFile.encode(mine)
+        // This device then: the episode started again, another movie seen.
+        mine.watch.titles[Self.episodeKey] = TitleMark(watched: false, at: Self.t0.addingTimeInterval(Self.day))
+        mine.watch.titles["m:604"] = TitleMark(watched: true, at: Self.t0.addingTimeInterval(Self.day))
+        mine.updatedAt = Self.t0.addingTimeInterval(Self.day)
+        // Build 53 read the first file, kept "seen" as it was, and saved later with a new position.
+        var old = try Self.object(first)
+        var watch = try #require(old["watch"] as? [String: Any])
+        var positions = watch["positions"] as? [String: Any] ?? [:]
+        positions["42"] = ["seconds": 600, "at": ProfileFile.string(from: Self.t0.addingTimeInterval(2 * Self.day)),
+                           "source": "device", "pending": false]
+        watch["positions"] = positions
+        old["watch"] = watch
+        old["updatedAt"] = ProfileFile.string(from: Self.t0.addingTimeInterval(2 * Self.day))
+        let theirs = try ProfileFile.decode(JSONSerialization.data(withJSONObject: old))
+        #expect(theirs.watch.titles[Self.episodeKey]?.watched == true, "the old mark")
+        for merged in [Profile.merged(mine, theirs, now: Self.t0.addingTimeInterval(2 * Self.day)),
+                       Profile.merged(theirs, mine, now: Self.t0.addingTimeInterval(2 * Self.day))] {
+            let saved = Profiles.asSaved(merged)
+            #expect(saved.watch.titles == mine.watch.titles)
+            #expect(saved.watch.positions[42]?.seconds == 600, "build 53's change is kept too")
+            #expect(!saved.sameContent(as: theirs), "sent back to put.io")
+        }
+    }
+
     // MARK: Migration
 
     @Test func marksComeFromPositionsWatchedBeforeThisBuild() async throws {
@@ -312,6 +415,51 @@ import Testing
             99: WatchProgress(seconds: 0, at: finished, source: .otherDevice, finishedAt: finished),
         ]), followsShared: false)
         #expect(library.exportWatchState().titles == [Self.episodeKey: TitleMark(watched: true, at: ProfileFile.rounded(finished))])
+    }
+
+    static func logged(_ fileID: Int64, seconds: Int = 0, at: Date, watched: Bool = true) -> WatchLogEntry {
+        WatchLogEntry(fileID: fileID, name: "Severance.S02E04.mkv", tmdbID: 95396, kind: .tv, season: 2, episode: 4,
+                      title: "Severance", seconds: seconds, at: at, watched: watched)
+    }
+
+    /// The tester's case: an episode watched and deleted before marks, downloaded again since. Its old position has no
+    /// file to match, but the watch log knows the play's title.
+    @Test func marksComeFromTheWatchLog() async throws {
+        let library = library()
+        let watched = Self.t0.addingTimeInterval(0.123_4)
+        // The old copy is gone from put.io; the profile's file still has its position (equal to the log's).
+        library.goneFiles = [900]
+        let old = WatchProgress(seconds: 0, at: watched, source: .otherDevice, watchedAt: watched, finishedAt: watched)
+        library.adoptWatchState(ProfileWatchState(positions: [900: old]), followsShared: false)
+        library.noteOtherDevices([Self.logged(900, at: watched)], now: Self.t0)
+        #expect(library.exportWatchState().titles == [Self.episodeKey: TitleMark(watched: true, at: ProfileFile.rounded(watched))])
+        await library.record(file: Self.file(901), match: Self.episode)
+        #expect(library.isWatched(try entry(library, 901)), "the copy downloaded again")
+    }
+
+    @Test func aStartedPlayInTheLogMarksNothingAndAnOlderWatchedOneLosesToARewatch() async throws {
+        let library = library()
+        library.goneFiles = [900, 901]
+        library.noteOtherDevices([Self.logged(900, seconds: 600, at: Self.t0, watched: false)], now: Self.t0)
+        #expect(library.exportWatchState().titles.isEmpty, "started isn't seen")
+        library.noteProfileCopy(positions: [:], hiddenCards: [:],
+                                titles: [Self.episodeKey: TitleMark(watched: false, at: Self.t0.addingTimeInterval(Self.day))])
+        library.noteOtherDevices([Self.logged(901, at: Self.t0)], now: Self.t0)
+        #expect(library.exportWatchState().titles[Self.episodeKey]?.watched == false)
+    }
+
+    /// A play first known from another device's log, of a file this library doesn't have yet: added to the library
+    /// before its position, so the play marks its title.
+    @Test func anotherDevicesFirstPlayMarksItsTitle() async throws {
+        let library = library()
+        library.noteOtherDevices([Self.logged(902, at: Self.t0)], now: Self.t0)
+        #expect(library.entries.contains { $0.id == 902 })
+        #expect(library.exportWatchState().titles[Self.episodeKey]?.watched == true)
+        // Started again on another device, a day later, on another new copy: the title is unwatched again.
+        library.noteOtherDevices([Self.logged(903, seconds: 900, at: Self.t0.addingTimeInterval(Self.day), watched: false)],
+                                 now: Self.t0)
+        #expect(library.exportWatchState().titles[Self.episodeKey]
+            == TitleMark(watched: false, at: ProfileFile.rounded(Self.t0.addingTimeInterval(Self.day))))
     }
 
     @Test func marksComeFromTheSavedLibraryAtLaunch() async throws {
@@ -414,6 +562,182 @@ import Testing
         await library.refresh(now: Self.t0.addingTimeInterval(60 * Self.day))
         #expect(library.missingSince[-42] == nil)
         #expect(library.exportWatchState().positions[-42] != nil)
+    }
+
+    // MARK: Pruning only what's known to be gone
+
+    /// put.io's tree, plus a folder outside the library ("Downloads": not Movies or TV) with a video in it.
+    static func treeWithDownloads() -> FakePutio {
+        let putio = LibraryIndexTests.tree()
+        putio.add(PutioFile(id: 3, name: "Downloads", fileType: "FOLDER"), to: 0)
+        putio.add(PutioFile(id: 50, name: "Heat.1995.mkv", fileType: "VIDEO", size: 2_000_000_000, parentId: 3), to: 3)
+        return putio
+    }
+
+    /// Another profile's library (no put.io fallback for its positions).
+    func samsLibrary(_ putio: FakePutio, maxFolders: Int = 2000) -> LibraryIndex {
+        let library = LibraryIndex(store: LocalStore(fileURL: nil), maxFolders: maxFolders)
+        library.configure(putio: putio, catalog: LibraryIndexTests.catalog)
+        library.adoptWatchState(ProfileWatchState(), followsShared: false)
+        return library
+    }
+
+    func refresh(_ library: LibraryIndex, days: [Double]) async {
+        for day in days { await library.refresh(now: Self.t0.addingTimeInterval(day * Self.day)) }
+    }
+
+    @Test func aFilePlayedFromFilesIsNeverPruned() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        // Sam plays it from the Files tab: it's in no folder the library reads.
+        library.notePlayed(LibraryEntry(file: try await putio.file(id: 50), match: nil, folderName: "Downloads"))
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        await refresh(library, days: [1, 31, 62])
+        #expect(library.missingSince[50] == nil, "put.io still has it")
+        #expect(library.longGone(now: Self.t0.addingTimeInterval(62 * Self.day)).isEmpty)
+        #expect(library.exportWatchState().positions[50]?.seconds == 700)
+    }
+
+    @Test func theFolderCapStartsNoClock() async throws {
+        let putio = LibraryIndexTests.tree()
+        // Only the top of put.io is read: Movies (and Heat in it) is past the cap.
+        let library = samsLibrary(putio, maxFolders: 1)
+        await library.refresh(now: Self.t0)
+        #expect(!library.entries.contains { $0.id == 11 })
+        library.noteProgress(fileID: 11, seconds: 700, now: Self.t0)
+        await refresh(library, days: [1, 40])
+        #expect(library.missingSince[11] == nil)
+        #expect(library.exportWatchState().positions[11]?.seconds == 700)
+    }
+
+    @Test func aPickedFolderThatFailsStartsNoClock() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        library.scope = LibraryScope(pickedFolders: [PutioFolderRef(id: 3, path: "Downloads")])
+        await library.refresh(now: Self.t0)
+        #expect(library.entries.contains { $0.id == 50 })
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        // put.io can't list the picked folder for a while: the walk goes on without it.
+        putio.failingFolders = [3]
+        await refresh(library, days: [1, 40])
+        #expect(!library.entries.contains { $0.id == 50 })
+        #expect(library.missingSince[50] == nil)
+        #expect(library.exportWatchState().positions[50]?.seconds == 700)
+    }
+
+    @Test func aFileThatCantBeCheckedStartsNoClock() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        try await putio.deleteFiles(ids: [50])
+        putio.failingLookups = [50]
+        await refresh(library, days: [1, 40])
+        #expect(library.missingSince[50] == nil, "put.io didn't say")
+        #expect(library.exportWatchState().positions[50] != nil)
+    }
+
+    @Test func aFileDeletedFromPutioOutsideTheLibraryIsPruned() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        library.notePlayed(LibraryEntry(file: try await putio.file(id: 50), match: nil, folderName: "Downloads"))
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        library.removeFromContinueWatching(.resume(try entry(library, 50)))
+        // Deleted on put.io's site.
+        try await putio.deleteFiles(ids: [50])
+        await refresh(library, days: [1])
+        #expect(library.missingSince[50] == Self.t0.addingTimeInterval(Self.day))
+        await refresh(library, days: [32])
+        let state = library.exportWatchState()
+        #expect(state.positions[50] == nil)
+        #expect(state.hiddenCards[50] == nil)
+    }
+
+    /// The watch log keeps its last 40 plays: one of a file long gone doesn't bring its position back (to be dropped
+    /// again at the next update).
+    @Test func aLongGoneFileDoesntComeBackFromTheWatchLog() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        try await putio.deleteFiles(ids: [50])
+        await refresh(library, days: [1, 32])
+        #expect(library.exportWatchState().positions[50] == nil)
+        let play = WatchLogEntry(fileID: 50, name: "Heat.1995.mkv", tmdbID: 949, kind: .movie, title: "Heat", seconds: 700,
+                                 at: Self.t0)
+        library.noteOtherDevices([play], now: Self.t0.addingTimeInterval(33 * Self.day))
+        #expect(library.exportWatchState().positions[50] == nil)
+        #expect(!library.entries.contains { $0.id == 50 })
+    }
+
+    @Test func aFileStillOnPutioLosesItsClock() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        library.notePlayed(LibraryEntry(file: try await putio.file(id: 50), match: nil, folderName: "Downloads"))
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        // Said to be deleted (then restored from put.io's trash, say): put.io has it after all.
+        await library.forget([50], now: Self.t0)
+        #expect(library.missingSince[50] == Self.t0)
+        await refresh(library, days: [1])
+        #expect(library.missingSince[50] == nil)
+        await refresh(library, days: [40])
+        #expect(library.exportWatchState().positions[50]?.seconds == 700)
+    }
+
+    @Test func putioIsAskedAboutAFewFilesAtATime() async throws {
+        let putio = LibraryIndexTests.tree()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        // Positions of 30 files put.io no longer has (from another device, from before), none of them here.
+        let ids = (0..<30).map { Int64(1000 + $0) }
+        library.noteProfileCopy(positions: Dictionary(uniqueKeysWithValues: ids.map {
+            ($0, WatchProgress(seconds: 700, at: Self.t0, source: .otherDevice))
+        }), hiddenCards: [:], now: Self.t0)
+        var asked: [[Int64]] = []
+        for hour in 0..<4 {
+            let before = putio.fileLookups.count
+            await library.refresh(now: Self.t0.addingTimeInterval(Self.day + Double(hour) * 3600))
+            asked.append(Array(putio.fileLookups[before...]))
+        }
+        #expect(asked.map(\.count) == [LibraryIndex.goneChecksPerUpdate, LibraryIndex.goneChecksPerUpdate,
+                                       30 - 2 * LibraryIndex.goneChecksPerUpdate, 0], "none twice in a day")
+        #expect(Set(asked.joined()) == Set(ids))
+        #expect(Set(library.missingSince.keys) == Set(ids))
+    }
+
+    @Test func anotherSourcesPartialReadStartsNoClock() async throws {
+        let a = FakeSource.item("a", name: "Heat.1995.mkv"), b = FakeSource.item("b", name: "Dune.Part.Two.2024.mkv")
+        let source = FakeSource(items: [a, b])
+        let library = LibraryIndex(store: LocalStore(fileURL: nil))
+        library.configure(sources: [source], putio: nil, catalog: LibraryIndexTests.catalog)
+        library.adoptWatchState(ProfileWatchState(), followsShared: false)
+        await library.refresh(now: Self.t0)
+        library.noteProgress(fileID: b.entry.id, seconds: 700, now: Self.t0)
+        // The server's read stopped at a limit: what it didn't get to may still be there.
+        source.items = [a]
+        source.partial = true
+        await refresh(library, days: [1])
+        #expect(library.missingSince[b.entry.id] == nil)
+        source.partial = false
+        await refresh(library, days: [2])
+        #expect(library.missingSince[b.entry.id] == Self.t0.addingTimeInterval(2 * Self.day), "read in full: gone")
+    }
+
+    @Test func anotherSourcesFullReadStartsTheClockAtOnce() async throws {
+        let a = FakeSource.item("a", name: "Heat.1995.mkv"), b = FakeSource.item("b", name: "Dune.Part.Two.2024.mkv")
+        let source = FakeSource(items: [a, b])
+        let library = LibraryIndex(store: LocalStore(fileURL: nil))
+        library.configure(sources: [source], putio: nil, catalog: LibraryIndexTests.catalog)
+        library.adoptWatchState(ProfileWatchState(), followsShared: false)
+        await library.refresh(now: Self.t0)
+        library.noteProgress(fileID: b.entry.id, seconds: 700, now: Self.t0)
+        // Deleted on the server; every read from here on is complete.
+        source.items = [a]
+        await refresh(library, days: [1, 2])
+        #expect(library.missingSince[b.entry.id] == Self.t0.addingTimeInterval(Self.day), "gone in the first full read")
     }
 
     @Test func aCaptureLeavesLongGoneFilesOutOfTheProfile() async throws {

@@ -110,24 +110,25 @@ extension LibraryIndex {
     /// Sets a file's position and marks its title (`TitleMarks`) when the file is a matched movie or episode: seen
     /// when it was watched to the end; started again (unwatched) on a rewatch, replacing a watched mark older than
     /// it: the file's own (it was watched, and played again past `Watched.rewatchSeconds`), or, when `play` (a play
-    /// here or on another device, dated when it happened), a play of another copy of a title seen before.
-    func setPosition(_ id: Int64, _ new: WatchProgress, play: Bool = false) {
+    /// here or on another device, dated when it happened), a play of another copy of a title seen before. `title`: what
+    /// the file is when the library doesn't have it (a watch log's play).
+    func setPosition(_ id: Int64, _ new: WatchProgress, play: Bool = false, title: LibraryMatch? = nil) {
         let old = positions[id]
         positions[id] = new
         if let finished = new.finishedAt {
             guard finished != old?.finishedAt else { return }
-            noteTitleMark(TitleMark(watched: true, at: ProfileFile.rounded(finished)), fileID: id)
+            noteTitleMark(TitleMark(watched: true, at: ProfileFile.rounded(finished)), fileID: id, title: title)
         } else if new.seconds >= Watched.rewatchSeconds, old?.isWatched == true || play {
-            noteTitleMark(TitleMark(watched: false, at: ProfileFile.rounded(new.at)), fileID: id)
+            noteTitleMark(TitleMark(watched: false, at: ProfileFile.rounded(new.at)), fileID: id, title: title)
         }
     }
 
-    /// `mark` for the title of `fileID`, when it's newer than the one there; an unwatched mark only replaces a watched
-    /// one (nothing to undo otherwise).
-    private func noteTitleMark(_ mark: TitleMark, fileID: Int64) {
-        guard let key = TitleMarks.key(entries.first(where: { $0.id == fileID })?.match) else { return }
+    /// `mark` for the title of `fileID` (the library's match, else `title`), when it's newer than the one there; an
+    /// unwatched mark only replaces a watched one (nothing to undo otherwise).
+    private func noteTitleMark(_ mark: TitleMark, fileID: Int64, title: LibraryMatch? = nil) {
+        guard let key = TitleMarks.key(entries.first(where: { $0.id == fileID })?.match ?? title) else { return }
         let current = titleMarks[key]
-        guard mark.watched || current?.watched == true, (current?.at ?? .distantPast) < mark.at else { return }
+        guard mark.watched || current?.watched == true, TitleMarks.wins(mark, over: current) else { return }
         titleMarks[key] = mark
     }
 
@@ -141,7 +142,7 @@ extension LibraryIndex {
             guard let key = TitleMarks.key(entry.match) else { continue }
             if let finished = positions[entry.id]?.finishedAt {
                 let mark = TitleMark(watched: true, at: ProfileFile.rounded(finished))
-                if (marks[key]?.at ?? .distantPast) < mark.at { marks[key] = mark }
+                _ = TitleMarks.note(mark, for: key, in: &marks)
             } else if marks[key] == nil, isFileWatched(entry) {
                 let at = positions[entry.id]?.watchedAt ?? Date(timeIntervalSince1970: 0)
                 marks[key] = TitleMark(watched: true, at: ProfileFile.rounded(at))
@@ -150,30 +151,121 @@ extension LibraryIndex {
         if marks != titleMarks { titleMarks = marks }
     }
 
+    /// Marks titles seen from the watch log's plays watched to the end (each as of its play), whether or not the
+    /// library has the file now: a play of a file deleted since still says what was seen (the log keeps each play's
+    /// title). A newer mark stays.
+    func recordTitleMarks(fromLog log: [WatchLogEntry]) {
+        var marks = titleMarks
+        for item in log where item.isWatched {
+            guard let key = TitleMarks.key(item.entry.match) else { continue }
+            _ = TitleMarks.note(TitleMark(watched: true, at: ProfileFile.rounded(item.at)), for: key, in: &marks)
+        }
+        if marks != titleMarks { titleMarks = marks }
+    }
+
     // MARK: Files gone
 
     /// How long a file is gone from the library before its position and removed card leave the profile.
     public static let forgetMissingAfter: TimeInterval = 30 * 86_400
+    /// put.io files asked about after an update, at most (`confirmGone`).
+    static let goneChecksPerUpdate = 12
 
-    /// After a read of the sources (`read`: those read in full): files that left the library (were in it, `before`,
-    /// with their source) and put.io's files the profile has a position or removed card for start being missing
-    /// (`missingSince`), once; a file in the library again isn't missing. Another source's file never seen here (a
-    /// server another device of the profile has) is never missing: this device can't tell.
-    func noteMissing(before: [Int64: SourceKey?], read: Set<SourceKey>, now: Date) {
+    /// After an update: files that left the library, or that the profile holds something of (a position, a removed
+    /// card), start being missing (`missingSince`), once, only when they're known to be gone:
+    /// - another source's video that a read of that source in full (`readInFull`: not stopped at a limit, no folder
+    ///   passed over) didn't find. One that left in a read that wasn't in full waits for the next one that is
+    ///   (`leftUnread`). Another source's file never seen here (a server another device of the profile has) is never
+    ///   missing: this device can't tell;
+    /// - put.io's files put.io said it no longer has (`goneFiles`: asked by `confirmGone` or `checkPositions`), or
+    ///   deleted here (`forget`). put.io's walk says nothing either way: it reads only the library's folders (a file
+    ///   played from Files, or moved out of them, is still there), and can stop at its folder cap or pass over a picked
+    ///   folder put.io didn't list.
+    /// A file in the library again isn't missing.
+    func noteMissing(before: [Int64: SourceKey?], readInFull: Set<SourceKey>, now: Date) {
         let present = Set(entries.map(\.id))
         var missing = missingSince.filter { !present.contains($0.key) }
         func start(_ id: Int64) { if missing[id] == nil { missing[id] = now } }
+        var unsure = leftUnread.filter { !present.contains($0.key) }
         for (id, key) in before where !present.contains(id) {
-            if let key, read.contains(key) { start(id) }
+            guard let key, key != .putio else { continue }
+            if readInFull.contains(key) { start(id) } else { unsure[id] = key }
         }
-        if read.contains(.putio) {
-            for id in Set(positions.keys).union(hiddenCards.keys) where SourceID.isPutio(id) && !present.contains(id) { start(id) }
+        for (id, key) in unsure where readInFull.contains(key) {
+            start(id)
+            unsure[id] = nil
         }
+        for id in Set(positions.keys).union(hiddenCards.keys) where goneFiles.contains(id) && !present.contains(id) { start(id) }
         // Remembered while the profile holds something of the file, else a while past when it would have gone.
         missing = missing.filter { id, since in
             positions[id] != nil || hiddenCards[id] != nil || now.timeIntervalSince(since) < 3 * Self.forgetMissingAfter
         }
         if missing != missingSince { missingSince = missing }
+        unsure = unsure.filter { positions[$0.key] != nil || hiddenCards[$0.key] != nil }
+        if unsure != leftUnread { leftUnread = unsure }
+    }
+
+    /// put.io files the profile holds something of (a position, a removed card) that aren't in the library: put.io is
+    /// asked about each (`file(id:)`), at most `goneChecksPerUpdate` an update and each once a day (this session),
+    /// those with no clock yet first, then those closest to being dropped. Not there (404): gone (`goneFiles`), its
+    /// clock starts. There (outside the library's folders, back from the trash): any clock stops. No answer in
+    /// `timeout`, or another error: nothing changes. Returns whether anything did.
+    func confirmGone(now: Date, timeout: Duration = positionTimeout) async -> Bool {
+        guard let putio = putioService else { return false }
+        let present = Set(entries.map(\.id))
+        let due = Set(positions.keys).union(hiddenCards.keys).filter { id in
+            guard SourceID.isPutio(id), !present.contains(id) else { return false }
+            guard let checked = goneCheckedAt[id] else { return true }
+            return abs(now.timeIntervalSince(checked)) >= 86_400
+        }
+        let asked = due.sorted { a, b in
+            switch (missingSince[a], missingSince[b]) {
+            case (nil, nil): return a < b
+            case (nil, _): return true
+            case (_, nil): return false
+            case let (x?, y?): return x != y ? x < y : a < b
+            }
+        }.prefix(Self.goneChecksPerUpdate)
+        guard !asked.isEmpty else { return false }
+        let account = generation
+        enum Answer: Sendable { case gone, there, unknown }
+        let answers = await withTaskGroup(of: (Int64, Answer).self) { group -> [Int64: Answer] in
+            for id in asked {
+                group.addTask {
+                    do {
+                        _ = try await Self.withTimeout(timeout) { try await putio.file(id: id) }
+                        return (id, .there)
+                    } catch AppError.http(_, status: 404) {
+                        return (id, .gone)
+                    } catch {
+                        return (id, .unknown)
+                    }
+                }
+            }
+            var answers: [Int64: Answer] = [:]
+            for await (id, answer) in group { answers[id] = answer }
+            return answers
+        }
+        // Signed out (or another account) meanwhile: these answers aren't about its files.
+        guard account == generation else { return false }
+        var missing = missingSince
+        var gone = goneFiles
+        for (id, answer) in answers {
+            switch answer {
+            case .gone:
+                gone.insert(id)
+                if missing[id] == nil { missing[id] = now }
+            case .there:
+                gone.remove(id)
+                missing[id] = nil
+            case .unknown:
+                continue
+            }
+            goneCheckedAt[id] = now
+        }
+        guard missing != missingSince || gone != goneFiles else { return false }
+        missingSince = missing
+        goneFiles = gone
+        return true
     }
 
     /// Files missing from the library for `forgetMissingAfter` or longer (and not back since).
@@ -281,22 +373,27 @@ extension LibraryIndex {
     }
 
     /// Plays from the user's other Apple devices (`WatchLog`): newer positions win, and a file this library doesn't
-    /// have shows from what the log knows about it until the next update.
-    public func noteOtherDevices(_ log: [WatchLogEntry]) {
+    /// have shows from what the log knows about it until the next update. A file gone long ago (`longGone`) stays out:
+    /// its position was dropped, and a play of it the log still keeps doesn't bring it back.
+    public func noteOtherDevices(_ log: [WatchLogEntry], now: Date = Date()) {
         guard !log.isEmpty else { return }
-        for item in log {
+        let gone = longGone(now: now)
+        for item in log where !gone.contains(item.fileID) {
             let incoming = WatchProgress(seconds: item.seconds, at: item.at, source: .otherDevice, watchedAt: item.at,
                                          finishedAt: item.isWatched ? item.at : nil)
             let merged = WatchProgress.merged(positions[item.fileID], incoming)
-            if merged != positions[item.fileID] { setPosition(item.fileID, merged, play: true) }
-            if let duration = item.duration, duration > 0, durations[item.fileID] == nil { durations[item.fileID] = duration }
             // A watched episode too: its show's next one is up next. Only put.io's files: another source's item (from
-            // an older build's log) can't be played from the log, so it's never added as a card of its own.
+            // an older build's log) can't be played from the log, so it's never added as a card of its own. Added
+            // before the position is set, so the play marks its title.
             if SourceID.isPutio(item.fileID), merged.seconds >= 30 || merged.isWatched, !goneFiles.contains(item.fileID),
                !entries.contains(where: { $0.id == item.fileID }) {
                 notePlayed(item.entry)
             }
+            if merged != positions[item.fileID] { setPosition(item.fileID, merged, play: true, title: item.entry.match) }
+            if let duration = item.duration, duration > 0, durations[item.fileID] == nil { durations[item.fileID] = duration }
         }
+        // Plays from before marks, and of files gone since.
+        recordTitleMarks(fromLog: log)
         Task { await persist() }
     }
 
@@ -314,7 +411,7 @@ extension LibraryIndex {
             if merged != positions[id] { setPosition(id, merged) }
         }
         for (id, mark) in cards where hiddenCards[id] != mark && !gone.contains(id) { hiddenCards[id] = mark }
-        let marks = titleMarks.merging(titles) { mine, theirs in theirs.at > mine.at ? theirs : mine }
+        let marks = titleMarks.merging(titles, uniquingKeysWith: TitleMarks.newer)
         if marks != titleMarks { titleMarks = marks }
         if !incoming.isEmpty || !cards.isEmpty || !titles.isEmpty { Task { await persist() } }
     }

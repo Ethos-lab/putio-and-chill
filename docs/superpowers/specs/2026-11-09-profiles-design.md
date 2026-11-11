@@ -30,9 +30,13 @@ Per profile (in the profile file):
   version, a server's copy) shows watched unless that file was played again since; resume positions stay per file.
   The main profile's marks include put.io's and the servers' watched state. Kept at the file's top level (`seen`), so
   an older build keeps them.
-- Files gone (2026-11-10): positions and removed cards of files missing from this device's library for 30 days leave
-  the profile (never one put.io wasn't sent yet, never a file still there; another source's file this device never
-  had is never judged). When a file went missing is kept on the device, not in the profile.
+- Files gone (2026-11-10): positions and removed cards of files known to be gone for 30 days leave the profile (never
+  one put.io wasn't sent yet, never a file still there; another source's file this device never had is never judged).
+  Known gone (2026-11-11, review): a put.io file put.io itself answers 404 for (asked about one by one, a dozen per
+  library update, each at most daily; deleted here counts too, until put.io says it's there), never one merely
+  outside the library's folders, past the walk's folder cap or in a picked folder that failed; another source's video
+  missing from a read of that source in full (a WebDAV or folder walk stopped at a limit, or passing over a folder,
+  isn't one). When a file went missing is kept on the device, not in the profile.
 - My List, followed shows (episode alerts follow the active profile), the IMDb watchlist link and its cached titles.
 - Recent searches.
 - Personal settings: audio language, subtitle language, subtitle style, autoplay next episode and its countdown,
@@ -87,7 +91,7 @@ Shared by everyone (unchanged, on the device or in the account):
 - Merge (local copy with put.io's file, and with this device's changes since): per item, newest wins. Positions by
   their date; list entries (My List, followed shows) by when they were added or removed. Removals are kept as dated
   tombstones (pruned after 90 days) so a removed title doesn't come back from an older copy. Title marks: per title, newest
-  wins; unwatched marks pruned after 90 days, watched ones kept. Personal settings: the
+  wins (the same millisecond: unwatched wins, in every merge); unwatched marks pruned after 90 days, watched ones kept. Personal settings: the
   whole settings block, newest wins.
 - A profile deleted on another device disappears at the next read; if it was active here, the picker shows.
 - put.io unreachable: keep working on the local copy, retry the write later.

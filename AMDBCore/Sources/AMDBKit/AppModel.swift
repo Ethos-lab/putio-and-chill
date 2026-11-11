@@ -393,10 +393,24 @@ public final class AppModel {
         rebuild()
     }
 
+    /// Saves the settings (Settings applies each change as it's made). Services are built from the tokens, not the
+    /// settings, so nothing is rebuilt: a rebuild would stop a library update under way at every tap. What reads the
+    /// settings at build time follows them (`applySettings`); the rest reads them where it's used.
     public func updateSettings(_ newSettings: AppSettings) {
+        let old = settings
         settings = newSettings
         newSettings.save(to: userDefaults)
-        rebuild()
+        guard hasBuilt else { return rebuild() }
+        if newSettings.sources != old.sources { rebuildSearcher() }
+        applySettings()
+    }
+
+    /// The parts set from the settings: where downloads go and what the library reads, Make Room, Keep One Version.
+    private func applySettings() {
+        transfers.layout = FolderLayout(settings: settings)
+        transfers.room.isEnabled = settings.makeRoom
+        transfers.keepOneVersion = settings.keepOneVersion
+        library.scope = LibraryScope(layout: transfers.layout)
     }
 
     /// Files changed in put.io (file manager, trash, deletes): free space now, the library once the changes settle
@@ -443,7 +457,7 @@ public final class AppModel {
     }
 
     /// Connects a public IMDb watchlist from a link the user pasted. Returns what's wrong, or nil when it worked.
-    public func connectIMDb(_ link: String) async -> String? {
+    public func connectIMDb(_ link: String, now: Date = Date()) async -> String? {
         guard let ref = IMDbListRef.parse(link) else {
             return "That doesn't look like an IMDb profile, watchlist or list link."
         }
@@ -459,7 +473,7 @@ public final class AppModel {
             guard var profile = appliedOtherProfile else { return "Couldn't save the link to this profile. Try again in a moment." }
             // Another profile's own watchlist: the main profile's link (the synced token) stays as it is.
             profile.imdbLink = link
-            profile.imdbLinkAt = ProfileFile.rounded(Date())
+            profile.imdbLinkAt = ProfileFile.rounded(now)
             await saveProfileLink(profile)
         } else {
             tokens.write(link, for: .imdb)
@@ -928,10 +942,7 @@ public final class AppModel {
         if putioTokenChanged { configureProfiles(accountChanged: putioChanged) }
         configureIMDb()
         transfers.configure(putio: putio, library: library)
-        transfers.layout = FolderLayout(settings: settings)
-        transfers.room.isEnabled = settings.makeRoom
-        transfers.keepOneVersion = settings.keepOneVersion
         transfers.room.watchLog = { [weak self] in self?.watchLog.entries ?? [] }
-        library.scope = LibraryScope(layout: transfers.layout)
+        applySettings()
     }
 }

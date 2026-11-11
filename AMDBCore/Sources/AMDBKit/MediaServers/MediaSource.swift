@@ -13,6 +13,15 @@ public enum SourceKey: Hashable, Sendable, Codable {
     case folder(id: String)
 }
 
+/// What one read of a source found (`MediaSource.libraryRead`).
+public struct SourceLibrary: Sendable {
+    public var items: [SourceItem]
+    /// Everything the source has: a video not among `items` is gone from it.
+    public var complete: Bool
+
+    public init(items: [SourceItem], complete: Bool) { self.items = items; self.complete = complete }
+}
+
 /// One playable video a source has, with whatever it already knows about what it is.
 public struct SourceItem: Sendable, Hashable {
     /// The file (with its stable id), its source and folder name; never matched yet.
@@ -112,6 +121,9 @@ public protocol MediaSource: Sendable {
     var displayName: String { get }
     /// Every playable video, with whatever matching the source knows.
     func library() async throws -> [SourceItem]
+    /// `library`, and whether that's all the source has: a walk that stopped at a limit, or passed over a folder it
+    /// couldn't read, isn't (`LibraryIndex` then can't tell a video gone from one not read).
+    func libraryRead() async throws -> SourceLibrary
     func playback(for entry: LibraryEntry, prefer: PlaybackPreference) async throws -> SourcePlayback
     /// The source's current watch state for the entry (read when it's about to play, to resume where any client left it).
     func position(for entry: LibraryEntry) async throws -> SourceProgress
@@ -136,6 +148,8 @@ public protocol MediaSource: Sendable {
 }
 
 extension MediaSource {
+    /// A source read whole or not at all (a server's API answers with everything, or fails).
+    public func libraryRead() async throws -> SourceLibrary { SourceLibrary(items: try await library(), complete: true) }
     public func subtitleData(_ subtitle: SourceSubtitle) async throws -> Data? { nil }
     public func beginAccess() async -> SourceAccess? { nil }
     public var canTranscode: Bool { true }

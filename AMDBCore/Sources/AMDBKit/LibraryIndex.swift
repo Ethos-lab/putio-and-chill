@@ -56,15 +56,18 @@ public struct LibrarySnapshot: Codable, Sendable, Equatable {
     public var titleMarks: [String: TitleMark]?
     /// When files were first found missing (`LibraryIndex.missingSince`). Absent in older caches.
     public var missingSince: [Int64: Date]?
+    /// Another source's files that left the library in a read that wasn't in full (`LibraryIndex.leftUnread`).
+    public var leftUnread: [Int64: SourceKey]?
 
     public init(entries: [LibraryEntry], updatedAt: Date, progress: [Int64: Int]? = nil, folders: [PutioFile]? = nil,
                 durations: [Int64: Int]? = nil, watched: [Int64: Date]? = nil, scope: String? = nil,
                 positions: [Int64: WatchProgress]? = nil, hiddenCards: [Int64: Int]? = nil, goneFiles: Set<Int64>? = nil,
-                sourcePlayed: Set<Int64>? = nil, titleMarks: [String: TitleMark]? = nil, missingSince: [Int64: Date]? = nil) {
+                sourcePlayed: Set<Int64>? = nil, titleMarks: [String: TitleMark]? = nil, missingSince: [Int64: Date]? = nil,
+                leftUnread: [Int64: SourceKey]? = nil) {
         self.entries = entries; self.updatedAt = updatedAt; self.progress = progress; self.folders = folders
         self.durations = durations; self.watched = watched; self.scope = scope; self.positions = positions
         self.hiddenCards = hiddenCards; self.goneFiles = goneFiles; self.sourcePlayed = sourcePlayed
-        self.titleMarks = titleMarks; self.missingSince = missingSince
+        self.titleMarks = titleMarks; self.missingSince = missingSince; self.leftUnread = leftUnread
     }
 
     /// Positions, including those an older build saved (as already sent to put.io: put.io's newer value may replace them).
@@ -200,8 +203,11 @@ public final class LibraryIndex {
     /// Played files the library didn't have (from Files, a transfer that just finished, another device): shown at once,
     /// and kept through an update that was already walking put.io when they were played. Each update starts this over.
     private var playedOutside: [Int64: LibraryEntry] = [:]
-    /// Files put.io says no longer exist (asked for their position): never brought back from another device's list.
+    /// Files put.io says no longer exist (asked for their position, or whether they're there: `confirmGone`): never
+    /// brought back from another device's list.
     var goneFiles: Set<Int64> = []
+    /// When `confirmGone` last had an answer from put.io about each file (this session): asked again a day later.
+    @ObservationIgnored var goneCheckedAt: [Int64: Date] = [:]
     /// Another source's items it says are played, with no position (a Jellyfin server's "played"): shown as watched
     /// (a ✓) while nothing on this device says otherwise. Not a play here: no Up Next card comes of it alone.
     var sourcePlayed: Set<Int64> = []
@@ -215,6 +221,9 @@ public final class LibraryIndex {
     /// When each file was first found missing from the library (`noteMissing`, or deleted here), until it's back. The
     /// library's, whichever profile is the app's; kept in the cache (this account's: signing out forgets it).
     var missingSince: [Int64: Date] = [:]
+    /// Another source's files that left the library in a read of it that wasn't in full (a walk stopped at a limit):
+    /// maybe gone, maybe not reached. The next read in full tells (`noteMissing`). Kept in the cache.
+    var leftUnread: [Int64: SourceKey] = [:]
     /// put.io, for reading and sending positions (`LibraryIndex+Positions`).
     var putioService: (any PutioService)? { putio }
     /// The main profile: put.io's start-from and other servers' played state are read and positions are sent back.
@@ -300,6 +309,8 @@ public final class LibraryIndex {
         positions = [:]
         titleMarks = [:]
         missingSince = [:]
+        leftUnread = [:]
+        goneCheckedAt = [:]
         upNextFound = [:]
         touchedOrder = [:]
         goneFiles = []
@@ -323,6 +334,7 @@ public final class LibraryIndex {
         if key == .putio {
             folderTree = FolderTree(folders: [])
             goneFiles = []
+            goneCheckedAt = [:]
             entriesScope = nil
             needsRescan = false
         }
@@ -332,6 +344,7 @@ public final class LibraryIndex {
         durations = durations.filter { !belongs($0.key) }
         hiddenCards = hiddenCards.filter { !belongs($0.key) }
         missingSince = missingSince.filter { !belongs($0.key) }
+        leftUnread = leftUnread.filter { $0.value != key }
         sourcePlayed = sourcePlayed.filter { !belongs($0) }
         touchedOrder = touchedOrder.filter { !belongs($0.key) }
         sourceErrors[key] = nil
@@ -378,10 +391,11 @@ public final class LibraryIndex {
         if readsWatchState {
             for (id, saved) in snapshot.allPositions { positions[id] = WatchProgress.merged(saved, positions[id] ?? saved) }
             for (id, mark) in snapshot.hiddenCards ?? [:] where hiddenCards[id] == nil { hiddenCards[id] = mark }
-            let marks = titleMarks.merging(snapshot.titleMarks ?? [:]) { mine, saved in saved.at > mine.at ? saved : mine }
+            let marks = titleMarks.merging(snapshot.titleMarks ?? [:], uniquingKeysWith: TitleMarks.newer)
             if marks != titleMarks { titleMarks = marks }
         }
         for (id, since) in snapshot.missingSince ?? [:] where (missingSince[id] ?? .distantFuture) > since { missingSince[id] = since }
+        for (id, key) in snapshot.leftUnread ?? [:] where connected.contains(key) && leftUnread[id] == nil { leftUnread[id] = key }
         for (id, seconds) in snapshot.durations ?? [:] where durations[id] == nil { durations[id] = seconds }
         goneFiles.formUnion(snapshot.goneFiles ?? [])
         let shown = Set(entries.map(\.id))
@@ -427,7 +441,8 @@ public final class LibraryIndex {
 
     /// What reading one source gave.
     private enum SourceRead: Sendable {
-        case items([SourceItem], folders: [PutioFile]?)
+        /// `complete`: everything the source has (`SourceLibrary.complete`).
+        case items([SourceItem], folders: [PutioFile]?, complete: Bool)
         case failed(any Error)
     }
 
@@ -469,7 +484,7 @@ public final class LibraryIndex {
             var answered = 0
             for (index, source) in sources.enumerated() {
                 switch reads[index] {
-                case let .items(items, folders)?:
+                case let .items(items, folders, _)?:
                     answered += 1
                     found += items
                     if let folders, stillSignedIn() { folderTree = FolderTree(folders: folders) }
@@ -493,7 +508,7 @@ public final class LibraryIndex {
                 return true
             }
             for (index, source) in sources.enumerated() where !noted.contains(index) {
-                guard case let .items(items, _)? = reads[index] else { continue }
+                guard case let .items(items, _, _)? = reads[index] else { continue }
                 noted.insert(index)
                 if source.key == .putio {
                     notePutioList(items.map(\.entry.file), readAt: walkStarted, firstRead: !updatedBefore)
@@ -624,7 +639,11 @@ public final class LibraryIndex {
             // put.io unread (another source answered): its freshness doesn't advance, so the next due check retries it.
             if errors[.putio] == nil { lastUpdated = now }
             prunePositions(now: now)
-            noteMissing(before: sourcesBefore, read: Set(sources.map(\.key)).subtracting(errors.keys), now: requestedAt)
+            let readInFull = sources.indices.filter { index in
+                if case .items(_, _, complete: true)? = reads[index] { return true }
+                return false
+            }.map { sources[$0].key }
+            noteMissing(before: sourcesBefore, readInFull: Set(readInFull), now: requestedAt)
             pruneLongGone(now: requestedAt)
             recordTitleMarks()
             await persist()
@@ -642,9 +661,12 @@ public final class LibraryIndex {
                     do {
                         if let putio = source as? PutioSource {
                             let walked = try await putio.walk(scope: scope)
-                            return (index, .items(walked.items, folders: walked.folders))
+                            // Never read in full as far as gone files go: the walk reads only the library's folders
+                            // (`noteMissing`); put.io is asked about each file instead (`confirmGone`).
+                            return (index, .items(walked.items, folders: walked.folders, complete: false))
                         }
-                        return (index, .items(try await source.library(), folders: nil))
+                        let read = try await source.libraryRead()
+                        return (index, .items(read.items, folders: nil, complete: read.complete))
                     } catch {
                         return (index, .failed(error))
                     }
@@ -660,8 +682,11 @@ public final class LibraryIndex {
             }
             return true
         }
-        guard complete else { return }
-        _ = await show(final: true)
+        guard complete, await show(final: true), stillSignedIn(), putioIndex != nil, sourceErrors[.putio] == nil else { return }
+        // put.io answered: files the profile holds something of that the walk didn't find are asked about.
+        guard await confirmGone(now: requestedAt), stillSignedIn() else { return }
+        pruneLongGone(now: requestedAt)
+        await persist()
     }
 
     /// In-progress files of Continue Watching (`continueWatchingCards` without its Up Next cards), most recently
@@ -935,7 +960,8 @@ public final class LibraryIndex {
                                          goneFiles: goneFiles.isEmpty ? nil : goneFiles,
                                          sourcePlayed: sourcePlayed.isEmpty ? nil : sourcePlayed,
                                          titleMarks: titleMarks.isEmpty ? nil : titleMarks,
-                                         missingSince: missingSince.isEmpty ? nil : missingSince))
+                                         missingSince: missingSince.isEmpty ? nil : missingSince,
+                                         leftUnread: leftUnread.isEmpty ? nil : leftUnread))
     }
 
     /// Folders that only hold subtitles, samples or artwork: not read (a season pack's "Subs" folder alone can hold

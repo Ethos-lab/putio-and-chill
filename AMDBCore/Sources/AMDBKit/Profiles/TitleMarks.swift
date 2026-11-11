@@ -53,18 +53,28 @@ public enum TitleMarks {
         match.flatMap { key(tmdbID: $0.tmdbID, kind: $0.mediaType, season: $0.season, episode: $0.episode) }
     }
 
-    /// The newest mark per title; unwatched ones older than `keepUnwatched` are dropped. Ties keep `a`'s.
+    /// The newest mark per title (`newer`); unwatched ones older than `keepUnwatched` are dropped.
     public static func merged(_ a: [String: TitleMark], _ b: [String: TitleMark], now: Date) -> [String: TitleMark] {
-        pruned(a.merging(b) { x, y in y.at > x.at ? y : x }, now: now)
+        pruned(a.merging(b, uniquingKeysWith: newer), now: now)
     }
+
+    /// Whether `new` replaces `current`: it's newer; from the same moment (to the millisecond, as files keep it),
+    /// only an unwatched mark replaces a watched one. Every merge then picks the same mark whichever copy comes first.
+    static func wins(_ new: TitleMark, over current: TitleMark?) -> Bool {
+        guard let current else { return true }
+        return new.at != current.at ? new.at > current.at : !new.watched && current.watched
+    }
+
+    /// The one of two marks of a title that wins (`wins`).
+    static func newer(_ x: TitleMark, _ y: TitleMark) -> TitleMark { wins(y, over: x) ? y : x }
 
     static func pruned(_ marks: [String: TitleMark], now: Date) -> [String: TitleMark] {
         marks.filter { $0.value.watched || now.timeIntervalSince($0.value.at) < keepUnwatched }
     }
 
-    /// `mark` in `marks` when it's newer than what's there.
+    /// `mark` in `marks` when it wins over what's there (`wins`).
     static func note(_ mark: TitleMark, for key: String, in marks: inout [String: TitleMark]) -> Bool {
-        guard (marks[key]?.at ?? .distantPast) < mark.at else { return false }
+        guard wins(mark, over: marks[key]) else { return false }
         marks[key] = mark
         return true
     }
