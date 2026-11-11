@@ -8,6 +8,7 @@ struct HomeView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPhone Duo: the artwork runs under the status bar's strip on this side too.
     @Environment(\.sideRailEdge) private var railEdge
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var model: HomeModel?
 
     var body: some View {
@@ -15,8 +16,9 @@ struct HomeView: View {
         GeometryReader { proxy in
             let sides = railEdge == nil ? EdgeInsets() : EdgeInsets(top: 0, leading: proxy.safeAreaInsets.leading, bottom: 0,
                                                                     trailing: proxy.safeAreaInsets.trailing)
+            let fit = HeroFit.measure(proxy, railEdge: railEdge, sizeClass: sizeClass, typeSize: typeSize)
             ScrollView(.vertical, showsIndicators: false) {
-                content(sides: sides)
+                content(sides: sides, fit: fit)
             }
             .ignoresSafeArea(edges: railEdge == nil ? .top : [.top, .horizontal])
         }
@@ -43,10 +45,11 @@ struct HomeView: View {
     }
 
     /// `sides`: how far the text and rows stay in from each side (the safe area's, when the artwork goes under it).
-    private func content(sides: EdgeInsets) -> some View {
+    /// `fit`: the hero's height and text width on the open iPhone Duo (`HeroFit`).
+    private func content(sides: EdgeInsets, fit: HeroFit) -> some View {
         VStack(alignment: .leading, spacing: 30) {
             if let model, !model.hero.isEmpty {
-                HeroCarousel(items: model.hero, textInsets: sides)
+                HeroCarousel(items: model.hero, textInsets: sides, fit: fit)
             } else {
                 Color.clear.frame(height: 160)
             }
@@ -57,13 +60,11 @@ struct HomeView: View {
                                message: "Browse, save to My List and watch trailers now. Sign in with put.io to play the movies and shows in your account, pick up where you left off and download for offline viewing.")
                         .padding(.horizontal, Metrics.gutter(sizeClass))
                 }
-                SurpriseCard()
-                if LibraryLoadingRow.isShowing(app.library) {
-                    LibraryLoadingRow(title: "Your library", cardSize: CGSize(width: Metrics.poster(sizeClass), height: Metrics.poster(sizeClass) * 1.5),
-                                      gutter: Metrics.gutter(sizeClass))
-                } else if !app.library.continueWatchingCards.isEmpty {
-                    ContinueWatchingRow(cards: app.library.continueWatchingCards)
-                }
+                // iPhone Duo: Continue Watching right under the hero, where its first row shows (the mockups); the
+                // "Can't decide?" card follows it. Elsewhere the card comes first, as before.
+                if railEdge == nil { SurpriseCard() }
+                continueWatching
+                if railEdge != nil { SurpriseCard() }
                 if !app.myList.items.isEmpty {
                     CatalogRowView(row: CatalogRow(id: "mylist", title: "My List", items: app.myList.items.map(\.catalogItem))) {
                         router.openMyList()
@@ -90,6 +91,15 @@ struct HomeView: View {
             .safeColumn(sides)
         }
         .padding(.bottom, 120)
+    }
+
+    @ViewBuilder private var continueWatching: some View {
+        if LibraryLoadingRow.isShowing(app.library) {
+            LibraryLoadingRow(title: "Your library", cardSize: CGSize(width: Metrics.poster(sizeClass), height: Metrics.poster(sizeClass) * 1.5),
+                              gutter: Metrics.gutter(sizeClass))
+        } else if !app.library.continueWatchingCards.isEmpty {
+            ContinueWatchingRow(cards: app.library.continueWatchingCards)
+        }
     }
 }
 
