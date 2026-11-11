@@ -84,6 +84,14 @@ import Testing
         #expect(Credits.chapterStart(long, duration: 3000) == nil)
     }
 
+    /// A learned length over 3 minutes (from an older build's wider window) is passed over: the estimate instead.
+    @Test func aLearnedLengthOverThreeMinutesIsIgnored() {
+        let long = CreditsHints(learnedLength: 270, isEpisode: true)
+        #expect(Credits.start(duration: 2700, hints: long)?.source == .estimate)
+        let most = CreditsHints(learnedLength: 180, isEpisode: true)
+        #expect(Credits.start(duration: 2700, hints: most) == CreditsStart(seconds: 2520, source: .learned))
+    }
+
     @Test func learnedLengthCountsBackFromTheEnd() {
         let hints = CreditsHints(serverStart: nil, chapters: [], learnedLength: 75, isEpisode: true)
         #expect(Credits.start(duration: 45 * 60, hints: hints) == CreditsStart(seconds: 45 * 60 - 75, source: .learned))
@@ -93,6 +101,7 @@ import Testing
         let hints = CreditsHints(serverStart: nil, chapters: uneven, learnedLength: 75, isEpisode: true)
         #expect(Credits.start(duration: 3000, hints: hints) == CreditsStart(seconds: 2700, source: .chapter))
     }
+
 
     @Test func estimateLengths() {
         func length(_ duration: Double, episode: Bool) -> Double {

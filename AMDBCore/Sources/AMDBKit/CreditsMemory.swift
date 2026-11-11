@@ -6,8 +6,10 @@ import Foundation
 public final class CreditsMemory {
     static let keep = 6
     static let minimumLength = 10.0
-    static let maximumLength = 480.0
-    static let maximumShare = 0.15
+    /// A stop further from the end than this is the viewer leaving early, not the credits starting: learning it would
+    /// bring the card (and autoplay's skip) minutes early.
+    static let maximumLength = 150.0
+    static let maximumShare = 0.05
 
     private let store: LocalStore
     private var samples: [Int: [Double]]
@@ -15,19 +17,25 @@ public final class CreditsMemory {
 
     public init(store: LocalStore) {
         self.store = store
-        samples = store.initialCreditsSamples
+        // An older build kept samples from a wider window (up to 8 minutes): those are passed over.
+        samples = store.initialCreditsSamples.mapValues { $0.filter(Self.isKeptLength) }.filter { !$0.value.isEmpty }
     }
 
-    /// The median of the last samples for the show, once there are at least two.
+    private static func isKeptLength(_ length: Double) -> Bool {
+        length.isFinite && length >= minimumLength && length <= maximumLength
+    }
+
+    /// The median of the last samples for the show, once there are at least two; nil over 3 minutes.
     public func learnedLength(showTMDBID: Int) -> Double? {
         guard let list = samples[showTMDBID], list.count >= 2 else { return nil }
         let sorted = list.sorted()
         let mid = sorted.count / 2
-        return sorted.count.isMultiple(of: 2) ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
+        let median = sorted.count.isMultiple(of: 2) ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
+        return median <= Credits.maximumLearned ? median : nil
     }
 
     /// Notes that the credits started at `position` of `duration`; ignored unless that is 10 s to
-    /// min(15% of the running time, 480 s) before the end.
+    /// min(5% of the running time, 150 s) before the end.
     public func record(showTMDBID: Int, position: Double, duration: Double) {
         guard duration.isFinite, position.isFinite, duration > 0 else { return }
         let length = duration - position

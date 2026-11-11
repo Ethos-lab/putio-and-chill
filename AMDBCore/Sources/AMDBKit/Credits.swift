@@ -48,6 +48,9 @@ public struct CreditsStart: Sendable, Equatable {
 /// One answer to "when do the credits start?": the first layer that gives a plausible start wins (server marker,
 /// chapter, learned timing, then an estimate).
 public enum Credits {
+    /// The most a learned credits length can be (`CreditsMemory.learnedLength` gives nothing longer either).
+    public static let maximumLearned = 180.0
+
     public static func start(duration: Double, hints: CreditsHints) -> CreditsStart? {
         guard duration.isFinite, duration > 0 else { return nil }
         if let server = hints.serverStart, isPlausible(server, duration: duration) {
@@ -56,7 +59,9 @@ public enum Credits {
         if let chapter = chapterStart(hints.chapters, duration: duration) {
             return CreditsStart(seconds: chapter, source: .chapter)
         }
-        if let learned = hints.learnedLength, learned.isFinite, isPlausible(duration - learned, duration: duration) {
+        // Never more than 3 minutes (an older build learned from stops up to 8 minutes before the end).
+        if let learned = hints.learnedLength, learned.isFinite, learned <= maximumLearned,
+           isPlausible(duration - learned, duration: duration) {
             return CreditsStart(seconds: duration - learned, source: .learned)
         }
         let estimate = duration - NextUp.creditsLength(duration: duration, isEpisode: hints.isEpisode)
