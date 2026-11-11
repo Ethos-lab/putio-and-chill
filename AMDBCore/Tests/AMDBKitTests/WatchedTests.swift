@@ -410,4 +410,19 @@ import Testing
         return await NextUpFinder.lookup(tmdbID: 95396, season: match?.season ?? 0, episode: match?.episode ?? 0,
                                          catalog: catalog, library: library, today: today)
     }
+
+    // MARK: Credits start
+
+    @Test func aKnownCreditsStartLowersTheThreshold() {
+        #expect(Watched.threshold(duration: 7200) == 6600)
+        #expect(Watched.threshold(duration: 7200, creditsStart: 6480) == 6480)
+        #expect(Watched.isReached(position: 6500, duration: 7200, creditsStart: 6480))
+        #expect(!Watched.isReached(position: 6500, duration: 7200))
+    }
+
+    @Test func anImplausibleOrLaterCreditsStartIsIgnored() {
+        #expect(Watched.threshold(duration: 7200, creditsStart: 3000) == 6600)
+        #expect(Watched.threshold(duration: 7200, creditsStart: 7198) == 6600)
+        #expect(Watched.threshold(duration: 7200, creditsStart: 6900) == 6600)
+    }
 }

@@ -34,4 +34,20 @@ import Testing
         #expect(!PlaybackSession(fileID: 1, resumeFrom: 30, putio: putio, library: nil).shouldOfferResume)
         #expect(PlaybackSession(fileID: 1, resumeFrom: 0, putio: putio, library: nil).streamURL.absoluteString == "https://hls.test/1.m3u8")
     }
+
+    @Test func aKnownCreditsStartMakesTheCreditsWatched() async {
+        let putio = FakePutio()
+        let session = PlaybackSession(fileID: 5, resumeFrom: 0, putio: putio, library: nil)
+        session.creditsStart = 6480
+        await session.finish(seconds: 6500, duration: 7200)
+        #expect(putio.startFromResets == [5])
+        #expect(putio.startFromSets.isEmpty)
+    }
+
+    @Test func withoutACreditsStartTheSamePositionIsSaved() async {
+        let putio = FakePutio()
+        let session = PlaybackSession(fileID: 5, resumeFrom: 0, putio: putio, library: nil)
+        await session.finish(seconds: 6500, duration: 7200)
+        #expect(putio.startFromSets.map(\.seconds) == [6500])
+    }
 }

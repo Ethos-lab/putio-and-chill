@@ -1,0 +1,96 @@
+import Testing
+@testable import AMDBKit
+
+@Suite struct CreditsTests {
+    func marks(_ rows: [(String, Double, Double)]) -> [ChapterMark] {
+        rows.map { ChapterMark(name: $0.0, start: $0.1, duration: $0.2) }
+    }
+
+    /// Six uneven chapters over 3000 s; the last starts at 90% and lasts 4 minutes.
+    var uneven: [ChapterMark] {
+        marks([("Chapter 1", 0, 300), ("Chapter 2", 300, 700), ("Chapter 3", 1000, 500),
+               ("Chapter 4", 1500, 900), ("Chapter 5", 2400, 300), ("Chapter 6", 2700, 300)])
+    }
+
+    @Test func serverWinsOverChaptersAndLearned() {
+        let hints = CreditsHints(serverStart: 2800, chapters: marks([("End Credits", 2700, 300)]), learnedLength: 75, isEpisode: true)
+        #expect(Credits.start(duration: 3000, hints: hints) == CreditsStart(seconds: 2800, source: .server))
+    }
+
+    @Test func implausibleServerStartsFallThrough() {
+        let learned = CreditsHints(serverStart: 1200, chapters: [], learnedLength: 75, isEpisode: true)
+        #expect(Credits.start(duration: 3000, hints: learned) == CreditsStart(seconds: 2925, source: .learned))
+        let late = CreditsHints(serverStart: 2996, chapters: [], learnedLength: nil, isEpisode: true)
+        #expect(Credits.start(duration: 3000, hints: late)?.source == .estimate)
+        #expect(!Credits.isPlausible(1500 - 0.1, duration: 3000))
+        #expect(Credits.isPlausible(1500, duration: 3000))
+        #expect(Credits.isPlausible(2995, duration: 3000))
+    }
+
+    @Test func namedCreditsChaptersMatch() {
+        for name in ["End Credits", "Générique de fin", "CRÉDITOS", "Abspann", "Titoli di coda", "Closing Credits", "Outro"] {
+            #expect(Credits.chapterStart(marks([("Part 1", 0, 2700), (name, 2700, 300)]), duration: 3000) == 2700, "\(name)")
+        }
+    }
+
+    @Test func openingCreditsNeverMatch() {
+        #expect(Credits.chapterStart(marks([("Opening Credits", 1800, 100), ("Scene", 1900, 1100)]), duration: 3000) == nil)
+        #expect(Credits.chapterStart(marks([("Intro Credits", 1600, 100)]), duration: 3000) == nil)
+    }
+
+    @Test func aNamedChapterMatchesEvenWhenEvenlySpaced() {
+        let chapters = marks([("1", 0, 300), ("2", 300, 300), ("End Credits", 600, 300)])
+        #expect(Credits.chapterStart(chapters, duration: 900) == 600)
+    }
+
+    @Test func aShortLastChapterCountsAsCredits() {
+        #expect(Credits.chapterStart(uneven, duration: 3000) == 2700)
+    }
+
+    @Test func evenlySpacedChaptersAreAutomatic() {
+        let chapters = marks((0..<10).map { ("Chapter \($0 + 1)", Double($0) * 300, 300) })
+        #expect(Credits.chapterStart(chapters, duration: 3000) == nil)
+    }
+
+    @Test func fewerThanFourChaptersDoNotCount() {
+        let chapters = marks([("A", 0, 1000), ("B", 1000, 1700), ("C", 2700, 300)])
+        #expect(Credits.chapterStart(chapters, duration: 3000) == nil)
+    }
+
+    @Test func aLongOrEarlyLastChapterDoesNotCount() {
+        // Starts before 85%.
+        let early = marks([("A", 0, 300), ("B", 300, 900), ("C", 1200, 700), ("D", 1900, 600), ("E", 2500, 500)])
+        #expect(Credits.chapterStart(early, duration: 3000) == nil)
+        // Lasts longer than 12% of the running time.
+        let long = marks([("A", 0, 300), ("B", 300, 900), ("C", 1200, 600), ("D", 1800, 500), ("E", 2300, 700)])
+        #expect(Credits.chapterStart(long, duration: 3000) == nil)
+    }
+
+    @Test func learnedLengthCountsBackFromTheEnd() {
+        let hints = CreditsHints(serverStart: nil, chapters: [], learnedLength: 75, isEpisode: true)
+        #expect(Credits.start(duration: 45 * 60, hints: hints) == CreditsStart(seconds: 45 * 60 - 75, source: .learned))
+    }
+
+    @Test func chapterBeatsLearned() {
+        let hints = CreditsHints(serverStart: nil, chapters: uneven, learnedLength: 75, isEpisode: true)
+        #expect(Credits.start(duration: 3000, hints: hints) == CreditsStart(seconds: 2700, source: .chapter))
+    }
+
+    @Test func estimateLengths() {
+        func length(_ duration: Double, episode: Bool) -> Double {
+            let start = Credits.start(duration: duration, hints: CreditsHints(isEpisode: episode))!
+            #expect(start.source == .estimate)
+            return duration - start.seconds
+        }
+        #expect(length(1500, episode: true) == 52.5)
+        #expect(length(3000, episode: true) == 90)
+        #expect(length(600, episode: true) == 30)
+        #expect(length(7200, episode: false) == 60)
+    }
+
+    @Test func unusableDurationGivesNothing() {
+        #expect(Credits.start(duration: 0, hints: CreditsHints()) == nil)
+        #expect(Credits.start(duration: .nan, hints: CreditsHints()) == nil)
+        #expect(Credits.start(duration: .infinity, hints: CreditsHints()) == nil)
+    }
+}

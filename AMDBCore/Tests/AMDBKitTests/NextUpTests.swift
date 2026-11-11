@@ -65,3 +65,12 @@ import Testing
         #expect(next.resolved(in: library).entry?.id == 12)
     }
 }
+
+@Suite struct NextUpEpisodeCreditsTests {
+    @Test func episodeCreditsAreLongerThanAMovies() {
+        #expect(NextUp.creditsLength(duration: 25 * 60, isEpisode: true) == 52.5)
+        #expect(NextUp.creditsLength(duration: 45 * 60, isEpisode: true) == 90)
+        #expect(NextUp.creditsLength(duration: 10 * 60, isEpisode: true) == 30)
+        #expect(NextUp.creditsLength(duration: 7200, isEpisode: false) == 60)
+    }
+}

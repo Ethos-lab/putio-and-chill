@@ -33,6 +33,9 @@ public final class PlaybackSession {
     private var loggedEnd = false
     /// When the newest save happened: an older one doesn't retry over it.
     private var latestSave: Date?
+    /// Where the credits start, when the server, the video's chapters or learned timing say (never the estimate):
+    /// reaching it counts as watched. Set by the player once known.
+    public var creditsStart: Double?
     /// The user moved on (Next Episode, its countdown): watched wherever playback stopped.
     private var markedWatched = false
     /// This play already took the file off the finished list (done once, not at every save).
@@ -126,7 +129,7 @@ public final class PlaybackSession {
 
     private func save(_ position: Int, duration: Double, checkpoint: Bool, closing: Bool = false) async {
         lastSaved = position
-        let watchedToEnd = markedWatched || Watched.isReached(position: Double(position), duration: duration)
+        let watchedToEnd = markedWatched || Watched.isReached(position: Double(position), duration: duration, creditsStart: creditsStart)
         // Opening a watched video for a few seconds doesn't un-mark it (`Watched.rewatchSeconds`), here or in put.io.
         if !watchedToEnd, position < Watched.rewatchSeconds, library?.isWatched(fileID: fileID) == true {
             // Another source still hears playback ended (without a position: it stays watched there too).

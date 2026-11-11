@@ -19,10 +19,11 @@ public struct NextUp: Sendable, Equatable {
     public var label: String { "S\(season) E\(episode)" }
     public var isInPutio: Bool { entry != nil }
 
-    /// Seconds before the end at which the credits are assumed to start: 2.5% of the running time, 20–60 s
-    /// (about 33 s for a half-hour show, a minute for an hour-long one).
-    public static func creditsLength(duration: Double) -> Double {
+    /// Seconds before the end at which the credits are assumed to start. Movies: 2.5% of the running time, 20-60 s.
+    /// Episodes (credits run 60-120 s): 3.5%, 30-90 s (about 52 s for 25 minutes, 90 s from 43 minutes).
+    public static func creditsLength(duration: Double, isEpisode: Bool = false) -> Double {
         guard duration.isFinite, duration > 0 else { return 0 }
+        if isEpisode { return min(90, max(30, duration * 35 / 1000)) }
         return min(60, max(20, duration * 0.025))
     }
 
