@@ -1,0 +1,20 @@
+Build 55
+
+Next Episode comes at the right time
+• The Next Episode card used to come late. Now the app finds where the credits really start: from Plex's credits markers or Jellyfin's Outro segments, from the file's chapters (a chapter called "End Credits", or a short last chapter), or from where you usually press Next on that show.
+• When none of that is known, the guess for episodes is earlier than before (30–90 seconds before the end, by length).
+• Stopping in a movie's long end credits now counts as watched when the credits are known.
+• It errs on the late side: it would rather show the card a little late than cut the ending.
+
+Rate what you watched
+• When you finish a movie or an episode and close the player, the app asks "How was it?" with 1 to 10. Once per title; "Not now" is fine.
+• Each profile has its own ratings, saved with the profile. You see yours on the title's page and on episode rows ("★ 8").
+• On iPhone, iPad and Mac, "Rate on IMDb" opens the title on IMDb so you can rate it there too. The app never signs in to IMDb or rates for you.
+• Tap your rating on a movie's page to change or remove it.
+• Don't want to be asked? Settings → "Ask for a rating after watching".
+
+Please try
+• Watch a few episodes to the end, on put.io and on Plex or Jellyfin if you use them. Tell Amir whether Next Episode came too early, too late or just right, and for which show.
+• If the card ever comes while the story is still going, that's the most important thing to report.
+• Rate something, then check it on another device with the same profile.
+• Apple TV: finish an episode, press Menu, and rate with the remote.
