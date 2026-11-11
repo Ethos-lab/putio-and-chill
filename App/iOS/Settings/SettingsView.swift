@@ -336,7 +336,7 @@ struct SettingsView: View {
             Section {
                 Toggle("Ask for a rating after watching", isOn: $draft.askForRating)
             } footer: {
-                Text("When you finish a movie or an episode, asks how it was, once. Your ratings stay in your profile.")
+                Text("When you finish a movie or an episode, the app asks how it was, once. Your ratings stay in your profile.")
             }
             Section {
                 Picker("Audio language", selection: $draft.audioLanguage) {

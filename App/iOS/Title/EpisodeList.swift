@@ -350,10 +350,14 @@ private struct EpisodeRow: View {
         HStack(spacing: 10) {
             // iPhone: just the clock (the ring beside the row shows how far it is).
             if let mark = putioMark { DownloadMark(status: regular ? mark : mark.iconOnly, size: 12).fixedSize() }
-            // The profile's own rating of the episode, before IMDb's score.
+            // The profile's own rating of the episode, before IMDb's score: a small glass capsule like the title
+            // page's, so it isn't taken for the best-of-season star.
             if let mine = yourRating {
                 Text("\(Image(systemName: "star.fill")) \(mine)")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.white).fixedSize()
+                    .font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .glassCapsule()
+                    .fixedSize()
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Your rating, \(mine) out of 10")
             }
