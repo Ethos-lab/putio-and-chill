@@ -1,0 +1,20 @@
+Build 54
+
+Fixes from your build 53 feedback
+• Settings stay changed. Pick English subtitles, Smart Get or any other setting, go back, and it's still set.
+• IMDb is easier to find: it's in Settings with the rest of your profile's own settings. Each profile connects its own IMDb, and a new profile starts without one.
+• Watched now belongs to the movie or episode, not the file. If you download it again or get another version, it still shows as watched.
+• Profiles don't grow forever: resume points and hidden cards for files that have been gone from put.io for 30 days are cleared out.
+
+New: iPhone Duo
+• Open, the app fills the big inner screen edge to edge, with the tabs in a side rail.
+• Pages keep their text and buttons clear of the fold.
+• Half-fold the Duo while a video plays: the video sits on the top half and the controls on the bottom, with a soft reflection of the picture.
+• Closed, the outer screen gets the same side rail next to the status icons.
+
+Also: Surprise Me and Blast from the Past are two cards with their own icons on iPhone, as on Apple TV.
+
+Please try
+• Change a few settings, leave Settings and come back. They should all stick.
+• Rewatch something you already watched from a different version: it should still have the tick.
+• If you have an iPhone Duo: open it, half-fold it during a video, and try AirPlay while half-folded. Tell Amir anything that sits on the fold or looks cut off.
