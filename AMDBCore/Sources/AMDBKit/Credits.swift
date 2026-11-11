@@ -40,6 +40,9 @@ public struct CreditsStart: Sendable, Equatable {
         self.seconds = seconds
         self.source = source
     }
+
+    /// The start to count a video as watched from (`Watched.threshold`): a found one, never the estimate.
+    public var watchedFrom: Double? { source == .estimate ? nil : seconds }
 }
 
 /// One answer to "when do the credits start?": the first layer that gives a plausible start wins (server marker,
@@ -66,11 +69,12 @@ public enum Credits {
         return start >= duration * 0.5 && start <= duration - 5
     }
 
-    /// The credits chapter: one named like credits, else a short last chapter among uneven ones.
-    public static func chapterStart(_ chapters: [ChapterMark], duration: Double) -> Double? {
+    /// The credits chapter: the first one named like credits (a post-credits scene comes after them), else a short
+    /// last chapter among uneven ones.
+    public static func chapterStart(_ unsorted: [ChapterMark], duration: Double) -> Double? {
         guard duration.isFinite, duration > 0 else { return nil }
-        if let named = chapters.filter({ isCreditsName($0.name) && isPlausible($0.start, duration: duration) })
-            .max(by: { $0.start < $1.start }) {
+        let chapters = unsorted.sorted { $0.start < $1.start }
+        if let named = chapters.first(where: { isCreditsName($0.name) && isPlausible($0.start, duration: duration) }) {
             return named.start
         }
         guard chapters.count >= 4, let last = chapters.last,
@@ -94,7 +98,8 @@ public enum Credits {
 
     static func isCreditsName(_ name: String) -> Bool {
         let text = fold(name)
-        if text.contains(" opening ") || text.contains(" intro ") { return false }
+        let notTheCredits = [" opening ", " intro ", " post ", " mid ", " after ", " scene ", " stinger "]
+        if notTheCredits.contains(where: text.contains) { return false }
         return creditsWords.contains { text.contains(" \(fold($0).trimmingCharacters(in: .whitespaces)) ") }
     }
 }

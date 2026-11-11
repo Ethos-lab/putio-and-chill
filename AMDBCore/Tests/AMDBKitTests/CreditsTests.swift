@@ -20,7 +20,7 @@ import Testing
     @Test func implausibleServerStartsFallThrough() {
         let learned = CreditsHints(serverStart: 1200, chapters: [], learnedLength: 75, isEpisode: true)
         #expect(Credits.start(duration: 3000, hints: learned) == CreditsStart(seconds: 2925, source: .learned))
-        let late = CreditsHints(serverStart: 2996, chapters: [], learnedLength: nil, isEpisode: true)
+        let late = CreditsHints(serverStart: 2998, chapters: [], learnedLength: nil, isEpisode: true)
         #expect(Credits.start(duration: 3000, hints: late)?.source == .estimate)
         #expect(!Credits.isPlausible(1500 - 0.1, duration: 3000))
         #expect(Credits.isPlausible(1500, duration: 3000))
@@ -28,7 +28,8 @@ import Testing
     }
 
     @Test func namedCreditsChaptersMatch() {
-        for name in ["End Credits", "Générique de fin", "CRÉDITOS", "Abspann", "Titoli di coda", "Closing Credits", "Outro"] {
+        for name in ["End Credits", "Générique de fin", "CRÉDITOS", "Abspann", "Titoli di coda", "Closing Credits", "Outro",
+                     "Aftiteling", "Napisy końcowe", "Титры"] {
             #expect(Credits.chapterStart(marks([("Part 1", 0, 2700), (name, 2700, 300)]), duration: 3000) == 2700, "\(name)")
         }
     }
@@ -36,6 +37,23 @@ import Testing
     @Test func openingCreditsNeverMatch() {
         #expect(Credits.chapterStart(marks([("Opening Credits", 1800, 100), ("Scene", 1900, 1100)]), duration: 3000) == nil)
         #expect(Credits.chapterStart(marks([("Intro Credits", 1600, 100)]), duration: 3000) == nil)
+    }
+
+    @Test func aPostCreditsSceneIsNotWhereTheCreditsStart() {
+        let chapters = marks([("Part 1", 0, 2600), ("End Credits", 2600, 300), ("Post-Credits Scene", 2900, 100)])
+        #expect(Credits.chapterStart(chapters, duration: 3000) == 2600)
+        #expect(Credits.chapterStart(marks([("Part 1", 0, 2900), ("Mid-credits scene", 2900, 100)]), duration: 3000) == nil)
+    }
+
+    @Test func chaptersInAnyOrder() {
+        #expect(Credits.chapterStart(uneven.reversed(), duration: 3000) == 2700)
+        let named = marks([("Credits (continued)", 2800, 200), ("Credits", 2650, 150), ("Part 1", 0, 2650)])
+        #expect(Credits.chapterStart(named, duration: 3000) == 2650)
+    }
+
+    @Test func onlyAFoundStartCountsTowardsWatched() {
+        #expect(CreditsStart(seconds: 2700, source: .chapter).watchedFrom == 2700)
+        #expect(CreditsStart(seconds: 2900, source: .estimate).watchedFrom == nil)
     }
 
     @Test func aNamedChapterMatchesEvenWhenEvenlySpaced() {
