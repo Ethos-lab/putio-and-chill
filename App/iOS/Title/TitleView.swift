@@ -280,7 +280,7 @@ private struct TitleHeader: View {
         let detail = model?.detail
         return VStack(alignment: .leading, spacing: 12) {
             if showsTitle { title(pane: pane) }
-            MetaLine(item: item, detail: detail, ratings: model?.ratings)
+            MetaLine(item: item, detail: detail, ratings: model?.ratings, showsYourRating: true)
             Text(detail?.item.overview.isEmpty == false ? detail!.item.overview : item.overview)
                 .font(.callout).foregroundStyle(.white.opacity(0.82)).lineLimit(4)
             if let genres = detail?.genres, !genres.isEmpty {

@@ -50,4 +50,23 @@ import Testing
         await session.finish(seconds: 6500, duration: 7200)
         #expect(putio.startFromSets.map(\.seconds) == [6500])
     }
+
+    /// "How was it?" asks only when this play reached the watched point: the session remembers it, even when the
+    /// player is then sought back before closing.
+    @Test func theSessionRemembersThatThisPlayReachedWatched() async {
+        let putio = FakePutio()
+        let session = PlaybackSession(fileID: 5, resumeFrom: 0, putio: putio, library: nil)
+        await session.finish(seconds: 400, duration: 1000)
+        #expect(!session.reachedWatched)
+        await session.finish(seconds: 960, duration: 1000)
+        #expect(session.reachedWatched)
+        await session.close(seconds: 300, duration: 1000)
+        #expect(session.reachedWatched, "seeking back afterwards doesn't undo it")
+    }
+
+    @Test func movingOnToTheNextEpisodeCountsAsReachingWatched() async {
+        let session = PlaybackSession(fileID: 5, resumeFrom: 0, putio: FakePutio(), library: nil)
+        await session.markWatched(seconds: 500, duration: 1000)
+        #expect(session.reachedWatched)
+    }
 }

@@ -350,6 +350,13 @@ private struct EpisodeRow: View {
         HStack(spacing: 10) {
             // iPhone: just the clock (the ring beside the row shows how far it is).
             if let mark = putioMark { DownloadMark(status: regular ? mark : mark.iconOnly, size: 12).fixedSize() }
+            // The profile's own rating of the episode, before IMDb's score.
+            if let mine = yourRating {
+                Text("\(Image(systemName: "star.fill")) \(mine)")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.white).fixedSize()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Your rating, \(mine) out of 10")
+            }
             if showsScore, let score = model.episodeRatings[episode.number] {
                 IMDbScore(rating: score.rating).font(.caption.weight(.semibold)).fixedSize()
             }
@@ -369,6 +376,11 @@ private struct EpisodeRow: View {
                 .accessibilityLabel("Best of season")
             }
         }
+    }
+
+    /// This profile's rating of the episode (1–10), if it gave one.
+    private var yourRating: Int? {
+        TitleMarks.key(tmdbID: model.item.tmdbID, kind: .tv, season: season, episode: episode.number).flatMap(app.rating(for:))
     }
 
     /// Where the episode is with put.io: in it, downloading (its own download or its season's), or failed.

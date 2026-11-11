@@ -334,6 +334,11 @@ struct SettingsView: View {
                 Text("When ready: a video you asked for starts as soon as put.io has it. Next episode: Netflix-style countdown at the end credits.")
             }
             Section {
+                Toggle("Ask for a rating after watching", isOn: $draft.askForRating)
+            } footer: {
+                Text("When you finish a movie or an episode, asks how it was, once. Your ratings stay in your profile.")
+            }
+            Section {
                 Picker("Audio language", selection: $draft.audioLanguage) {
                     Text("Original").tag(String?.none)
                     ForEach(Self.languages, id: \.code) { Text($0.name).tag(String?.some($0.code)) }

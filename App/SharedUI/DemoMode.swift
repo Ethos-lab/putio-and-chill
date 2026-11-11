@@ -60,6 +60,15 @@ enum DemoMode {
     }
 
     static var hasProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoProfiles") }
+
+    /// `-demoRatings`: the profile has rated the first demo movie 8 (its page shows "★ 8 Your rating"). Once the
+    /// profile is applied (`startProfiles`): a rating belongs to it.
+    @MainActor static func seedRatings(_ app: AppModel) {
+        guard isEnabled, ProcessInfo.processInfo.arguments.contains("-demoRatings"),
+              let key = TitleMarks.key(tmdbID: DemoCatalog.movies[0].tmdbID, kind: .movie, season: nil, episode: nil),
+              app.ratings[key] == nil else { return }
+        app.rate(key: key, value: 8)
+    }
     static var asksWithOneProfile: Bool { ProcessInfo.processInfo.arguments.contains("-demoWhoIsWatching") }
     static var hasUnclaimedHistory: Bool { ProcessInfo.processInfo.arguments.contains("-demoUnclaimedHistory") }
 

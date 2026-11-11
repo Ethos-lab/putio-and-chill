@@ -130,6 +130,9 @@ final class Router {
     var player: PlayerRequest?
     /// Shown before playback when there is a saved position.
     var resumePrompt: PlayerRequest?
+    /// "How was it?" (`RatingCard`): asked once the player has closed on a title watched in that play, or opened from
+    /// a title page's rating.
+    var ratingPrompt: RatingPrompt?
     var banner: Banner?
     var countdown: TrackedTransfer?
     var showSettings = false

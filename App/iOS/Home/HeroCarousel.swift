@@ -212,6 +212,8 @@ struct MetaLine: View {
     let item: CatalogItem
     let detail: TitleDetail?
     var ratings: Ratings?
+    /// The title page: the profile's own rating ("★ 8 Your rating", or "Rate" once watched), and its IMDb one.
+    var showsYourRating = false
 
     var body: some View {
         let tmdb = detail?.item.voteAverage ?? item.voteAverage
@@ -224,6 +226,7 @@ struct MetaLine: View {
                     Label("In your library", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good)
                 }
             }
+            if showsYourRating { YourRatingLine(item: item) }
             if RatingsBadges.hasAny(ratings, tmdb: tmdb) {
                 RatingsBadges(ratings: ratings, tmdb: tmdb)
             }

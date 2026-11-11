@@ -29,6 +29,9 @@ final class UpNextUITests: XCTestCase {
         shot("upnext-1-playing")
         if !close.isHittable { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
         close.tap()
+        // Watched in this play: "How was it?" asks first (RatingUITests).
+        let notNow = app.buttons["Not now"]
+        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
 
         let row = app.descendants(matching: .any)["row.Continue Watching"]
         XCTAssertTrue(row.waitForExistence(timeout: 15), "Continue Watching is on Home")

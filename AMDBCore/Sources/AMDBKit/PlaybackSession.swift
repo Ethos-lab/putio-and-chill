@@ -38,6 +38,8 @@ public final class PlaybackSession {
     public var creditsStart: Double?
     /// The user moved on (Next Episode, its countdown): watched wherever playback stopped.
     private var markedWatched = false
+    /// A save in this play found the video watched (`RatingAsk.reachedWatched`): seeking back afterwards doesn't undo it.
+    public private(set) var reachedWatched = false
     /// This play already took the file off the finished list (done once, not at every save).
     private var unfinished = false
     /// The active profile is the main one: positions go to put.io or the source. Another profile's stay here.
@@ -130,6 +132,7 @@ public final class PlaybackSession {
     private func save(_ position: Int, duration: Double, checkpoint: Bool, closing: Bool = false) async {
         lastSaved = position
         let watchedToEnd = markedWatched || Watched.isReached(position: Double(position), duration: duration, creditsStart: creditsStart)
+        if watchedToEnd { reachedWatched = true }
         // Opening a watched video for a few seconds doesn't un-mark it (`Watched.rewatchSeconds`), here or in put.io.
         if !watchedToEnd, position < Watched.rewatchSeconds, library?.isWatched(fileID: fileID) == true {
             // Another source still hears playback ended (without a position: it stays watched there too).

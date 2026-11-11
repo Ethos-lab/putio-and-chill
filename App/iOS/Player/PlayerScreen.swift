@@ -146,6 +146,9 @@ final class PlayerCoordinator {
     static var current: PlayerCoordinator?
     /// The last player's closing save (see `endBeforeProfileSwitch`).
     private static var lastClose: Task<Void, Never>?
+    /// A title watched to its end by a player that closed because the next episode was starting (autoplay, Next
+    /// Episode): the next player's close asks about it if that player finishes nothing itself (`RatingAsk.onClose`).
+    private static var heldForRating: (prompt: RatingPrompt, at: Date)?
 
     let request: PlayerRequest
     private let engine: PlayerEngine
@@ -188,6 +191,15 @@ final class PlayerCoordinator {
     private var conversionTask: Task<Void, Never>?
     private var startSeconds = 0
     private var finished = false
+    /// The file was watched before this play (`RatingAsk.reachedWatched`: closing it again in its credits asks nothing).
+    private let watchedBefore: Bool
+    /// The player is closing because the next episode starts (Next Episode, its countdown, a version of it): no
+    /// "How was it?" now; a title finished here is held for the next player's close.
+    private var nextStarting = false
+    /// Next Episode from its card (in the credits): this one is watched, wherever it stopped.
+    private var movedOnFromCredits = false
+    /// A title the player before finished (held while this one started): asked about if this play finishes none.
+    private var heldFromBefore: RatingPrompt?
     /// Subtitles on the TV during AirPlay (the TV plays the stream itself and never sees the app's drawing). put.io's
     /// streams only.
     private var airPlaySubtitles: AirPlaySubtitleSwitcher?
@@ -201,6 +213,7 @@ final class PlayerCoordinator {
         self.source = start?.source
         self.app = app
         self.router = router
+        watchedBefore = app.library.isWatched(fileID: request.file.id)
         // With the entry, a file the library doesn't have yet (played from Files, a new transfer) still shows in
         // Continue Watching as soon as it's been watched a little.
         let entry = app.library.entries.first { $0.id == request.file.id } ?? (request.entry.match != nil ? request.entry : LibraryEntry(
@@ -259,13 +272,19 @@ final class PlayerCoordinator {
     func start(from seconds: Int, on presenter: UIViewController) {
         // Until it closes, the app's profile doesn't change under it (`finish` → `closeNow`).
         app.playerOpened(ObjectIdentifier(self))
-        chrome.onClose = { [weak self] in self?.controller.dismiss(animated: true) }
+        // Closed: everything is saved and torn down once it's off the screen, and "How was it?" may ask then.
+        chrome.onClose = { [weak self] in
+            self?.controller.dismiss(animated: true) { [weak self] in self?.finish() }
+        }
         if let item = titleItem {
             chrome.detailsLabel = item.mediaType == .tv ? "Show details" : "Movie details"
             chrome.onDetails = { [weak self] in
                 guard let self else { return }
                 let router = router
-                controller.dismiss(animated: true) { router.showTitle(item) }
+                controller.dismiss(animated: true) { [weak self] in
+                    router.showTitle(item)
+                    self?.finish()
+                }
             }
         }
         chrome.onNext = { [weak self] in self?.playNext() }
@@ -298,6 +317,9 @@ final class PlayerCoordinator {
         }
         engine.onPlay = { [weak self] in self?.resumedNow() }
         startSeconds = seconds
+        // Autoplay: the episode just finished by the player before, unless that was long ago (the next one didn't start).
+        if let held = Self.heldForRating, Date().timeIntervalSince(held.at) < 120 { heldFromBefore = held.prompt }
+        Self.heldForRating = nil
         presenter.present(controller, animated: true)
         Task { [weak self] in await self?.begin() }
         progressTask = Task { [weak self] in await self?.run() }
@@ -562,12 +584,16 @@ final class PlayerCoordinator {
         controller.onPiPChanged = { _ in }
         controller.stopPictureInPicture()
         if controller.presentingViewController != nil { controller.dismiss(animated: false) }
-        finish()
+        // Another video starts (or the profile changes): nothing is asked now.
+        finish(closing: false)
     }
 
-    private func finish() {
+    /// `closing`: the viewer closed the player (it's off the screen now), so "How was it?" may ask.
+    private func finish(closing: Bool = true) {
         guard !finished else { return }
         finished = true
+        // Before the player's torn down: where it stopped.
+        let finishedTitle = reachedWatchedInThisPlay ? ratingPrompt : nil
         progressTask?.cancel()
         gettingNext?.cancel()
         conversionTask?.cancel()
@@ -583,6 +609,34 @@ final class PlayerCoordinator {
         sourceAccess = nil
         if router.player?.id == request.id { router.player = nil }
         if Self.current === self { Self.current = nil }
+        askHowItWas(finished: finishedTitle, closing: closing)
+    }
+
+    // MARK: How was it?
+
+    /// The movie or episode this play is (nil: a file that isn't matched).
+    private var ratingPrompt: RatingPrompt? {
+        guard let item = titleItem else { return nil }
+        return RatingPrompt(item: item, season: request.season ?? request.entry.match?.season,
+                            episode: request.episode ?? request.entry.match?.episode)
+    }
+
+    /// This play took the title to its watched point (not just closed again in the credits of one watched before).
+    private var reachedWatchedInThisPlay: Bool {
+        RatingAsk.reachedWatched(sessionSawWatched: session.reachedWatched || movedOnFromCredits, position: engine.position,
+                                 duration: engine.duration, creditsStart: session.creditsStart,
+                                 startedAt: Double(startSeconds), watchedBefore: watchedBefore)
+    }
+
+    /// Asks "How was it?" about the last title finished, now that the player is off the screen; while the next
+    /// episode starts, holds it for that player's close instead. Once per title and profile on this device, only
+    /// with the setting on and no rating yet (`AppModel.shouldAskToRate`).
+    private func askHowItWas(finished: RatingPrompt?, closing: Bool) {
+        let step = RatingAsk.onClose(finished: finished, held: heldFromBefore, nextStarting: nextStarting || !closing)
+        heldFromBefore = nil
+        if let hold = step.hold { Self.heldForRating = (hold, Date()) }
+        guard let ask = step.ask, app.shouldAskToRate(key: ask.key) else { return }
+        router.ratingPrompt = ask
     }
 
     /// Saves where playback is now (in the library at once, then to put.io), finishing even if the app is leaving.
@@ -617,6 +671,8 @@ final class PlayerCoordinator {
     /// lands would put its position in the next profile.
     static func endBeforeProfileSwitch() async {
         current?.end()
+        // A title held for "How was it?" is the profile's before: the next one isn't asked about it.
+        heldForRating = nil
         guard let close = lastClose else { return }
         // Its local save is done at once; put.io's copy can wait on the network (offline: until the request gives
         // up), so the switch waits 3 seconds at most. The save itself carries on.
@@ -725,11 +781,13 @@ final class PlayerCoordinator {
         learnCredits(pressedNext: true)
         // From the Next Episode card (the credits, or its countdown): this one is watched, wherever it stopped.
         if chrome.nextUpCard != .hidden {
+            movedOnFromCredits = true
             let session = session, position = engine.position, duration = engine.duration
             BackgroundSave.run("Save playback position") { await session.markWatched(seconds: position, duration: duration) }
         }
         if let entry = next.entry {
             let app = app, router = router
+            nextStarting = true
             controller.dismiss(animated: true) {
                 router.play(entry, resumeFrom: app.library.resumeSeconds(for: entry))
             }
@@ -768,6 +826,7 @@ final class PlayerCoordinator {
             if let transfer = app.transfers.latest(tmdbID: next.target.tmdbID, season: next.season, episode: next.episode) {
                 if transfer.playableFile != nil {
                     let router = router
+                    nextStarting = true
                     controller.dismiss(animated: true) { router.play(transfer) }
                     return
                 }
@@ -786,6 +845,8 @@ final class PlayerCoordinator {
         var note: String?
         if case let .failed(message)? = chrome.nextUpGetting { note = message }
         let router = router
+        // Choosing the next episode's version: no "How was it?" over that list.
+        nextStarting = true
         controller.dismiss(animated: true) {
             router.versions = VersionsRequest(query: query, target: next.target, playNow: [], note: note)
         }

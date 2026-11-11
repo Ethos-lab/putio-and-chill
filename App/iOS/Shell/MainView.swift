@@ -82,6 +82,7 @@ struct MainView: View {
             router.versions = VersionsRequest(query: asked.query, target: asked.target, playNow: [], note: note)
         }
         .sheet(item: $router.fixMatch) { FixMatchSheet(request: $0) }
+        .sheet(item: $router.ratingPrompt) { RatingCard(prompt: $0) }
         .sheet(isPresented: $router.showSettings) { SettingsView() }
         .sheet(item: $router.addSource) { sheet in
             switch sheet {
@@ -105,6 +106,7 @@ struct MainView: View {
                 // The profile first (its positions and lists), then positions saved on other devices since last
                 // time, without waiting for a library update. Applying the main profile already started that check.
                 await app.startProfiles()
+                DemoMode.seedRatings(app)
                 await app.refreshContinueWatching(minInterval: 30)
             }
             await app.myList.load()
