@@ -20,6 +20,7 @@ struct RootView: View {
                 // keeps going, and it's ready the moment a profile is picked.
                 ZStack {
                     MainView()
+                        .readsSideRailEdge()
                         .accessibilityHidden(router.picking)
                     if router.picking {
                         ProfilePicker(finish: {

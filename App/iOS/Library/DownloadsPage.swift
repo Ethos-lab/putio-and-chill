@@ -9,6 +9,8 @@ struct DownloadsPage: View {
     @Environment(Router.self) private var router
     @Environment(OfflineDownloader.self) private var downloader
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPhone Duo: the tabs are in a side rail, so there's no bottom bar to keep clear of.
+    @Environment(\.sideRailEdge) private var railEdge
     @State private var confirmRemoveAll = false
     @State private var removingGroup: DownloadGroup?
 
@@ -55,7 +57,7 @@ struct DownloadsPage: View {
             .frame(maxWidth: 860, alignment: .leading)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Metrics.gutter(sizeClass))
-            .padding(.bottom, sizeClass == .compact ? Metrics.tabBarInset(sizeClass) + 30 : 40)
+            .padding(.bottom, sizeClass == .compact && railEdge == nil ? Metrics.tabBarInset(sizeClass) + 30 : 40)
         }
         .ambientBackground()
         .toolbar(.hidden, for: .navigationBar)

@@ -28,6 +28,8 @@ final class AetherBackend: NSObject, PlayerBackend {
     private var routeObserver: NSObjectProtocol?
 
     var videoView: UIView { surface }
+    /// The native path's AVPlayer (nil on the software path, which draws sample buffers itself).
+    var mirrorPlayer: AVPlayer? { player?.nativePlayerLayer?.player }
     var volume: Float {
         get { player?.volume ?? 1 }
         set { player?.volume = newValue }

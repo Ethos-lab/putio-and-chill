@@ -21,6 +21,9 @@ enum DemoMode {
     static var getsSeason: Bool { ProcessInfo.processInfo.arguments.contains("-demoSeasonGet") }
     static var seasonGot: Int { value(after: "-demoSeasonGet").flatMap(Int.init) ?? 2 }
 
+    /// `-demoUpdating`: the library-update indicator stays up (as while put.io is being read), to check where it fits.
+    static var showsLibraryUpdate: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoUpdating") }
+
     /// `-demoNoSourcesFile`: the demo put.io has no search-sources.json, so Get & Watch and Versions don't show.
     static var hasNoSourcesFile: Bool { ProcessInfo.processInfo.arguments.contains("-demoNoSourcesFile") }
 

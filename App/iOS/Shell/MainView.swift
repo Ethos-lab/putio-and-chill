@@ -6,8 +6,19 @@ struct MainView: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPhone Duo: the tabs go in a rail down this side instead of the bottom or top bar.
+    @Environment(\.sideRailEdge) private var railEdge
     @Environment(OfflineDownloader.self) private var downloader
     @State private var visited: Set<AppTab> = [.home]
+    /// The safe area's insets (on iPhone Duo, the status bar's strip on the rail's side).
+    @State private var safeInsets = EdgeInsets()
+    /// iPhone Duo: the status bar's column on each side (the screen's top corners).
+    @State private var statusColumn = StatusColumn()
+    /// The top tab bar's width (with whatever pills it shows) and the space it's centered in: whether the bar reaches
+    /// a pushed page's back button (`backUnderBar`).
+    @State private var barWidth: CGFloat = 0
+    @State private var barSpace: CGFloat = 0
+    @State private var backUnderBar = false
     @State private var cleanupReview: [LibraryEntry]?
     @State private var liveActivities = LiveActivityManager()
     /// The saved library and the tracked transfers have been read: a play link can be looked up. Before that (a
@@ -19,24 +30,35 @@ struct MainView: View {
         ZStack(alignment: sizeClass == .compact ? .bottom : .top) {
             ForEach(AppTab.allCases) { tab in
                 if visited.contains(tab) {
-                    TabStack(tab: tab, path: path(for: tab, router: $router))
+                    TabStack(tab: tab, path: path(for: tab, router: $router), railClearance: railClearance,
+                             backButtonDrop: backUnderBar ? Metrics.tabBarInset(sizeClass) : 0)
                         .opacity(router.tab == tab ? 1 : 0)
                         .allowsHitTesting(router.tab == tab)
                         .accessibilityHidden(router.tab != tab)
                 }
             }
-            if sizeClass == .compact {
+            if railEdge != nil {
+                // The side rail instead (an overlay, below).
+            } else if sizeClass == .compact {
                 PhoneTabBar().ignoresSafeArea(.keyboard)
             } else {
                 GlassTabBar()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
                     .ignoresSafeArea(.keyboard)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barSpace = $0 }
+        .onChange(of: barLayout, initial: true) { _, layout in backUnderBar = Self.backUnderBar(layout, was: backUnderBar) }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
+        .background { if railEdge != nil { StatusColumnReader(column: $statusColumn) } }
+        .overlay { if let railEdge { rail(on: railEdge) } }
         .overlay(alignment: .topTrailing) {
             // iPhone: Settings and status at the top right of the main pages (not over Search's field or pushed pages).
-            if sizeClass == .compact, router.tab != .search, path(for: router.tab, router: $router).wrappedValue.isEmpty {
+            // iPhone Duo: they're in the side rail.
+            if railEdge == nil, sizeClass == .compact, router.tab != .search,
+               path(for: router.tab, router: $router).wrappedValue.isEmpty {
                 PhoneStatusButtons().padding(.trailing, 16).padding(.top, 4)
             }
         }
@@ -170,7 +192,7 @@ struct MainView: View {
             if let toast = router.toast {
                 Text(toast).font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 18).padding(.vertical, 12).glassCapsule()
-                    .padding(.bottom, sizeClass == .compact ? 96 : 40)
+                    .padding(.bottom, sizeClass == .compact && railEdge == nil ? 96 : 40)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .task(id: toast) {
                         // Longer messages (the folder merge) stay up long enough to read.
@@ -179,6 +201,54 @@ struct MainView: View {
                     }
             }
         }
+    }
+
+    /// The side rail's strip: the safe-area inset on that edge (where the system draws the status bar).
+    private func strip(_ edge: HorizontalEdge) -> CGFloat {
+        edge == .leading ? safeInsets.leading : safeInsets.trailing
+    }
+
+    /// What the rail's space needs beyond the strip, should the strip be narrower; tab content keeps clear of that.
+    private var railClearance: (edge: HorizontalEdge, width: CGFloat)? {
+        guard let railEdge else { return nil }
+        return (railEdge, statusColumn.space(railEdge, strip: strip(railEdge)) - strip(railEdge))
+    }
+
+    /// Where the centered top bar's leading end is (regular width, no rail), as wide as it is now (an update or a
+    /// transfer pill widens it); nil with no top bar.
+    private var barLayout: CGFloat? {
+        guard railEdge == nil, sizeClass != .compact, barWidth > 0 else { return nil }
+        return (barSpace - barWidth) / 2
+    }
+
+    /// In a narrow window (the open iPhone Duo held upright, an iPad mini with an update and a transfer showing) the
+    /// centered top bar reaches the back button pushed pages put at their top left: then that button moves down below
+    /// the bar (the pages don't move). On when the bar starts within 8 pt of the button's visible edge, off again only once it's 16 pt clear,
+    /// so it doesn't flip back and forth at the line.
+    static func backUnderBar(_ barLeading: CGFloat?, was: Bool) -> Bool {
+        guard let barLeading else { return false }
+        let edge = BackButton.visibleReach
+        return was ? barLeading < edge + 16 : barLeading < edge + 8
+    }
+
+    /// Where the rail's space starts below the top of the safe area: under the status bar's column.
+    private func railTop(_ edge: HorizontalEdge) -> CGFloat {
+        max(0, statusColumn.bottom(edge) - safeInsets.top)
+    }
+
+    /// iPhone Duo: the rail centered in the status bar's strip, at its bottom (clear of the time and status icons at
+    /// the top), above the home indicator.
+    private func rail(on edge: HorizontalEdge) -> some View {
+        let column = statusColumn.space(edge, strip: strip(edge))
+        return SideRail()
+            .frame(width: column)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .leading ? .bottomLeading : .bottomTrailing)
+            // Into the strip: the overlay itself stays within the safe area.
+            .padding(edge == .leading ? .leading : .trailing, -strip(edge))
+            // Never up into the status bar: the rail gets only the height below it (and fits itself to that).
+            .padding(.top, railTop(edge))
+            .padding(.bottom, 4)
+            .ignoresSafeArea(.keyboard)
     }
 
     private func path(for tab: AppTab, router: Bindable<Router>) -> Binding<[Route]> {
@@ -344,6 +414,10 @@ struct MainView: View {
 private struct TabStack: View {
     let tab: AppTab
     @Binding var path: [Route]
+    /// iPhone Duo: the side rail's edge and how far past the safe area it reaches; nil with the bottom or top bar.
+    let railClearance: (edge: HorizontalEdge, width: CGFloat)?
+    /// How far pushed pages' back button moves down, below the top bar, when the bar would cover it (`backUnderBar`).
+    let backButtonDrop: CGFloat
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -352,31 +426,45 @@ private struct TabStack: View {
             root
                 // Keeps content clear of the floating tab bar; full-bleed screens ignore it on purpose.
                 .safeAreaInset(edge: sizeClass == .compact ? .bottom : .top, spacing: 0) {
-                    Color.clear.frame(height: Metrics.tabBarInset(sizeClass))
+                    Color.clear.frame(height: railClearance == nil ? Metrics.tabBarInset(sizeClass) : 0)
                 }
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case let .title(item): TitleView(item: item)
-                    case let .episode(item, key): TitleView(item: item, focus: key)
-                    case let .chart(chart): ChartPage(chart: chart)
-                    case let .person(id): PersonPage(personID: id)
-                    case let .collection(id): CollectionPage(collectionID: id)
-                    case .myList: MyListPage()
-                    // put.io screens: a sign-in page instead without put.io (signed out on one of them, or only a
-                    // Jellyfin server connected).
-                    case .downloads where app.putio == nil, .files where app.putio == nil, .trash where app.putio == nil:
-                        SignInPage(title: "put.io", message: "Sign in with put.io to browse and manage your files, its Trash and your downloads.")
-                    case .downloads: DownloadsPage()
-                    case let .files(folder): FilesPage(folder: folder)
-                    case .trash: TrashPage()
-                    case .imdbWatchlist: IMDbWatchlistPage()
-                    case let .mdbLists(kind): MDBListsPage(kind: kind)
-                    case let .mdbChart(chart, kind): MDBChartPage(chart: chart, kind: kind)
-                    case let .mdbList(list): MDBListPage(list: list)
-                    }
-                }
+                // iPhone Duo: clear of the side rail where it reaches past the status bar's strip. Always applied
+                // (0 everywhere else) so the root keeps its identity, and its state, as the rail comes and goes
+                // (the open Duo turned upright and back).
+                .safeAreaPadding(railInsets)
+                .navigationDestination(for: Route.self) { route in destination(route) }
         }
+        // On the stack, not in the destinations: pages already pushed follow it too.
+        .environment(\.backButtonDrop, backButtonDrop)
         .environment(\.keyNavTab, tab)
+    }
+
+    private var railInsets: EdgeInsets {
+        guard let railClearance else { return EdgeInsets() }
+        return railClearance.edge == .leading ? EdgeInsets(top: 0, leading: railClearance.width, bottom: 0, trailing: 0)
+            : EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: railClearance.width)
+    }
+
+    @ViewBuilder private func destination(_ route: Route) -> some View {
+        switch route {
+        case let .title(item): TitleView(item: item)
+        case let .episode(item, key): TitleView(item: item, focus: key)
+        case let .chart(chart): ChartPage(chart: chart)
+        case let .person(id): PersonPage(personID: id)
+        case let .collection(id): CollectionPage(collectionID: id)
+        case .myList: MyListPage()
+        // put.io screens: a sign-in page instead without put.io (signed out on one of them, or only a
+        // Jellyfin server connected).
+        case .downloads where app.putio == nil, .files where app.putio == nil, .trash where app.putio == nil:
+            SignInPage(title: "put.io", message: "Sign in with put.io to browse and manage your files, its Trash and your downloads.")
+        case .downloads: DownloadsPage()
+        case let .files(folder): FilesPage(folder: folder)
+        case .trash: TrashPage()
+        case .imdbWatchlist: IMDbWatchlistPage()
+        case let .mdbLists(kind): MDBListsPage(kind: kind)
+        case let .mdbChart(chart, kind): MDBChartPage(chart: chart, kind: kind)
+        case let .mdbList(list): MDBListPage(list: list)
+        }
     }
 
     @ViewBuilder private var root: some View {
@@ -388,6 +476,17 @@ private struct TabStack: View {
         case .upcoming: ComingUpView()
         case .library: LibraryView()
         }
+    }
+}
+
+/// iPhone Duo: measures the status bar's column from a view behind the tabs that ignores the safe area.
+private struct StatusColumnReader: View {
+    @Binding var column: StatusColumn
+
+    var body: some View {
+        Color.clear
+            .ignoresSafeArea()
+            .onGeometryChange(for: StatusColumn.self) { StatusColumn.measure($0) } action: { column = $0 }
     }
 }
 

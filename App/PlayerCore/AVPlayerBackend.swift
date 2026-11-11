@@ -33,6 +33,7 @@ final class AVPlayerBackend: PlayerBackend {
     var streamSubtitle: (name: String, language: String)?
 
     var videoView: UIView { layerView }
+    var mirrorPlayer: AVPlayer? { player }
     var volume: Float {
         get { player.volume }
         set { player.volume = newValue }

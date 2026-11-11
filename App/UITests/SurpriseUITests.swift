@@ -36,8 +36,8 @@ final class SurpriseUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-demoIMDb"]
         app.launch()
-        XCTAssertTrue(app.buttons["Surprise me"].waitForExistence(timeout: 20))
-        let blast = app.buttons["Blast from the past"]
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Surprise Me'")).firstMatch.waitForExistence(timeout: 20))
+        let blast = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Blast from the Past'")).firstMatch
         XCTAssertTrue(blast.exists)
         attach("1-home-card")
         blast.tap()

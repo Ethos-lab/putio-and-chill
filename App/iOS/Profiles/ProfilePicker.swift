@@ -223,8 +223,13 @@ struct ProfileButton: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
 
+    /// The profile the button shows (it shows only with one): the active one, while profiles are on.
+    static func profile(in app: AppModel) -> Profile? {
+        app.profiles.isEnabled ? app.profiles.active : nil
+    }
+
     var body: some View {
-        if app.profiles.isEnabled, let profile = app.profiles.active {
+        if let profile = Self.profile(in: app) {
             Button { router.showProfiles = true } label: {
                 AvatarView(profile: profile, photo: app.profiles.photos[profile.id], size: 36)
                     .overlay(Circle().strokeBorder(.white, lineWidth: 2))

@@ -9,56 +9,28 @@ struct CollectionPage: View {
     @Environment(Router.self) private var router
     @Environment(AmbientController.self) private var ambient
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPhone Duo: the backdrop runs under the status bar's strip on that side too.
+    @Environment(\.sideRailEdge) private var railEdge
     @State private var detail: CollectionDetail?
     @State private var failed = false
 
     var body: some View {
-        let regular = sizeClass != .compact
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                if let detail {
-                    ZStack(alignment: .bottomLeading) {
-                        RemoteImage(path: detail.backdropPath, size: "w1280", seed: detail.name)
-                            .frame(height: regular ? 440 : 300)
-                            .frame(maxWidth: .infinity)
-                            .clipped()
-                            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45),
-                                                         .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("COLLECTION").font(.caption.weight(.semibold)).tracking(3).foregroundStyle(.white.opacity(0.7))
-                            Text(detail.name.replacingOccurrences(of: " Collection", with: "").uppercased())
-                                .font(.system(size: regular ? 52 : 32, weight: .ultraLight)).tracking(regular ? 4 : 2)
-                                .lineLimit(2).minimumScaleFactor(0.6)
-                            Text("\(detail.parts.count) titles · watch in release order")
-                                .font(.footnote).foregroundStyle(.white.opacity(0.65))
-                        }
-                        .padding(.horizontal, Metrics.gutter(sizeClass))
-                        .padding(.bottom, 12)
-                    }
-                    if !detail.overview.isEmpty {
-                        Text(detail.overview).font(.callout).foregroundStyle(.white.opacity(0.8))
-                            .frame(maxWidth: 760, alignment: .leading)
-                            .padding(.horizontal, Metrics.gutter(sizeClass))
-                    }
-                    VStack(spacing: regular ? 12 : 8) {
-                        ForEach(Array(detail.parts.enumerated()), id: \.element.id) { index, item in
-                            CollectionRow(index: index + 1, item: item)
-                        }
-                    }
-                    .frame(maxWidth: 900)
-                    .padding(.horizontal, Metrics.gutter(sizeClass))
-                } else if failed {
-                    Text("Couldn't load this collection.").foregroundStyle(.secondary).padding(.top, 120).frame(maxWidth: .infinity)
-                } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 160)
-                }
+        GeometryReader { proxy in
+            // iPhone Duo open: two panes either side of the fold, once there's something to show in them.
+            switch TitleLayout.measure(proxy, railEdge: railEdge) {
+            case let .panes(strip) where detail != nil:
+                panes(detail!, strip: strip, proxy: proxy)
+                    .overlay(alignment: .topLeading) { BackButton() }
+            case let .column(sides, split):
+                page(sides: sides, split: split)
+                    .overlay(alignment: .topLeading) { BackButton() }
+            case .panes:
+                page(sides: StatusColumn.sides(proxy.safeAreaInsets, railEdge: railEdge), split: nil)
+                    .overlay(alignment: .topLeading) { BackButton() }
             }
-            .padding(.bottom, 120)
         }
-        .ignoresSafeArea(edges: .top)
         .ambientBackground()
         .toolbar(.hidden, for: .navigationBar)
-        .overlay(alignment: .topLeading) { BackButton() }
         .task {
             guard detail == nil, let catalog = app.catalog else { return }
             do {
@@ -67,6 +39,110 @@ struct CollectionPage: View {
                 ambient.focus(path: loaded.backdropPath, seed: loaded.name)
             } catch {
                 failed = true
+            }
+        }
+    }
+
+    /// One column. `sides`: iPhone Duo's side insets, which the words and rows stay inside while the backdrop runs
+    /// under them. `split`: a level fold (the open iPhone Duo held upright): the backdrop and its words end above the
+    /// strip and the overview starts below it.
+    private func page(sides: EdgeInsets, split: TitleLayout.Split?) -> some View {
+        let regular = sizeClass != .compact
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 18) {
+                if let detail {
+                    ZStack(alignment: .bottomLeading) {
+                        RemoteImage(path: detail.backdropPath, size: "w1280", seed: detail.name)
+                            .frame(height: split?.artHeight ?? (regular ? 440 : 300))
+                            .frame(maxWidth: .infinity)
+                            .clipped()
+                            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45),
+                                                         .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                        heading(detail)
+                            .padding(.horizontal, Metrics.gutter(sizeClass))
+                            .safeColumn(sides)
+                            .padding(.bottom, 12)
+                    }
+                    // Past the fold's strip (the stack adds 18 itself).
+                    .padding(.bottom, split.map { max($0.gap - 18, 0) } ?? 0)
+                    if !detail.overview.isEmpty {
+                        overview(detail)
+                            .frame(maxWidth: 760, alignment: .leading)
+                            .padding(.horizontal, Metrics.gutter(sizeClass))
+                            .safeColumn(sides)
+                    }
+                    rows(detail)
+                        .frame(maxWidth: 900)
+                        .padding(.horizontal, Metrics.gutter(sizeClass))
+                        .safeColumn(sides)
+                } else if failed {
+                    Text("Couldn't load this collection.").foregroundStyle(.secondary).padding(.top, 120).frame(maxWidth: .infinity)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 160)
+                }
+            }
+            .padding(.bottom, 120)
+        }
+        .ignoresSafeArea(edges: sides == EdgeInsets() ? .top : [.top, .horizontal])
+    }
+
+    /// iPhone Duo open, held wide: the backdrop fills the screen; the name and overview in the leading pane, the
+    /// titles in the trailing one, each scrolling on its own and ending at the fold's strip.
+    private func panes(_ detail: CollectionDetail, strip: CGRect, proxy: GeometryProxy) -> some View {
+        let size = proxy.size
+        let screen = FoldStrips.screen(size: size, safe: proxy.safeAreaInsets)
+        let trailing = max(size.width - strip.maxX, 0)
+        return ZStack(alignment: .topLeading) {
+            PaneBackdrop(path: detail.backdropPath, seed: detail.name, crease: (strip.midX - screen.minX) / max(screen.width, 1))
+            HStack(spacing: 0) {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        heading(detail)
+                        if !detail.overview.isEmpty { overview(detail) }
+                    }
+                    .padding(.horizontal, Metrics.gutter(sizeClass))
+                    // Clear of the back button above; at the bottom of the pane when it's shorter.
+                    .padding(.top, 68)
+                    .padding(.bottom, 24)
+                    .frame(minHeight: size.height, alignment: .bottomLeading)
+                }
+                .frame(width: max(strip.minX, 0))
+                Color.clear.frame(width: strip.width)
+                ScrollView(.vertical, showsIndicators: false) {
+                    rows(detail)
+                        .padding(.horizontal, Metrics.gutter(.compact))
+                        .frame(width: trailing, alignment: .leading)
+                        .padding(.top, 24)
+                        .padding(.bottom, 40)
+                }
+                .frame(width: trailing)
+                // About as wide as an iPhone: the rows take the iPhone layout.
+                .environment(\.horizontalSizeClass, .compact)
+            }
+        }
+    }
+
+    /// "COLLECTION", the name and how many titles.
+    private func heading(_ detail: CollectionDetail) -> some View {
+        let regular = sizeClass != .compact
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("COLLECTION").font(.caption.weight(.semibold)).tracking(3).foregroundStyle(.white.opacity(0.7))
+            Text(detail.name.replacingOccurrences(of: " Collection", with: "").uppercased())
+                .font(.system(size: regular ? 52 : 32, weight: .ultraLight)).tracking(regular ? 4 : 2)
+                .lineLimit(2).minimumScaleFactor(0.6)
+            Text("\(detail.parts.count) titles · watch in release order")
+                .font(.footnote).foregroundStyle(.white.opacity(0.65))
+        }
+    }
+
+    private func overview(_ detail: CollectionDetail) -> some View {
+        Text(detail.overview).font(.callout).foregroundStyle(.white.opacity(0.8))
+    }
+
+    private func rows(_ detail: CollectionDetail) -> some View {
+        VStack(spacing: sizeClass != .compact ? 12 : 8) {
+            ForEach(Array(detail.parts.enumerated()), id: \.element.id) { index, item in
+                CollectionRow(index: index + 1, item: item)
             }
         }
     }

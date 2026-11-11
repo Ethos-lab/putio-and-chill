@@ -6,6 +6,21 @@ struct GlassTabBar: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
+        // The tab names never wrap. In a narrow window (the open iPhone Duo held upright, more so with an update and a
+        // transfer showing) the tabs' padding tightens, then the transfer pill drops its percentage (the ring stays),
+        // then the padding tightens again; past that the names end in "…". Wide windows get the first, as before.
+        ViewThatFits(in: .horizontal) {
+            bar(tabPadding: 16, transferText: true)
+            bar(tabPadding: 12, transferText: true)
+            bar(tabPadding: 12, transferText: false)
+            bar(tabPadding: 8, transferText: false)
+        }
+        .padding(5)
+        .glassCapsule()
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+    }
+
+    private func bar(tabPadding: CGFloat, transferText: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(AppTab.allCases) { tab in
                 let selected = router.tab == tab
@@ -17,7 +32,8 @@ struct GlassTabBar: View {
                             Image(systemName: tab.symbol).font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 36)
                         } else {
                             Text(tab.title).font(.subheadline.weight(selected ? .semibold : .regular))
-                                .padding(.horizontal, 16).padding(.vertical, 9)
+                                .lineLimit(1)
+                                .padding(.horizontal, tabPadding).padding(.vertical, 9)
                         }
                     }
                     .foregroundStyle(selected ? .white : .white.opacity(0.6))
@@ -28,7 +44,7 @@ struct GlassTabBar: View {
                 .accessibilityLabel(tab.title)
             }
             LibraryUpdatePill()
-            TransferPill()
+            TransferPill(ringOnly: !transferText)
             Button { router.showSettings = true } label: {
                 Image(systemName: "gearshape.fill").font(.system(size: 15, weight: .semibold))
                     .frame(width: 44, height: 44).foregroundStyle(.white.opacity(0.75))
@@ -39,20 +55,19 @@ struct GlassTabBar: View {
             .accessibilityLabel("Settings")
             ProfileButton()
         }
-        .padding(5)
-        .glassCapsule()
-        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
     }
 }
 
 /// Shows while the library is being updated from put.io in the background.
-private struct LibraryUpdatePill: View {
+struct LibraryUpdatePill: View {
+    /// In the iPhone Duo's side rail: a full-size touch target in the rail's column.
+    var vertical = false
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if app.library.isRefreshing, !app.library.entries.isEmpty {
+        if app.library.isRefreshing || DemoMode.showsLibraryUpdate, !app.library.entries.isEmpty {
             Button { router.tab = .library } label: {
                 // Spins for as long as the update runs. A keyframe loop, not a state flip in onAppear: that flip lands
                 // in the pill's own insertion transaction and SwiftUI drops it, so the icon sat still.
@@ -65,6 +80,8 @@ private struct LibraryUpdatePill: View {
                     }
                     .frame(width: 34, height: 34)
                     .background(.white.opacity(0.1), in: Capsule())
+                    .frame(width: vertical ? 44 : nil, height: vertical ? 44 : nil)
+                    .contentShape(vertical ? AnyShape(Rectangle()) : AnyShape(Capsule()))
             }
             .buttonStyle(.plain)
             .transition(.scale.combined(with: .opacity))
@@ -73,21 +90,36 @@ private struct LibraryUpdatePill: View {
     }
 }
 
-private struct TransferPill: View {
+struct TransferPill: View {
+    /// In the iPhone Duo's side rail: the ring above the percentage, to fit the rail's column.
+    var vertical = false
+    /// A tight top bar: just the ring (the percentage stays in the accessibility label).
+    var ringOnly = false
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
 
+    /// The transfers the pill counts (it shows only with some): the tracked ones not yet notified.
+    static func active(in app: AppModel) -> [TrackedTransfer] {
+        app.transfers.tracked.filter { !$0.notified }
+    }
+
     var body: some View {
-        let active = app.transfers.tracked.filter { !$0.notified }
+        let active = Self.active(in: app)
         if !active.isEmpty {
             let percent = active.map(\.percent).reduce(0, +) / active.count
             Button { router.tab = .library } label: {
-                HStack(spacing: 6) {
+                let layout = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+                layout {
                     ProgressRing(progress: Double(percent) / 100, lineWidth: 2.5).frame(width: 16, height: 16)
-                    Text("\(percent)%").font(.caption.monospacedDigit().weight(.semibold))
+                    if !ringOnly {
+                        Text("\(percent)%").font(.caption.monospacedDigit().weight(.semibold))
+                            // The side rail's column has a fixed width.
+                            .dynamicTypeSize(vertical ? ...DynamicTypeSize.large : ...DynamicTypeSize.accessibility5)
+                    }
                 }
-                .padding(.horizontal, 10).padding(.vertical, 8)
-                .background(.white.opacity(0.1), in: Capsule())
+                .padding(.horizontal, vertical ? 6 : 10).padding(.vertical, 8)
+                .frame(minWidth: vertical || ringOnly ? 44 : nil, minHeight: vertical || ringOnly ? 44 : nil)
+                .background(.white.opacity(0.1), in: vertical ? AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous)) : AnyShape(Capsule()))
             }
             .buttonStyle(.plain)
             .transition(.scale.combined(with: .opacity))
