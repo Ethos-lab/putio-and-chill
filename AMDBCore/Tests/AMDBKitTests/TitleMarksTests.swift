@@ -655,6 +655,23 @@ import Testing
         #expect(state.hiddenCards[50] == nil)
     }
 
+    /// The watch log keeps its last 40 plays: one of a file long gone doesn't bring its position back (to be dropped
+    /// again at the next update).
+    @Test func aLongGoneFileDoesntComeBackFromTheWatchLog() async throws {
+        let putio = Self.treeWithDownloads()
+        let library = samsLibrary(putio)
+        await library.refresh(now: Self.t0)
+        library.noteProgress(fileID: 50, seconds: 700, now: Self.t0)
+        try await putio.deleteFiles(ids: [50])
+        await refresh(library, days: [1, 32])
+        #expect(library.exportWatchState().positions[50] == nil)
+        let play = WatchLogEntry(fileID: 50, name: "Heat.1995.mkv", tmdbID: 949, kind: .movie, title: "Heat", seconds: 700,
+                                 at: Self.t0)
+        library.noteOtherDevices([play], now: Self.t0.addingTimeInterval(33 * Self.day))
+        #expect(library.exportWatchState().positions[50] == nil)
+        #expect(!library.entries.contains { $0.id == 50 })
+    }
+
     @Test func aFileStillOnPutioLosesItsClock() async throws {
         let putio = Self.treeWithDownloads()
         let library = samsLibrary(putio)

@@ -373,10 +373,12 @@ extension LibraryIndex {
     }
 
     /// Plays from the user's other Apple devices (`WatchLog`): newer positions win, and a file this library doesn't
-    /// have shows from what the log knows about it until the next update.
+    /// have shows from what the log knows about it until the next update. A file gone long ago (`longGone`) stays out:
+    /// its position was dropped, and a play of it the log still keeps doesn't bring it back.
     public func noteOtherDevices(_ log: [WatchLogEntry], now: Date = Date()) {
         guard !log.isEmpty else { return }
-        for item in log {
+        let gone = longGone(now: now)
+        for item in log where !gone.contains(item.fileID) {
             let incoming = WatchProgress(seconds: item.seconds, at: item.at, source: .otherDevice, watchedAt: item.at,
                                          finishedAt: item.isWatched ? item.at : nil)
             let merged = WatchProgress.merged(positions[item.fileID], incoming)
