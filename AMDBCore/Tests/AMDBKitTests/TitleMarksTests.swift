@@ -332,6 +332,37 @@ import Testing
         #expect(saved.watch.titles.count == 3)
     }
 
+    /// Build 53 keeps `seen` as an unknown field and can write an old copy of it back (with newer positions, say):
+    /// the newest-wins merge here keeps every newer mark.
+    @Test func build53WritingBackAnOldSeenLosesNoMark() throws {
+        var mine = ProfileFileTests.profile()
+        mine.watch.titles = [Self.episodeKey: TitleMark(watched: true, at: Self.t0), "m:603": TitleMark(watched: true, at: Self.t0)]
+        mine.updatedAt = Self.t0
+        let first = try ProfileFile.encode(mine)
+        // This device then: the episode started again, another movie seen.
+        mine.watch.titles[Self.episodeKey] = TitleMark(watched: false, at: Self.t0.addingTimeInterval(Self.day))
+        mine.watch.titles["m:604"] = TitleMark(watched: true, at: Self.t0.addingTimeInterval(Self.day))
+        mine.updatedAt = Self.t0.addingTimeInterval(Self.day)
+        // Build 53 read the first file, kept "seen" as it was, and saved later with a new position.
+        var old = try Self.object(first)
+        var watch = try #require(old["watch"] as? [String: Any])
+        var positions = watch["positions"] as? [String: Any] ?? [:]
+        positions["42"] = ["seconds": 600, "at": ProfileFile.string(from: Self.t0.addingTimeInterval(2 * Self.day)),
+                           "source": "device", "pending": false]
+        watch["positions"] = positions
+        old["watch"] = watch
+        old["updatedAt"] = ProfileFile.string(from: Self.t0.addingTimeInterval(2 * Self.day))
+        let theirs = try ProfileFile.decode(JSONSerialization.data(withJSONObject: old))
+        #expect(theirs.watch.titles[Self.episodeKey]?.watched == true, "the old mark")
+        for merged in [Profile.merged(mine, theirs, now: Self.t0.addingTimeInterval(2 * Self.day)),
+                       Profile.merged(theirs, mine, now: Self.t0.addingTimeInterval(2 * Self.day))] {
+            let saved = Profiles.asSaved(merged)
+            #expect(saved.watch.titles == mine.watch.titles)
+            #expect(saved.watch.positions[42]?.seconds == 600, "build 53's change is kept too")
+            #expect(!saved.sameContent(as: theirs), "sent back to put.io")
+        }
+    }
+
     // MARK: Migration
 
     @Test func marksComeFromPositionsWatchedBeforeThisBuild() async throws {
