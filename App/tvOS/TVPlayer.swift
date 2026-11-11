@@ -26,6 +26,8 @@ struct TVPlayerView: UIViewControllerRepresentable {
             router.open(.versions(request))
         }
         coordinator.onClose = { [router] in router.player = nil }
+        // Another video replaced this one (a Top Shelf play while it was open): its close is the next one starting.
+        coordinator.isReplaced = { [router, request] in router.player.map { $0.id != request.id } ?? false }
         // "How was it?": shown once the player's cover has gone (TVRootView).
         coordinator.onAskRating = { [router] prompt in router.ratingWaiting = prompt }
         return coordinator
@@ -120,6 +122,9 @@ final class TVPlaybackCoordinator {
     var onClose: (() -> Void)?
     /// "How was it?" about this title (or the one finished before it), once this player has closed.
     var onAskRating: ((TVRatingPrompt) -> Void)?
+    /// Whether another video has taken this player's place (it closes because that one starts): nothing is asked then,
+    /// as iOS's `end()`; a title finished here is held by the `RatingAsk.onClose` rules.
+    var isReplaced: (() -> Bool)?
 
     /// A title watched to its end by a player that closed because the next episode was starting (autoplay, Next
     /// Episode, Get Next, a version of it): the next player's close asks about it if that player finishes nothing
@@ -698,7 +703,8 @@ final class TVPlaybackCoordinator {
     /// cover to go); while the next episode starts, holds it for that player's close instead. Once per title and
     /// profile on this TV, only with the setting on and no rating yet (`AppModel.shouldAskToRate`).
     private func askHowItWas(finished: TVRatingPrompt?) {
-        let step = RatingAsk.onClose(finished: finished, held: heldFromBefore, nextStarting: nextStarting)
+        let step = RatingAsk.onClose(finished: finished, held: heldFromBefore,
+                                     nextStarting: nextStarting || isReplaced?() == true)
         heldFromBefore = nil
         if let hold = step.hold { Self.heldForRating.hold(hold, show: hold.season != nil ? hold.item.tmdbID : nil, at: Date()) }
         if let ask = step.ask, app.shouldAskToRate(key: ask.key) { onAskRating?(ask) }
