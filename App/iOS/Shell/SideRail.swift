@@ -45,13 +45,14 @@ private struct VerticalBarEdgeReader: ViewModifier {
 /// bar. Top to bottom: the profile, the tabs (the same ones the bottom or top bar shows at this width), the library
 /// update and transfers while they run, and Settings. It sits at the bottom of the strip, like the system's own
 /// vertical bars (Photos), and never grows past the height it's given (MainView keeps the status bar out of it): when
-/// everything doesn't fit, the tabs lose their labels, then the two status pills share one slot, then the tabs scroll.
+/// everything doesn't fit, the tabs get shorter, then lose their labels, then the two status pills share one slot,
+/// then the tabs scroll.
 struct SideRail: View {
     /// The rail's width (its buttons plus the padding around them).
     static let width: CGFloat = buttonWidth + padding * 2
-    /// How far from the top of the strip the rail may reach: below the status bar's time and icons. The system doesn't
-    /// report where they end (iOS 27.2: the status bar frame is 2 pt tall, no occlusion regions, no top safe-area inset),
-    /// so this is measured: they end at about 98 pt open and 157 pt closed (where the outer camera sits above them).
+    /// How far from the top of the strip the rail may reach when the system doesn't say (MainView reads it from the
+    /// container's corner insets, iOS 26+: 124 pt open, 174 pt closed on iPhone Duo): below the status bar's time and
+    /// icons, which end at about 98 pt open and 157 pt closed.
     static let statusBarClearance: CGFloat = 164
     private static let buttonWidth: CGFloat = 56
     private static let padding: CGFloat = 5
@@ -65,6 +66,7 @@ struct SideRail: View {
     var body: some View {
         ViewThatFits(in: .vertical) {
             column(labels: true, onePill: false)
+            column(labels: true, onePill: false, compact: true)
             column(labels: false, onePill: false)
             column(labels: false, onePill: true)
             column(labels: false, onePill: true, scrolls: true)
@@ -78,19 +80,20 @@ struct SideRail: View {
         .onChange(of: router.tab, initial: true) { _, tab in if tab == .movies || tab == .tv { lastBrowse = tab } }
     }
 
-    private func column(labels: Bool, onePill: Bool, scrolls: Bool = false) -> some View {
-        VStack(spacing: 2) {
+    /// `compact`: labelled tabs 46 pt tall with nothing between the buttons.
+    private func column(labels: Bool, onePill: Bool, compact: Bool = false, scrolls: Bool = false) -> some View {
+        VStack(spacing: compact ? 0 : 2) {
             if app.profiles.isEnabled, app.profiles.active != nil {
                 ProfileButton()
                 RailDivider()
             }
             if scrolls {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 2) { tabs(labels: labels) }
+                    VStack(spacing: 2) { tabs(labels: labels, compact: compact) }
                 }
                 .scrollBounceBehavior(.basedOnSize)
             } else {
-                tabs(labels: labels)
+                tabs(labels: labels, compact: compact)
             }
             if onePill, hasTransfers {
                 // One slot: the transfers (the library update shows again once they're done).
@@ -116,12 +119,12 @@ struct SideRail: View {
 
     /// Compact width (closed): the iPhone bar's five tabs, Movies and TV sharing Browse. Wider (open): every tab, as
     /// on the iPad's bar.
-    @ViewBuilder private func tabs(labels: Bool) -> some View {
+    @ViewBuilder private func tabs(labels: Bool, compact: Bool) -> some View {
         if sizeClass == .compact {
             ForEach(PhoneTabBar.Item.allCases, id: \.self) { item in
                 let selected = item.contains(router.tab)
                 tab(item.title, short: item == .upcoming ? "Coming" : item.title, symbol: item.symbol, labels: labels,
-                    selected: selected) {
+                    compact: compact, selected: selected) {
                     if selected { router.popToRoot(router.tab); return }
                     router.tab = switch item {
                     case .home: .home
@@ -136,24 +139,24 @@ struct SideRail: View {
             ForEach(AppTab.allCases) { tab in
                 let selected = router.tab == tab
                 self.tab(tab.title, short: tab == .upcoming ? "Coming" : tab.title, symbol: tab.symbol, labels: labels,
-                         selected: selected) {
+                         compact: compact, selected: selected) {
                     if selected { router.popToRoot(tab) } else { router.tab = tab }
                 }
             }
         }
     }
 
-    private func tab(_ title: String, short: String, symbol: String, labels: Bool, selected: Bool,
+    private func tab(_ title: String, short: String, symbol: String, labels: Bool, compact: Bool, selected: Bool,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 3) {
+            VStack(spacing: compact ? 0 : 3) {
                 Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).frame(height: 22)
                 if labels {
                     Text(short).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
             .foregroundStyle(selected ? .white : .white.opacity(0.62))
-            .frame(width: Self.buttonWidth, height: labels ? 52 : 44)
+            .frame(width: Self.buttonWidth, height: labels ? (compact ? 46 : 52) : 44)
             .background {
                 RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(selected ? 0.16 : 0))
             }

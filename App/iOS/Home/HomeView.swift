@@ -87,10 +87,34 @@ struct HomeView: View {
                     .padding(20).glassRounded().padding(.horizontal, 24)
                 }
             }
-            .padding(.leading, sides.leading)
-            .padding(.trailing, sides.trailing)
+            .safeColumn(sides)
         }
         .padding(.bottom, 120)
+    }
+}
+
+extension View {
+    /// iPhone Duo: Home's text and rows stay in the safe area while its artwork runs under the status bar's strip.
+    /// Without side insets (every other device) nothing changes.
+    func safeColumn(_ insets: EdgeInsets) -> some View { modifier(SafeColumn(insets: insets)) }
+}
+
+/// Keeps a column inside the safe area's side insets even when a row is wider than the screen (the largest text
+/// sizes): the column is exactly as wide as it's offered (`minWidth: 0`), so an over-wide row can't widen Home, and
+/// what sticks out is cut at the safe area's side edges, not drawn under the time. Only sideways: focus rings and glows
+/// above and below stay.
+private struct SafeColumn: ViewModifier {
+    let insets: EdgeInsets
+
+    func body(content: Content) -> some View {
+        if insets == EdgeInsets() {
+            content
+        } else {
+            content
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipShape(SidesOnly())
+                .padding(insets)
+        }
     }
 }
 
@@ -152,4 +176,9 @@ private struct SurpriseCard: View {
             .padding(.horizontal, 16).padding(.vertical, 9)
             .background(filled ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.16)), in: Capsule())
     }
+}
+
+/// Clips at the left and right edges only (40 pt of room above and below).
+private struct SidesOnly: Shape {
+    func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -40)) }
 }

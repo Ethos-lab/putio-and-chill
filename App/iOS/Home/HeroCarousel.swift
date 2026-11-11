@@ -65,6 +65,8 @@ private struct HeroPage: View {
 
     var body: some View {
         let regular = sizeClass != .compact
+        // iPhone Duo (artwork under the strip): the one-line labels end in "…" rather than being cut at the safe area.
+        let oneLine: Int? = textInsets == EdgeInsets() ? nil : 1
         ZStack(alignment: .bottomLeading) {
             ZStack {
                 RemoteImage(path: item.backdropPath, size: "w1280", seed: item.title)
@@ -80,12 +82,14 @@ private struct HeroPage: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("#\(rank) TRENDING · \(item.mediaType == .tv ? "SERIES" : "FILM")")
                     .font(.caption.weight(.semibold)).tracking(2).foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(oneLine)
                 Text(item.title.uppercased())
                     .font(.system(size: regular ? 58 : 34, weight: .ultraLight))
                     .tracking(regular ? 5 : 2)
                     .lineLimit(2).minimumScaleFactor(0.6)
                     .frame(maxWidth: regular ? 820 : 360, alignment: .leading)
                 MetaLine(item: item, detail: nil, ratings: ratings)
+                    .lineLimit(oneLine)
                 if !item.overview.isEmpty {
                     Text(item.overview).font(.callout).foregroundStyle(.white.opacity(0.8)).lineLimit(3)
                         .frame(maxWidth: 520, alignment: .leading)
@@ -99,7 +103,7 @@ private struct HeroPage: View {
                 .padding(.top, 4)
             }
             .padding(.horizontal, Metrics.gutter(sizeClass))
-            .modifier(SafeTextColumn(insets: textInsets))
+            .safeColumn(textInsets)
             .padding(.bottom, 44)
         }
         .task(id: item.id) {
@@ -121,24 +125,6 @@ private struct HeroPage: View {
                 if app.canGet { Label("Get & Watch", systemImage: "play.fill") } else { Label("More Info", systemImage: "info.circle") }
             }
             .buttonStyle(.primaryPill)
-        }
-    }
-}
-
-/// iPhone Duo: the hero's text stays in the safe area while its artwork runs under the status bar's strip, even when
-/// a line is wider than the screen (the largest text sizes): it's cut at the safe area's edge, not drawn under the
-/// time. Without side insets (every other device) nothing changes.
-private struct SafeTextColumn: ViewModifier {
-    let insets: EdgeInsets
-
-    func body(content: Content) -> some View {
-        if insets == EdgeInsets() {
-            content
-        } else {
-            content
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .clipped()
-                .padding(insets)
         }
     }
 }

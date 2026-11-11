@@ -12,6 +12,8 @@ struct MainView: View {
     @State private var visited: Set<AppTab> = [.home]
     /// The safe area's insets (on iPhone Duo, the status bar's strip on the rail's side).
     @State private var safeInsets = EdgeInsets()
+    /// iPhone Duo: how far down the status bar's column reaches on each side (the screen's top corner insets).
+    @State private var statusColumn = StatusColumn()
     @State private var cleanupReview: [LibraryEntry]?
     @State private var liveActivities = LiveActivityManager()
     /// The saved library and the tracked transfers have been read: a play link can be looked up. Before that (a
@@ -41,6 +43,7 @@ struct MainView: View {
             }
         }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
+        .background { if railEdge != nil { StatusColumnReader(column: $statusColumn) } }
         .overlay { if let railEdge { rail(on: railEdge) } }
         .overlay(alignment: .topTrailing) {
             // iPhone: Settings and status at the top right of the main pages (not over Search's field or pushed pages).
@@ -202,6 +205,13 @@ struct MainView: View {
         return (railEdge, max(0, SideRail.width + 8 - strip(railEdge)))
     }
 
+    /// Where the rail's space starts below the top of the safe area: under the status bar's column, as the system
+    /// reports it (the top corner inset on that side), else a measured clearance.
+    private func railTop(_ edge: HorizontalEdge) -> CGFloat {
+        let column = edge == .leading ? statusColumn.leading : statusColumn.trailing
+        return max(0, (column > 0 ? column : SideRail.statusBarClearance) - safeInsets.top)
+    }
+
     /// iPhone Duo: the rail centered in the status bar's strip, at its bottom (clear of the time and status icons at
     /// the top), above the home indicator.
     private func rail(on edge: HorizontalEdge) -> some View {
@@ -212,7 +222,7 @@ struct MainView: View {
             // Into the strip: the overlay itself stays within the safe area.
             .padding(edge == .leading ? .leading : .trailing, -strip(edge))
             // Never up into the status bar: the rail gets only the height below it (and fits itself to that).
-            .padding(.top, SideRail.statusBarClearance)
+            .padding(.top, railTop(edge))
             .padding(.bottom, 4)
             .ignoresSafeArea(.keyboard)
     }
@@ -426,6 +436,29 @@ private struct TabStack: View {
         case .search: SearchView()
         case .upcoming: ComingUpView()
         case .library: LibraryView()
+        }
+    }
+}
+
+/// How far down the screen's top corners are taken on each side. On iPhone Duo the corner on the status bar's side is
+/// as tall as its column (iOS 27.2: 124 pt open, 174 pt closed, which is also where `UIView.LayoutRegion.bar(onEdge:)`
+/// puts a system bar on that edge).
+private struct StatusColumn: Equatable {
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
+}
+
+private struct StatusColumnReader: View {
+    @Binding var column: StatusColumn
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Color.clear
+                .ignoresSafeArea()
+                .onGeometryChange(for: StatusColumn.self) { proxy in
+                    let corners = proxy.containerCornerInsets
+                    return StatusColumn(leading: corners.topLeading.height, trailing: corners.topTrailing.height)
+                } action: { column = $0 }
         }
     }
 }
