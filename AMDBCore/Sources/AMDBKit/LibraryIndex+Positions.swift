@@ -188,7 +188,7 @@ extension LibraryIndex {
         var unsure = leftUnread.filter { !present.contains($0.key) }
         for (id, key) in before where !present.contains(id) {
             guard let key, key != .putio else { continue }
-            if !readInFull.contains(key) { unsure[id] = key }
+            if readInFull.contains(key) { start(id) } else { unsure[id] = key }
         }
         for (id, key) in unsure where readInFull.contains(key) {
             start(id)

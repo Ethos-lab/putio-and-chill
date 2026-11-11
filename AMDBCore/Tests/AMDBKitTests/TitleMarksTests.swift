@@ -726,6 +726,20 @@ import Testing
         #expect(library.missingSince[b.entry.id] == Self.t0.addingTimeInterval(2 * Self.day), "read in full: gone")
     }
 
+    @Test func anotherSourcesFullReadStartsTheClockAtOnce() async throws {
+        let a = FakeSource.item("a", name: "Heat.1995.mkv"), b = FakeSource.item("b", name: "Dune.Part.Two.2024.mkv")
+        let source = FakeSource(items: [a, b])
+        let library = LibraryIndex(store: LocalStore(fileURL: nil))
+        library.configure(sources: [source], putio: nil, catalog: LibraryIndexTests.catalog)
+        library.adoptWatchState(ProfileWatchState(), followsShared: false)
+        await library.refresh(now: Self.t0)
+        library.noteProgress(fileID: b.entry.id, seconds: 700, now: Self.t0)
+        // Deleted on the server; every read from here on is complete.
+        source.items = [a]
+        await refresh(library, days: [1, 2])
+        #expect(library.missingSince[b.entry.id] == Self.t0.addingTimeInterval(Self.day), "gone in the first full read")
+    }
+
     @Test func aCaptureLeavesLongGoneFilesOutOfTheProfile() async throws {
         let app = AppProfilesTests().makeApp()
         await app.startProfiles(now: ProfilesTests.now)
