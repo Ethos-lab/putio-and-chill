@@ -13,13 +13,11 @@ final class TVNextUpUITests: XCTestCase {
         }
     }
 
-    /// The player's buttons aren't in the accessibility tree: records the screen when the credits start and after
-    /// the countdown.
+    /// Records the screen when the credits start and after the countdown. A marker at 1755 s, 10 s after where the
+    /// demo episode starts: without one, its estimate (1737 s) would have the panel up from the first frame.
     func testNextEpisodeOffer() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoScreen", "player-episode"]
-        app.launch()
-        sleep(16)
+        let app = launch(creditsAt: 1755)
+        XCTAssertTrue(nextEpisode(in: app).waitForExistence(timeout: 40), "Next Episode once the credits start")
         shot("tv-nextup-offer")
         sleep(9)
         shot("tv-nextup-after-countdown")
