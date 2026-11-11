@@ -177,6 +177,8 @@ public final class AppModel {
     public internal(set) var ratings: [String: TitleRating] = [:]
     /// Bumped when `ratings` change here or from elsewhere (the 30-second check's `ProfileChangeMark`).
     @ObservationIgnored var ratingsVersion = 0
+    /// The ratings made without put.io (`LocalState.signedOutRatings`): the app's while signed out, and only then.
+    @ObservationIgnored var signedOutRatings: [String: TitleRating] = [:]
     /// Per profile id, the titles this device already asked to rate (`LocalState.ratingAsks`).
     @ObservationIgnored var ratingAsks: [String: [String: Date]] = [:]
     /// The last write of `ratings` and `ratingAsks` to the local store (each waits for the one before).
@@ -311,8 +313,14 @@ public final class AppModel {
         appliedProfileID = applied?.id
         appliedIsMain = applied?.isMain ?? true
         if !appliedIsMain { library.adoptWatchState(ProfileWatchState(), followsShared: false) }
-        // The ratings kept here are the held profile's only (a launch as another one starts without them).
-        if let held = store.initialHeldRatings, held.profileID == applied?.id { ratings = held.ratings }
+        // The ratings kept here are the held profile's of this account only (a launch as another one, or as another
+        // account's, starts without them); signed out, this device's own.
+        signedOutRatings = store.initialSignedOutRatings
+        if account == nil {
+            ratings = signedOutRatings
+        } else if let held = store.initialHeldRatings, held.account == account, held.profileID == applied?.id {
+            ratings = held.ratings
+        }
         ratingAsks = store.initialRatingAsks
         transfers = TransferMonitor(store: store)
         registry = SourceRegistry(

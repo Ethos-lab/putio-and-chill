@@ -124,8 +124,10 @@ public struct LocalState: Codable, Sendable, Equatable {
     public var folders: [FolderRecord] = []
     /// Per show (TMDB id): how many seconds before the end the credits started, last few watches (this device only).
     public var creditsSamples: [Int: [Double]] = [:]
-    /// The ratings of the profile the app holds (`AppModel.ratings`); its file has them too.
+    /// The ratings of the profile the app holds (`AppModel.ratings`), of which put.io account; its file has them too.
     public var heldRatings: HeldRatings?
+    /// The ratings made without put.io (media servers only): this device's own, never any account's profile's.
+    public var signedOutRatings: [String: TitleRating] = [:]
     /// Per profile id ("" before any profile), the titles (`TitleMarks.key`) this device already asked to rate, and
     /// when: never asked again here. This device's only, never in a profile file.
     public var ratingAsks: [String: [String: Date]] = [:]
@@ -134,7 +136,7 @@ public struct LocalState: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case matches, unmatched, unmatchedAt, pending, recentSearches, lastPlayed, folderIDs, myList, finished, downloads, subtitleChoices
         case imdbWatchlist, imdbMatches, imdbArtworkCheckedAt, followedShows, matchOverrides, badReleases, jellyfinServers
-        case plexAccount, plexServers, webdavServers, folders, creditsSamples, heldRatings, ratingAsks
+        case plexAccount, plexServers, webdavServers, folders, creditsSamples, heldRatings, signedOutRatings, ratingAsks
     }
 
     /// Every field is optional on disk, so files written by older versions keep loading.
@@ -160,6 +162,7 @@ public struct LocalState: Codable, Sendable, Equatable {
         jellyfinServers = try c.decodeIfPresent([JellyfinServer].self, forKey: .jellyfinServers) ?? []
         creditsSamples = (try? c.decodeIfPresent([Int: [Double]].self, forKey: .creditsSamples)) ?? [:]
         heldRatings = try? c.decodeIfPresent(HeldRatings.self, forKey: .heldRatings)
+        signedOutRatings = (try? c.decodeIfPresent([String: TitleRating].self, forKey: .signedOutRatings)) ?? [:]
         ratingAsks = (try? c.decodeIfPresent([String: [String: Date]].self, forKey: .ratingAsks)) ?? [:]
         // Newer fields: one that doesn't read is dropped rather than losing the whole file.
         plexAccount = (try? c.decodeIfPresent(PlexAccount.self, forKey: .plexAccount)) ?? nil
@@ -208,6 +211,7 @@ public actor LocalStore {
         initialFolders = state.folders
         initialCreditsSamples = state.creditsSamples
         initialHeldRatings = state.heldRatings
+        initialSignedOutRatings = state.signedOutRatings
         initialRatingAsks = state.ratingAsks
     }
 
@@ -230,6 +234,7 @@ public actor LocalStore {
     public nonisolated let initialCreditsSamples: [Int: [Double]]
     /// The held profile's ratings and the titles already asked about, as read at launch.
     public nonisolated let initialHeldRatings: HeldRatings?
+    public nonisolated let initialSignedOutRatings: [String: TitleRating]
     public nonisolated let initialRatingAsks: [String: [String: Date]]
 
     public func update(_ body: @Sendable (inout LocalState) -> Void) {

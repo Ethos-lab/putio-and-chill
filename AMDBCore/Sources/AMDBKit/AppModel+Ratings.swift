@@ -65,19 +65,34 @@ extension AppModel {
         keepRatingsOnDevice()
     }
 
-    /// Writes the ratings (as the applied profile's) and the asks to the local store, after any write before.
+    /// Writes the ratings (as the applied profile's of this put.io account; signed out, as this device's own) and the
+    /// asks to the local store, after any write before.
     func keepRatingsOnDevice() {
-        let held = HeldRatings(profileID: appliedProfileID, ratings: ratings)
+        let account = profilesAccountKey
+        let held = HeldRatings(profileID: appliedProfileID, ratings: ratings, account: account)
+        if account == nil { signedOutRatings = ratings }
         let asks = ratingAsks
         let previous = ratingsKept
         let store = store
         ratingsKept = Task {
             await previous?.value
             await store.update { state in
-                state.heldRatings = held
+                if account == nil { state.signedOutRatings = held.ratings } else { state.heldRatings = held }
                 state.ratingAsks = asks
             }
         }
+    }
+
+    /// put.io signed in, out or to another account (`configureProfiles`): the ratings are that account's, never the
+    /// one's before. Those of its profile the app holds (its copy here; the start applies the profile picked), none
+    /// before one is; signed out, this device's own (`signedOutRatings`), which never go to an account's profile.
+    func useAccountsRatings() {
+        if profilesAccountKey == nil {
+            ratings = signedOutRatings
+        } else {
+            ratings = appliedProfileID.flatMap { id in profiles.all.first { $0.id == id } }?.ratings ?? [:]
+        }
+        ratingsChanged()
     }
 
     /// The ratings the app holds once `profile` is applied: its own; for the profile the app already holds, what's

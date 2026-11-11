@@ -304,6 +304,12 @@ extension AppProfilesTests {
         await store.update { $0.heldRatings = held }
         let app = makeApp(store: LocalStore(fileURL: stateFile))
         #expect(app.ratings.isEmpty)
+        // Nobody's profile (before any), but of no account it says: not this one's.
+        await store.update { $0.heldRatings = HeldRatings(profileID: nil, ratings: held.ratings) }
+        #expect(makeApp(store: LocalStore(fileURL: stateFile)).ratings.isEmpty)
+        // Nor another account's.
+        await store.update { $0.heldRatings = HeldRatings(profileID: nil, ratings: held.ratings, account: "putio-other") }
+        #expect(makeApp(store: LocalStore(fileURL: stateFile)).ratings.isEmpty)
     }
 
     @Test func anotherDevicesRatingArrives() async throws {
@@ -325,6 +331,150 @@ extension AppProfilesTests {
         await there.ratingsSave?.value
         await here.refreshProfiles(force: true, now: Self.now.addingTimeInterval(120))
         #expect(here.rating(for: Self.ratedMovie) == nil)
+    }
+
+    // MARK: Accounts
+
+    /// Two put.io accounts, each with a main profile (B's made on another device, with a rating of its own), and an
+    /// app signed in to A as its main profile with a rating.
+    func twoAccounts(defaults: UserDefaults = testDefaults(), store: LocalStore = LocalStore(fileURL: nil),
+                     directory: URL? = nil) async throws -> (app: AppModel, a: FakePutio, b: FakePutio) {
+        let a = FakePutio()
+        a.accountUserID = 1
+        let b = FakePutio()
+        b.accountUserID = 2
+        let elsewhere = makeApp(b)
+        await elsewhere.startProfiles(now: Self.now)
+        elsewhere.rate(key: Self.ratedEpisode, value: 4, now: Self.now)
+        await elsewhere.ratingsSave?.value
+        let app = makeApp(a, defaults: defaults, store: store, directory: directory, accounts: ["q": b])
+        await app.startProfiles(now: Self.now)
+        app.rate(key: Self.ratedMovie, value: 9, now: Self.now.addingTimeInterval(1))
+        await app.ratingsSave?.value
+        await app.ratingsKept?.value
+        return (app, a, b)
+    }
+
+    /// Signed out of A as its main profile, then in to B: B's main profile gets none of A's ratings (also when this
+    /// device's history waits for a pick and goes to B's main), and A's are back when A signs in again.
+    @Test(arguments: [false, true])
+    func ratingsNeverGoToAnotherAccount(deviceHasHistory: Bool) async throws {
+        let (app, a, b) = try await twoAccounts()
+        if deviceHasHistory { await app.myList.toggle(Self.heat) }
+        app.signOutOfPutio()
+        #expect(app.rating(for: Self.ratedMovie) == nil, "A's ratings aren't shown signed out")
+
+        app.setToken("q", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        let bMain = try #require(app.profiles.all.first { $0.isMain })
+        if deviceHasHistory {
+            #expect(app.hasUnclaimedHistory)
+            await app.pickProfile(bMain.id)
+        }
+        #expect(app.appliedProfileID == bMain.id)
+        #expect(app.rating(for: Self.ratedMovie) == nil)
+        #expect(app.rating(for: Self.ratedEpisode) == 4, "B's own")
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(20))
+        await app.ratingsSave?.value
+        #expect(await mainInPutio(b)?.ratings.mapValues(\.value) == [Self.ratedEpisode: 4])
+
+        app.signOutOfPutio()
+        app.setToken("p", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(30))
+        if deviceHasHistory, let aMain = app.profiles.all.first(where: { $0.isMain }) {
+            #expect(app.hasUnclaimedHistory, "the history waits for a pick again")
+            await app.pickProfile(aMain.id)
+        }
+        #expect(app.rating(for: Self.ratedMovie) == 9, "A's are back")
+        #expect(app.rating(for: Self.ratedEpisode) == nil)
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(40))
+        #expect(await mainInPutio(a)?.ratings.mapValues(\.value) == [Self.ratedMovie: 9])
+    }
+
+    /// Straight from A to B (another token, no sign-out between).
+    @Test func ratingsStayWithTheirAccountWhenTheTokenChanges() async throws {
+        let (app, _, b) = try await twoAccounts()
+        app.setToken("q", for: .putio)
+        #expect(app.ratings.isEmpty)
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(app.rating(for: Self.ratedMovie) == nil)
+        #expect(app.rating(for: Self.ratedEpisode) == 4)
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(20))
+        #expect(await mainInPutio(b)?.ratings.mapValues(\.value) == [Self.ratedEpisode: 4])
+    }
+
+    /// Back to A with a new token (its account learned from put.io): A's ratings, kept under A's key on the device.
+    /// Also on Apple TV, where nothing is applied until Who's watching? is answered.
+    @Test(arguments: [false, true])
+    func signingInAgainWithANewTokenBringsTheRatingsBack(asksEveryLaunch: Bool) async throws {
+        let directory = ProfilesTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stateFile = directory.appending(path: "state.json")
+        let defaults = testDefaults()
+        let (app, a, b) = try await twoAccounts(defaults: defaults, store: LocalStore(fileURL: stateFile), directory: directory)
+        app.asksWhoIsWatchingEveryLaunch = asksEveryLaunch
+        app.signOutOfPutio()
+        app.setToken("p2", for: .putio)
+        #expect(app.ratings.isEmpty, "not known to be A's yet")
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(app.rating(for: Self.ratedMovie) == 9)
+        await app.ratingsKept?.value
+        let relaunched = makeApp(a, tokens: [.putio: "p2", .tmdb: "t"], defaults: defaults,
+                                 store: LocalStore(fileURL: stateFile), directory: directory, accounts: ["q": b])
+        #expect(relaunched.rating(for: Self.ratedMovie) == 9, "at launch, before put.io is read")
+    }
+
+    /// Ratings made signed out (media servers only) stay this device's: across a relaunch signed out, never shown for
+    /// or given to an account's profile, back once signed out again.
+    @Test func ratingsMadeSignedOutStayOnTheDevice() async throws {
+        let directory = ProfilesTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stateFile = directory.appending(path: "state.json")
+        let defaults = testDefaults()
+        let (app, a, b) = try await twoAccounts(defaults: defaults, store: LocalStore(fileURL: stateFile))
+        app.signOutOfPutio()
+        app.rate(key: Self.ratedEpisode, value: 7, now: Self.now.addingTimeInterval(5))
+        await app.ratingsKept?.value
+        #expect(app.ratings.mapValues(\.value) == [Self.ratedEpisode: 7])
+
+        // A relaunch signed out shows what the session showed.
+        let signedOut = makeApp(a, tokens: [.tmdb: "t"], defaults: defaults, store: LocalStore(fileURL: stateFile),
+                                accounts: ["q": b])
+        #expect(signedOut.ratings.mapValues(\.value) == [Self.ratedEpisode: 7])
+
+        // A launch signed in to B: the device's copy isn't B's.
+        let launchedAsB = makeApp(a, tokens: [.putio: "q", .tmdb: "t"], defaults: defaults,
+                                  store: LocalStore(fileURL: stateFile), accounts: ["q": b])
+        #expect(launchedAsB.ratings.isEmpty, "before put.io is read")
+        await launchedAsB.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(launchedAsB.rating(for: Self.ratedEpisode) == 4, "B's own")
+        await launchedAsB.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(20))
+        #expect(await mainInPutio(b)?.ratings == [Self.ratedEpisode: TitleRating(value: 4, at: Self.now)])
+
+        // Signing in during the session: the same.
+        app.setToken("q", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(30))
+        #expect(app.rating(for: Self.ratedEpisode) == 4)
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(40))
+        #expect(await mainInPutio(b)?.ratings == [Self.ratedEpisode: TitleRating(value: 4, at: Self.now)])
+        app.signOutOfPutio()
+        #expect(app.ratings.mapValues(\.value) == [Self.ratedEpisode: 7], "this device's own again")
+        #expect(await mainInPutio(a)?.ratings.mapValues(\.value) == [Self.ratedMovie: 9])
+    }
+
+    /// Signed out as another profile: the main profile's copy is applied, but none of that account's ratings show.
+    @Test func signingOutAsAnotherProfileShowsNoneOfTheAccountsRatings() async throws {
+        let (app, _, b) = try await twoAccounts()
+        let sara = sara(app)
+        await app.profiles.add(sara)
+        await app.switchProfile(to: sara.id, now: Self.now.addingTimeInterval(2))
+        app.rate(key: Self.ratedEpisode, value: 2, now: Self.now.addingTimeInterval(3))
+        app.signOutOfPutio()
+        #expect(app.ratings.isEmpty)
+        app.setToken("q", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(10))
+        await app.saveActiveProfileIfChanged(now: Self.now.addingTimeInterval(20))
+        #expect(await mainInPutio(b)?.ratings == [Self.ratedEpisode: TitleRating(value: 4, at: Self.now)])
     }
 
     // MARK: Asking
@@ -396,8 +546,9 @@ extension AppProfilesTests {
         let older = try JSONDecoder().decode(LocalState.self, from: Data(#"{"recentSearches":["heat"]}"#.utf8))
         #expect(older.recentSearches == ["heat"])
         #expect(older.ratingAsks.isEmpty && older.heldRatings == nil)
-        let odd = try JSONDecoder().decode(LocalState.self, from: Data(#"{"recentSearches":["heat"],"ratingAsks":"x","heldRatings":[1]}"#.utf8))
+        let odd = try JSONDecoder().decode(LocalState.self, from: Data(
+            #"{"recentSearches":["heat"],"ratingAsks":"x","heldRatings":[1],"signedOutRatings":7}"#.utf8))
         #expect(odd.recentSearches == ["heat"])
-        #expect(odd.ratingAsks.isEmpty && odd.heldRatings == nil)
+        #expect(odd.ratingAsks.isEmpty && odd.heldRatings == nil && odd.signedOutRatings.isEmpty)
     }
 }

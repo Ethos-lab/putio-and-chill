@@ -947,6 +947,10 @@ extension AppModel {
             if !captured.sameContent(as: local) { profiles.keep(captured) }
         }
         if !appliedIsMain { resetToMainOrDefaults(profiles.all.first(where: \.isMain), withoutPutio: true) }
+        // The ratings (in the local copy now) aren't the next account's: `configureProfiles` puts the next one's in
+        // place. Not kept as none on the device either: that copy says whose they are, and is this account's again.
+        ratings = [:]
+        ratingsVersion += 1
     }
 
     /// The app as one person: the main profile's copy when there is one, else the defaults (empty lists and
@@ -1002,6 +1006,8 @@ extension AppModel {
             appliedProfileID = Self.appliedRecord(in: userDefaults).flatMap { record in
                 record.account == profilesAccountKey && record.isMain == appliedIsMain ? record.id : nil
             }
+            // Unlike the watch state (the device's own becomes main's), ratings never go from one account to another.
+            useAccountsRatings()
         }
     }
 
@@ -1024,9 +1030,15 @@ extension AppModel {
         if let record, record.account == old {
             recordApplied()
         } else if appliedProfileID == nil, let record, record.account == learned, record.isMain == appliedIsMain {
-            // Signed in again to the account the app held a profile of (with a new token).
+            // Signed in again to the account the app held a profile of (with a new token): its ratings too.
             appliedProfileID = record.id
+            if let local = profiles.all.first(where: { $0.id == record.id }) {
+                ratings = TitleRatings.merged(local.ratings, ratings)
+                ratingsVersion += 1
+            }
         }
+        // The ratings kept here are this account's, under its key now.
+        keepRatingsOnDevice()
     }
 
     /// A put.io token as a key (never the token itself).

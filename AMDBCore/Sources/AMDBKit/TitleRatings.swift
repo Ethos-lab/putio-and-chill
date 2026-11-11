@@ -73,11 +73,15 @@ struct LenientRating: Decodable {
 }
 
 /// The ratings of the profile the app holds, kept on the device (`LocalState.heldRatings`) so they show at launch
-/// before put.io is read, and without put.io at all. Read back only while the app holds that same profile.
+/// before put.io is read. Read back only while the app holds that same profile of that same put.io account.
 public struct HeldRatings: Codable, Sendable, Equatable {
-    /// Whose they are (nil: the app's own, before any profile).
+    /// Whose they are (nil: the account's before any profile).
     public var profileID: String?
     public var ratings: [String: TitleRating]
+    /// The put.io account they're of (`AppModel.profilesAccountKey`); nil in a copy that didn't say (never read back).
+    public var account: String?
 
-    public init(profileID: String?, ratings: [String: TitleRating]) { self.profileID = profileID; self.ratings = ratings }
+    public init(profileID: String?, ratings: [String: TitleRating], account: String? = nil) {
+        self.profileID = profileID; self.ratings = ratings; self.account = account
+    }
 }
