@@ -159,66 +159,66 @@ private struct SafeColumn: ViewModifier {
     }
 }
 
-/// "Can't decide?": Surprise me (something new) or Blast from the past (something watched before). The buttons sit
-/// beside the words when they fit, under them on a phone.
+/// "Can't decide?": two cards as on Apple TV, Surprise Me (something new) and Blast from the Past (something watched
+/// before), each with its own icon. Side by side when they fit, one under the other on a phone and at large text sizes.
 private struct SurpriseCard: View {
-    /// iPhone Duo open: the card ends before the fold, so its words don't run across it (`HeroFit.textMaxWidth`).
+    /// iPhone Duo open: the cards end before the fold, so their words don't run across it (`HeroFit.textMaxWidth`).
     var maxWidth: CGFloat?
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 14) {
-                words
-                Spacer(minLength: 8)
-                buttons
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                words
-                // With the largest text sizes the two don't fit side by side: one under the other then, or the card
-                // (and all of Home with it) grows wider than the screen.
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Can't decide?").font(.headline)
+            if sizeClass == .compact {
+                stacked
+            } else {
                 ViewThatFits(in: .horizontal) {
-                    buttons
-                    VStack(alignment: .leading, spacing: 8) { surpriseButton; blastButton }.buttonStyle(.lift)
+                    HStack(spacing: 12) { surprise; blast }.fixedSize(horizontal: false, vertical: true)
+                    stacked
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(14)
-        .glassRounded(18)
-        .frame(maxWidth: 720)
+        .frame(maxWidth: 720, alignment: .leading)
         .capWidth(maxWidth)
         .padding(.horizontal, Metrics.gutter(sizeClass))
     }
 
-    private var words: some View {
-        HStack(spacing: 14) {
-            Text("🎲").font(.system(size: 30))
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Can't decide?").font(.headline)
-                Text("Pick a mood: something new, or one you loved").font(.footnote).foregroundStyle(.white.opacity(0.65))
-            }
+    private var stacked: some View {
+        VStack(spacing: 10) { surprise; blast }
+    }
+
+    private var surprise: some View {
+        pickCard("Surprise Me", "Pick a mood. Get a great movie or series.", icon: "dice") { router.showSurprise = true }
+    }
+
+    private var blast: some View {
+        pickCard("Blast from the Past", "Pick a mood. Watch a favorite again.", icon: "clock.arrow.circlepath") {
+            router.showBlast = true
         }
     }
 
-    private var buttons: some View {
-        HStack(spacing: 8) { surpriseButton; blastButton }.buttonStyle(.lift)
-    }
-
-    private var surpriseButton: some View {
-        Button { router.showSurprise = true } label: { pill("Surprise me", filled: true) }
-    }
-
-    private var blastButton: some View {
-        Button { router.showBlast = true } label: { pill("Blast from the past", filled: false) }
-    }
-
-    private func pill(_ title: String, filled: Bool) -> some View {
-        Text(title).font(.subheadline.weight(.bold)).lineLimit(1).fixedSize()
-            .foregroundStyle(filled ? .black : .white)
-            .padding(.horizontal, 16).padding(.vertical, 9)
-            .background(filled ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.16)), in: Capsule())
+    private func pickCard(_ title: String, _ detail: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.title2).frame(width: 34).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    Text(detail).font(.footnote).foregroundStyle(.white.opacity(0.65))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white)
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(minHeight: 44)
+            .glassRounded(18)
+            .contentShape(RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.lift)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title). \(detail)")
     }
 }
 
