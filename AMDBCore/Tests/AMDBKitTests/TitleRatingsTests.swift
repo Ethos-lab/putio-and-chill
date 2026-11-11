@@ -600,6 +600,86 @@ extension AppProfilesTests {
         #expect(app.rating(for: Self.ratedMovie) == 8)
     }
 
+    /// Waits (2 s at most) until the first main profile is kept on the device: its upload is then on its way.
+    func untilTheFirstMainIsKept(_ app: AppModel) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while app.profiles.all.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(!app.profiles.all.isEmpty)
+    }
+
+    /// Signed out while the first main profile uploads, then rated signed out: that rating stays the device's (the
+    /// ones given to the profile went before the upload), and no stale copy is left for a kill mid-upload.
+    @Test func aRatingMadeSignedOutDuringTheFirstMainsUploadSurvives() async throws {
+        let directory = ProfilesTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stateFile = directory.appending(path: "state.json")
+        let defaults = testDefaults()
+        let putio = FakePutio()
+        let app = makeApp(putio, tokens: [.tmdb: "t"], defaults: defaults, store: LocalStore(fileURL: stateFile))
+        app.rate(key: Self.ratedMovie, value: 8, now: Self.now)
+        app.setToken("p", for: .putio)
+        putio.uploadDelay = .milliseconds(400)
+        let starting = Task { await app.startProfiles(now: Self.now.addingTimeInterval(10)) }
+        try await untilTheFirstMainIsKept(app)
+        await app.ratingsKept?.value
+        #expect(await app.store.snapshot.signedOutRatings.isEmpty, "given before the upload: none left for a relaunch")
+        app.signOutOfPutio()
+        #expect(app.ratings.isEmpty, "the main profile's now")
+        app.rate(key: Self.ratedEpisode, value: 7, now: Self.now.addingTimeInterval(20))
+        await starting.value
+        putio.uploadDelay = .zero
+        #expect(app.ratings.mapValues(\.value) == [Self.ratedEpisode: 7])
+        await app.ratingsKept?.value
+        let relaunched = makeApp(putio, tokens: [.tmdb: "t"], defaults: defaults, store: LocalStore(fileURL: stateFile))
+        #expect(relaunched.ratings.mapValues(\.value) == [Self.ratedEpisode: 7])
+    }
+
+    /// Only the ratings the first main profile took leave the device's signed-out copy: one changed or made since the
+    /// copy was taken is newer, and stays.
+    @Test func onlyTheRatingsGivenLeaveTheSignedOutCopy() async throws {
+        let app = makeApp(FakePutio(), tokens: [.tmdb: "t"])
+        app.rate(key: Self.ratedMovie, value: 8, now: Self.now)
+        app.rate(key: "m:42", value: 5, now: Self.now)
+        let given = app.signedOutRatings
+        app.rate(key: Self.ratedMovie, value: 6, now: Self.now.addingTimeInterval(5))
+        app.rate(key: Self.ratedEpisode, value: 7, now: Self.now.addingTimeInterval(6))
+        app.signedOutRatingsGiven(given)
+        #expect(app.ratings.mapValues(\.value) == [Self.ratedMovie: 6, Self.ratedEpisode: 7])
+        #expect(app.signedOutRatings == app.ratings)
+        await app.ratingsKept?.value
+        #expect(await app.store.snapshot.signedOutRatings == app.ratings)
+    }
+
+    /// Signed out of A while its first main profile uploads, then in to B, which has no profiles yet: B's main profile
+    /// gets none of the ratings A's took.
+    @Test func signingOutDuringTheFirstMainsUploadGivesASecondAccountNone() async throws {
+        let directory = ProfilesTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let a = FakePutio()
+        a.accountUserID = 1
+        let b = FakePutio()
+        b.accountUserID = 2
+        let app = makeApp(a, tokens: [.tmdb: "t"], directory: directory, accounts: ["q": b])
+        app.rate(key: Self.ratedMovie, value: 8, now: Self.now)
+        app.setToken("p", for: .putio)
+        a.uploadDelay = .milliseconds(400)
+        let starting = Task { await app.startProfiles(now: Self.now.addingTimeInterval(10)) }
+        try await untilTheFirstMainIsKept(app)
+        app.signOutOfPutio()
+        app.setToken("q", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(20))
+        let mainOfB = try #require(await mainInPutio(b))
+        #expect(mainOfB.ratings.isEmpty)
+        #expect(app.rating(for: Self.ratedMovie) == nil)
+        await starting.value
+        a.uploadDelay = .zero
+        // A's main profile has them (its copy kept here, if the sign-out stopped the upload).
+        app.setToken("p", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(30))
+        #expect(app.profiles.active?.isMain == true)
+        #expect(app.rating(for: Self.ratedMovie) == 8)
+    }
+
     /// The same start, but the account already has a main profile: none of it goes there, and it's all still on the
     /// device once signed out again.
     @Test func signedOutRatingsStayOffAnAccountThatHasAMain() async throws {

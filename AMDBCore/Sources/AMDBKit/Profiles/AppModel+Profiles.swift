@@ -856,14 +856,18 @@ extension AppModel {
             // is made blind; the next start tries again.
             guard read, profiles.unreadableInPutio.isEmpty else { return }
             // The first time: everything the app has becomes the main profile's, the ratings made signed out too.
+            let given = signedOutRatings
             let main = signedOutRatingsForFirstMain(
-                Profile(name: info?.username ?? "Me", icon: .popcorn, isMain: true, settings: settings.personal, now: now))
+                Profile(name: info?.username ?? "Me", icon: .popcorn, isMain: true, settings: settings.personal, now: now),
+                given: given)
             guard let first = await capture(into: main, baseline: nil, now: now)?.profile,
                   account == profilesAccountGeneration else { return }
+            // As the profile is kept here (before its upload): what it took is no longer the device's, so a sign-out
+            // and a second account meanwhile get none of it, and a kill mid-upload leaves no stale copy.
+            signedOutRatingsGiven(given)
+            giveEarlyRatingAsks(to: first.id)
             await profiles.add(first)
             madeMain = true
-            signedOutRatingsGiven()
-            giveEarlyRatingAsks(to: first.id)
         } else if let id = appliedProfileID, let local = profiles.all.first(where: { $0.id == id }) {
             // What changed here since its last save (the app may have quit first) goes into its profile.
             if let captured = await capture(into: local, baseline: profileBaseline, now: now)?.profile,

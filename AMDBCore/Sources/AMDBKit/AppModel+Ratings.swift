@@ -84,22 +84,24 @@ extension AppModel {
         profilesAccountKey == nil ? Self.signedOutRatingAsks : appliedProfileID ?? ""
     }
 
-    /// The first main profile, made from this device's data (`seen`, My List): the ratings made signed out go into
-    /// it too, merged with any it has. The device's own copy is then cleared (`signedOutRatingsGiven`): they're the
-    /// profile's, and signing out later shows no second, stale copy.
-    func signedOutRatingsForFirstMain(_ main: Profile) -> Profile {
+    /// The first main profile, made from this device's data (`seen`, My List): the ratings made signed out (`given`, a
+    /// copy taken before the profile is captured) go into it too, merged with any it has. The device's own copy then
+    /// loses them (`signedOutRatingsGiven`): they're the profile's, and signing out later shows no second, stale copy.
+    func signedOutRatingsForFirstMain(_ main: Profile, given: [String: TitleRating]) -> Profile {
         var main = main
-        main.ratings = TitleRatings.merged(main.ratings, signedOutRatings)
+        main.ratings = TitleRatings.merged(main.ratings, given)
         return main
     }
 
-    /// The first main profile holds the signed-out ratings now (`signedOutRatingsForFirstMain`): none left here.
-    func signedOutRatingsGiven() {
-        guard !signedOutRatings.isEmpty else { return }
-        signedOutRatings = [:]
-        // Signed out while the profile was being added: what shows is that copy, gone too.
+    /// The first main profile holds `given` now (`signedOutRatingsForFirstMain`): those leave the device's signed-out
+    /// copy. An entry that changed since the copy was taken is newer, and stays.
+    func signedOutRatingsGiven(_ given: [String: TitleRating]) {
+        let left = signedOutRatings.filter { given[$0.key] != $0.value }
+        guard left.count != signedOutRatings.count else { return }
+        signedOutRatings = left
+        // Signed out meanwhile: what shows is that copy, which loses them too.
         if profilesAccountKey == nil {
-            ratings = [:]
+            ratings = left
             ratingsVersion += 1
         }
         keepRatingsOnDevice()
