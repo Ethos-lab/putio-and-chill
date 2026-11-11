@@ -122,12 +122,14 @@ public struct LocalState: Codable, Sendable, Equatable {
     public var webdavServers: [WebDAVServer] = []
     /// Files-app folders the user added (their bookmarks).
     public var folders: [FolderRecord] = []
+    /// Per show (TMDB id): how many seconds before the end the credits started, last few watches (this device only).
+    public var creditsSamples: [Int: [Double]] = [:]
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case matches, unmatched, unmatchedAt, pending, recentSearches, lastPlayed, folderIDs, myList, finished, downloads, subtitleChoices
         case imdbWatchlist, imdbMatches, imdbArtworkCheckedAt, followedShows, matchOverrides, badReleases, jellyfinServers
-        case plexAccount, plexServers, webdavServers, folders
+        case plexAccount, plexServers, webdavServers, folders, creditsSamples
     }
 
     /// Every field is optional on disk, so files written by older versions keep loading.
@@ -151,6 +153,7 @@ public struct LocalState: Codable, Sendable, Equatable {
         matchOverrides = try c.decodeIfPresent(MatchOverrides.self, forKey: .matchOverrides) ?? MatchOverrides()
         badReleases = try c.decodeIfPresent(Set<String>.self, forKey: .badReleases) ?? []
         jellyfinServers = try c.decodeIfPresent([JellyfinServer].self, forKey: .jellyfinServers) ?? []
+        creditsSamples = (try? c.decodeIfPresent([Int: [Double]].self, forKey: .creditsSamples)) ?? [:]
         // Newer fields: one that doesn't read is dropped rather than losing the whole file.
         plexAccount = (try? c.decodeIfPresent(PlexAccount.self, forKey: .plexAccount)) ?? nil
         // Per record: one that doesn't read is dropped, the others stay.
@@ -196,6 +199,7 @@ public actor LocalStore {
         initialPlexServers = state.plexServers
         initialWebDAVServers = state.webdavServers
         initialFolders = state.folders
+        initialCreditsSamples = state.creditsSamples
     }
 
     public static func defaultURL() -> URL {
@@ -213,6 +217,8 @@ public actor LocalStore {
     public nonisolated let initialWebDAVServers: [WebDAVServer]
     /// The Files-app folders as read at launch.
     public nonisolated let initialFolders: [FolderRecord]
+    /// The learned credits lengths as read at launch.
+    public nonisolated let initialCreditsSamples: [Int: [Double]]
 
     public func update(_ body: @Sendable (inout LocalState) -> Void) {
         body(&state)

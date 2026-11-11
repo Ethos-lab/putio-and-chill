@@ -149,6 +149,8 @@ public final class AppModel {
     public let registry: SourceRegistry
     public let store: LocalStore
     public let myList: MyList
+    /// Where each show's credits start as learned on this device (not per profile).
+    public let creditsMemory: CreditsMemory
     /// MDBList charts and lists for the Movies and TV tabs.
     public let lists = MDBLists()
     public let downloads: DownloadsIndex
@@ -306,6 +308,7 @@ public final class AppModel {
         myList = MyList(store: store, synced: watchLogStore,
                         account: applied.map { Self.myListAccount(profileID: $0.id, isMain: $0.isMain) } ?? MyListLog.account)
         downloads = DownloadsIndex(store: store)
+        creditsMemory = CreditsMemory(store: store)
         latestFeed = LatestFeed(fileURL: latestFeedURL)
         imdbWatchlist = IMDbWatchlistModel(store: store)
         watchHistory = WatchHistory(fileURL: watchHistoryURL)
