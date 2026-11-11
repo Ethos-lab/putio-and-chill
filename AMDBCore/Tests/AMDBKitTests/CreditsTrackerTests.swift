@@ -111,11 +111,33 @@ import Testing
     @Test func theHoldEndsAfterFiveSeconds() throws {
         let source = MarkerSource()
         let tracker = tracker(source: source)
+        _ = resolve(tracker)
         clock.advance(4.99)
         #expect(tracker.isHolding)
         clock.advance(0.01)
         #expect(!tracker.isHolding)
         #expect(tracker.inCredits(position: 2510, start: try #require(resolve(tracker))))
+    }
+
+    /// A slow start (a Plex transcode taking longer than 5 s to be ready): the 5 s count from the first tick with a
+    /// running time, so resuming inside the credits doesn't show the card at the estimate before the marker answers.
+    @Test func theHoldCountsFromTheFirstTickWithARunningTime() throws {
+        let source = MarkerSource()
+        let tracker = tracker(source: source)
+        clock.advance(8)
+        #expect(tracker.isHolding, "not ready yet")
+        #expect(tracker.resolve(duration: 0, chapters: []) == nil)
+        #expect(tracker.resolve(duration: .nan, chapters: []) == nil)
+        clock.advance(2)
+        #expect(tracker.isHolding, "no running time yet")
+        let estimate = try #require(resolve(tracker))
+        #expect(!tracker.inCredits(position: 2560, start: estimate))
+        clock.advance(4.99)
+        _ = resolve(tracker)
+        #expect(tracker.isHolding)
+        clock.advance(0.01)
+        #expect(!tracker.isHolding)
+        #expect(tracker.inCredits(position: 2560, start: try #require(resolve(tracker))))
     }
 
     @Test func theDemoMarkerIsThereAtOnce() {

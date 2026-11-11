@@ -10,8 +10,11 @@ public final class CreditsTracker {
 
     private let now: @MainActor () -> ContinuousClock.Instant
     private var hints = CreditsHints()
-    /// The server's marker is being asked for: until it answers (5 s at most) a guess offers nothing, so resuming near
-    /// the end doesn't show the next episode at the estimate first.
+    /// The server's marker is being asked for: until it answers (5 s at most, from the first tick with a running time)
+    /// a guess offers nothing, so resuming near the end doesn't show the next episode at the estimate first.
+    private var asking = false
+    /// When the hold ends: set at the first tick with a running time (a slow transcode may take longer than 5 s to be
+    /// ready, and the hold mustn't run out before playback has started).
     private var askedUntil: ContinuousClock.Instant?
     private var markerTask: Task<Void, Never>?
     private var cancelled = false
@@ -37,18 +40,19 @@ public final class CreditsTracker {
             return
         }
         guard let source, source.canHaveCreditsMarker else { return }
-        askedUntil = now() + Self.markerWait
+        asking = true
         markerTask = Task { [weak self] in
             let start = await source.creditsStart(for: entry)
             guard let self, !self.cancelled, !Task.isCancelled else { return }
             self.hints.serverStart = start
-            self.askedUntil = nil
+            self.asking = false
         }
     }
 
-    /// Still waiting for the server's marker (5 s at most).
+    /// Still waiting for the server's marker: until playback has a running time, then 5 s at most.
     public var isHolding: Bool {
-        guard let askedUntil else { return false }
+        guard asking else { return false }
+        guard let askedUntil else { return true }
         return now() < askedUntil
     }
 
@@ -60,6 +64,8 @@ public final class CreditsTracker {
     /// Where the credits start now: the server's marker, the video's chapters, learned timing or an estimate. Worked out
     /// again only when the running time, the chapters or the marker change.
     public func resolve(duration: Double, chapters: [ChapterMark]) -> CreditsStart? {
+        // The first tick with a running time: the 5 s hold starts now.
+        if asking, askedUntil == nil, duration.isFinite, duration > 0 { askedUntil = now() + Self.markerWait }
         var hints = hints
         hints.chapters = chapters
         if let last, last.duration == duration, last.hints == hints { return last.start }
@@ -87,7 +93,7 @@ public final class CreditsTracker {
     public func cancel() {
         cancelled = true
         markerTask?.cancel()
-        askedUntil = nil
+        asking = false
     }
 
     /// Waits for the marker request to finish (tests).
