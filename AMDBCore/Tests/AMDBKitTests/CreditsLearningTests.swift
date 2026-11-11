@@ -61,4 +61,10 @@ import Testing
         #expect(sample(position: 2555) == 2555)
         #expect(sample(position: 2590) == 2590)
     }
+
+    @Test func aLateCloseAfterTheEstimateStillCounts() {
+        #expect(sample(position: 2524, credits: estimate) == nil)
+        #expect(sample(position: 2525, credits: estimate) == 2525)
+        #expect(sample(position: 2580, credits: estimate) == 2580)
+    }
 }

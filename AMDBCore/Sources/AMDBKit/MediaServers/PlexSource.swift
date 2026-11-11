@@ -314,6 +314,8 @@ public struct PlexSource: MediaSource {
         }
     }
 
+    public var canHaveCreditsMarker: Bool { true }
+
     public func creditsStart(for entry: LibraryEntry) async -> Double? {
         guard let ref = try? ref(entry) else { return nil }
         let item = try? await withClient { try await $0.metadata(ratingKey: ref.ratingKey, includeMarkers: true) }

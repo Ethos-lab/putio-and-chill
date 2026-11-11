@@ -133,6 +133,9 @@ public protocol MediaSource: Sendable {
     /// Where the server says the credits start, in seconds (Plex's credits marker, Jellyfin's Outro segment). nil when
     /// it has none, the source has none, or it can't be asked.
     func creditsStart(for entry: LibraryEntry) async -> Double?
+    /// Whether `creditsStart(for:)` can ever answer (Plex, Jellyfin): only then does the player ask, and hold the
+    /// Next Episode offer (5 s at most) for the answer.
+    var canHaveCreditsMarker: Bool { get }
     /// A subtitle's bytes when the source reads them itself (a WebDAV server signs in, a folder's file is read from
     /// disk); nil: fetch `subtitle.url` as it is (a Jellyfin or Plex server's tokened URL).
     func subtitleData(_ subtitle: SourceSubtitle) async throws -> Data?
@@ -154,6 +157,7 @@ extension MediaSource {
     /// A source read whole or not at all (a server's API answers with everything, or fails).
     public func libraryRead() async throws -> SourceLibrary { SourceLibrary(items: try await library(), complete: true) }
     public func creditsStart(for entry: LibraryEntry) async -> Double? { nil }
+    public var canHaveCreditsMarker: Bool { false }
     public func subtitleData(_ subtitle: SourceSubtitle) async throws -> Data? { nil }
     public func beginAccess() async -> SourceAccess? { nil }
     public var canTranscode: Bool { true }

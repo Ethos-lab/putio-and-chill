@@ -102,6 +102,13 @@ import Testing
         #expect(await Self.jellyfin(Transport { _ in (200, Data(body.utf8)) }).creditsStart(for: Self.jfEntry()) == 2500)
     }
 
+    /// Only these are asked (and the Next Episode offer held for them); put.io, WebDAV and folders never are.
+    @Test func onlyPlexAndJellyfinCanHaveAMarker() {
+        #expect(Self.plex("").0.canHaveCreditsMarker)
+        #expect(Self.jellyfin(Transport { _ in (404, Data()) }).canHaveCreditsMarker)
+        #expect(!FakeSource().canHaveCreditsMarker)
+    }
+
     @Test func jellyfinOlderServerIsNil() async {
         #expect(await Self.jellyfin(Transport { _ in (404, Data()) }).creditsStart(for: Self.jfEntry()) == nil)
     }

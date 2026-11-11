@@ -91,22 +91,14 @@ final class TVPlaybackCoordinator {
     /// The episode after this one (from TMDB, wherever playback started): offered when the credits start.
     private var nextUp: NextUp?
     private var creditsDismissed = false
-    /// What's known about where the credits start: the server's marker (once it answers) and this show's learned
-    /// timing. The video's chapters come from whichever player plays it, at each tick.
-    private var creditsHints = CreditsHints()
-    /// The server's marker is being asked for: until it answers (5 s at most) a guess offers nothing, so resuming
-    /// near the end doesn't offer the next episode at the estimate first.
-    private var creditsAskedUntil: ContinuousClock.Instant?
-    private var creditsMarkerTask: Task<Void, Never>?
+    /// Where the credits start (the server's marker, learned timing; the video's chapters come from whichever player
+    /// plays it, at each tick), the hold while the server is asked, and what this play teaches.
+    private let creditsTracker = CreditsTracker()
     /// Apple's player's chapters (a file's; an HLS stream has none), and the task reading them.
     private var appleChapters: [ChapterMark] = []
     private var appleChaptersTask: Task<Void, Never>?
     /// Where this play started, for learning: a resume-and-close teaches nothing.
     private var playStartedAt = 0.0
-    /// Watch Credits was chosen during this play: it teaches nothing about where the credits start.
-    private var choseWatchCredits = false
-    /// This play's lesson about the credits is done (Next Episode was pressed): closing adds nothing.
-    private var creditsLearned = false
     private var countdownStarted: Date?
     private var shownActions: [String] = []
     private var gettingStatus: String?
@@ -620,7 +612,7 @@ final class TVPlaybackCoordinator {
         let duration = currentDuration
         let credits = creditsStart(duration: duration)
         // A found start (never the estimate) also counts as the watched point.
-        session?.creditsStart = credits?.watchedFrom
+        if let session, session.creditsStart != credits?.watchedFrom { session.creditsStart = credits?.watchedFrom }
         updateNextOffer(at: seconds, duration: duration, credits: credits)
         applySleepTimer(position: seconds)
         // Either way: after seeking back, the earlier position is saved without waiting to pass the old one.
@@ -644,7 +636,7 @@ final class TVPlaybackCoordinator {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         gettingTask?.cancel()
-        creditsMarkerTask?.cancel()
+        creditsTracker.cancel()
         appleChaptersTask?.cancel()
         if let selectionObserver { NotificationCenter.default.removeObserver(selectionObserver) }
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
@@ -729,8 +721,7 @@ final class TVPlaybackCoordinator {
     /// Not in put.io yet: "Get Next Episode", which fetches it and plays it when ready.
     private func updateNextOffer(at seconds: Double, duration: Double, credits: CreditsStart?) {
         guard nextUp != nil, duration > 0, let credits else { return }
-        let askingServer = creditsAskedUntil.map { ContinuousClock.now < $0 } ?? false
-        let inCredits = seconds >= credits.seconds && !askingServer
+        let inCredits = creditsTracker.inCredits(position: seconds, start: credits)
         if !inCredits {
             // Before the credits (or seeked back): nothing on screen unless a download is under way.
             creditsDismissed = false
@@ -771,7 +762,7 @@ final class TVPlaybackCoordinator {
             if !atEnd, gettingStatus == nil {
                 actions.append(TVMenuItem(title: "Watch Credits", symbol: "text.append") { [weak self] in
                     self?.creditsDismissed = true
-                    self?.choseWatchCredits = true
+                    self?.creditsTracker.watchCreditsChosen()
                     self?.countdownStarted = nil
                     self?.refreshNextActions(atEnd: false)
                 })
@@ -825,48 +816,36 @@ final class TVPlaybackCoordinator {
         (request.entry.match?.season != nil && request.entry.match?.episode != nil) || showTMDBID != nil
     }
 
-    /// The learned timing at once; the server's marker when it answers (playback doesn't wait for it).
+    /// The learned timing at once; the server's marker when it answers (playback doesn't wait for it). Only another
+    /// source's server (Plex, Jellyfin) can have a marker; put.io's videos have no source here.
     private func startCreditsHints() {
-        let learned = isEpisode ? showTMDBID.flatMap { app.creditsMemory.learnedLength(showTMDBID: $0) } : nil
-        creditsHints = CreditsHints(learnedLength: learned, isEpisode: isEpisode)
-        if let demo = DemoMode.creditsAt {
-            creditsHints.serverStart = demo
-            return
-        }
-        // Only another source's server (Plex, Jellyfin) can have a marker; put.io's videos have no source here.
-        guard let source else { return }
-        creditsAskedUntil = .now + .seconds(5)
-        let entry = request.entry
-        creditsMarkerTask = Task { [weak self] in
-            let start = await source.creditsStart(for: entry)
-            guard let self, !self.finished, !Task.isCancelled else { return }
-            self.creditsHints.serverStart = start
-            self.creditsAskedUntil = nil
-        }
+        creditsTracker.start(source: source, entry: request.entry,
+                             learned: showTMDBID.flatMap { app.creditsMemory.learnedLength(showTMDBID: $0) },
+                             isEpisode: isEpisode, demoStart: DemoMode.creditsAt)
     }
 
-    /// Where the credits start now: the server's marker, the video's chapters (the built-in player's, or Apple's
-    /// player's on a file), learned timing or an estimate.
+    /// The video's chapters: the built-in player's, or Apple's player's on a file.
+    private var videoChapters: [ChapterMark] { builtIn?.chapters ?? appleChapters }
+
+    /// Where the credits start now: the server's marker, the video's chapters, learned timing or an estimate.
     private func creditsStart(duration: Double) -> CreditsStart? {
-        var hints = creditsHints
-        hints.chapters = builtIn?.chapters ?? appleChapters
-        return Credits.start(duration: duration, hints: hints)
+        creditsTracker.resolve(duration: duration, chapters: videoChapters)
     }
 
-    /// Learns where this show's credits start from where the viewer left an episode (`CreditsLearning.sample` says
-    /// whether this play teaches anything). Once per play: a Next press followed by the close records one sample at most.
+    /// Learns where this show's credits start from where the viewer left an episode (`CreditsTracker.learn`: once
+    /// per play, and only when the play teaches anything).
     private func learnCredits(pressedNext: Bool) {
-        guard !creditsLearned else { return }
-        creditsLearned = true
         guard let show = showTMDBID else { return }
         let position = currentSeconds, duration = currentDuration
-        guard let sample = CreditsLearning.sample(position: position, duration: duration, playStartedAt: playStartedAt,
-                                                  credits: creditsStart(duration: duration), pressedNext: pressedNext,
-                                                  choseWatchCredits: choseWatchCredits, isEpisode: isEpisode) else { return }
+        guard let sample = creditsTracker.learn(position: position, duration: duration, chapters: videoChapters,
+                                                playStartedAt: playStartedAt, pressedNext: pressedNext) else { return }
         app.creditsMemory.record(showTMDBID: show, position: sample, duration: duration)
     }
 
+    /// Get Next Episode (offered once the credits start): pressing it is this play's lesson, as Next Episode's is, so
+    /// the player closing when the download is ready (maybe well into the credits) teaches nothing.
     private func getNext() {
+        learnCredits(pressedNext: true)
         guard let next = nextUp, gettingTask == nil else { return }
         guard let query = next.query else {
             gettingFailed = true
@@ -925,6 +904,7 @@ final class TVPlaybackCoordinator {
     }
 
     private func chooseVersion() {
+        learnCredits(pressedNext: true)
         guard let next = nextUp, let query = next.query else { return }
         finish()
         onChooseVersion?(TVVersionsRequest(query: query, target: next.target, playNow: [], note: gettingNote))

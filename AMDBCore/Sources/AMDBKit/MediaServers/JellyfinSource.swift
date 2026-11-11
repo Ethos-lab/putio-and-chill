@@ -151,6 +151,8 @@ public struct JellyfinSource: MediaSource {
         }
     }
 
+    public var canHaveCreditsMarker: Bool { true }
+
     public func creditsStart(for entry: LibraryEntry) async -> Double? {
         guard let ref = try? ref(entry),
               let segments = try? await client.mediaSegments(itemID: ref.itemID, types: ["Outro"]) else { return nil }
