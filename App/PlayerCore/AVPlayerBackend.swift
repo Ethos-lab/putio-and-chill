@@ -301,22 +301,11 @@ final class AVPlayerBackend: PlayerBackend {
         }
     }
 
-    /// A file's chapters (an MP4's or MOV's chapter track), for credits detection. HLS streams (put.io's, a server's
-    /// transcode) have none, so they aren't asked. Anything that can't be read leaves no chapters.
+    /// A file's chapters, for credits detection (see `AssetChapters`).
     private func loadChapters() {
-        guard url.pathExtension.lowercased() != "m3u8", let asset = player.currentItem?.asset else { return }
+        guard AssetChapters.canHave(url: url), let asset = player.currentItem?.asset else { return }
         chaptersTask = Task { [weak self] in
-            let groups = (try? await asset.loadChapterMetadataGroups(bestMatchingPreferredLanguages: Locale.preferredLanguages)) ?? []
-            var chapters: [ChapterMark] = []
-            for (index, group) in groups.enumerated() {
-                let range = group.timeRange
-                guard range.start.seconds.isFinite, range.duration.seconds.isFinite else { continue }
-                let titleItem = AVMetadataItem.metadataItems(from: group.items, filteredByIdentifier: .commonIdentifierTitle).first
-                    ?? group.items.first { $0.commonKey == .commonKeyTitle }
-                let title = (try? await titleItem?.load(.stringValue)) ?? nil
-                chapters.append(ChapterMark(name: title ?? "Chapter \(index + 1)", start: range.start.seconds,
-                                            duration: range.duration.seconds))
-            }
+            let chapters = await AssetChapters.load(from: asset)
             guard !Task.isCancelled, let self, let engine = self.engine else { return }
             engine.chapters = chapters
         }

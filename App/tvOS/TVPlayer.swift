@@ -91,6 +91,22 @@ final class TVPlaybackCoordinator {
     /// The episode after this one (from TMDB, wherever playback started): offered when the credits start.
     private var nextUp: NextUp?
     private var creditsDismissed = false
+    /// What's known about where the credits start: the server's marker (once it answers) and this show's learned
+    /// timing. The video's chapters come from whichever player plays it, at each tick.
+    private var creditsHints = CreditsHints()
+    /// The server's marker is being asked for: until it answers (5 s at most) a guess offers nothing, so resuming
+    /// near the end doesn't offer the next episode at the estimate first.
+    private var creditsAskedUntil: ContinuousClock.Instant?
+    private var creditsMarkerTask: Task<Void, Never>?
+    /// Apple's player's chapters (a file's; an HLS stream has none), and the task reading them.
+    private var appleChapters: [ChapterMark] = []
+    private var appleChaptersTask: Task<Void, Never>?
+    /// Where this play started, for learning: a resume-and-close teaches nothing.
+    private var playStartedAt = 0.0
+    /// Watch Credits was chosen during this play: it teaches nothing about where the credits start.
+    private var choseWatchCredits = false
+    /// This play's lesson about the credits is done (Next Episode was pressed): closing adds nothing.
+    private var creditsLearned = false
     private var countdownStarted: Date?
     private var shownActions: [String] = []
     private var gettingStatus: String?
@@ -175,6 +191,7 @@ final class TVPlaybackCoordinator {
             builtInChrome.subtitle = "Season \(season) · Episode \(episode)"
         }
         builtInChrome.onClose = { [weak self] in self?.close() }
+        startCreditsHints()
 
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
@@ -192,6 +209,7 @@ final class TVPlaybackCoordinator {
             guard let self, !self.finished else { return }
             let seconds = fresh ?? self.request.resumeFrom
             self.session?.startedAt(seconds)
+            self.playStartedAt = Double(seconds)
             if let source = self.source {
                 await self.startFromSource(source, at: seconds)
                 return
@@ -486,6 +504,19 @@ final class TVPlaybackCoordinator {
         item.externalMetadata = [metadata]
         player.replaceCurrentItem(with: item)
         Task { await loadStreamCaptions() }
+        loadAppleChapters(url: url, asset: item.asset)
+    }
+
+    /// A file's chapters in Apple's player, for credits detection (not an HLS stream's: it has none).
+    private func loadAppleChapters(url: URL, asset: AVAsset) {
+        appleChaptersTask?.cancel()
+        appleChapters = []
+        guard AssetChapters.canHave(url: url) else { return }
+        appleChaptersTask = Task { [weak self] in
+            let chapters = await AssetChapters.load(from: asset)
+            guard let self, !Task.isCancelled, !self.finished, self.player.currentItem?.asset === asset else { return }
+            self.appleChapters = chapters
+        }
     }
 
     /// The built-in player's clock drives subtitles, Next Episode, the sleep timer and saving; a failure moves on.
@@ -586,12 +617,15 @@ final class TVPlaybackCoordinator {
             else if builtIn?.embeddedSubtitleID != nil { nil }
             else { finder.text(at: seconds) }
         if line.text != text { line.text = text }
-        updateNextOffer(at: seconds)
+        let duration = currentDuration
+        let credits = creditsStart(duration: duration)
+        // A found start (never the estimate) also counts as the watched point.
+        session?.creditsStart = credits?.watchedFrom
+        updateNextOffer(at: seconds, duration: duration, credits: credits)
         applySleepTimer(position: seconds)
         // Either way: after seeking back, the earlier position is saved without waiting to pass the old one.
         if atStart, abs(seconds - lastSync) >= 10, let session {
             lastSync = seconds
-            let duration = currentDuration
             Task { await session.tick(seconds: seconds, duration: duration) }
         }
     }
@@ -610,12 +644,16 @@ final class TVPlaybackCoordinator {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         gettingTask?.cancel()
+        creditsMarkerTask?.cancel()
+        appleChaptersTask?.cancel()
         if let selectionObserver { NotificationCenter.default.removeObserver(selectionObserver) }
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         pauseObservation?.invalidate()
         player.pause()
         builtIn?.onPause = nil
         builtIn?.onPlay = nil
+        // While the player still knows where it is.
+        learnCredits(pressedNext: false)
         closeProgress()
         builtIn?.tearDown()
         controller = nil
@@ -689,16 +727,16 @@ final class TVPlaybackCoordinator {
 
     /// From the start of the credits: "Next Episode · 8" counting down (then it plays), and "Watch Credits".
     /// Not in put.io yet: "Get Next Episode", which fetches it and plays it when ready.
-    private func updateNextOffer(at seconds: Double) {
-        let duration = currentDuration
-        guard nextUp != nil, duration > 0 else { return }
-        let remaining = duration - seconds
-        if remaining > NextUp.creditsLength(duration: duration) {
+    private func updateNextOffer(at seconds: Double, duration: Double, credits: CreditsStart?) {
+        guard nextUp != nil, duration > 0, let credits else { return }
+        let askingServer = creditsAskedUntil.map { ContinuousClock.now < $0 } ?? false
+        let inCredits = seconds >= credits.seconds && !askingServer
+        if !inCredits {
             // Before the credits (or seeked back): nothing on screen unless a download is under way.
             creditsDismissed = false
             countdownStarted = nil
         }
-        refreshNextActions(atEnd: remaining < 1.5, inCredits: remaining <= NextUp.creditsLength(duration: duration))
+        refreshNextActions(atEnd: duration - seconds < 1.5, inCredits: inCredits)
     }
 
     private func refreshNextActions(atEnd: Bool, inCredits: Bool = true) {
@@ -733,6 +771,7 @@ final class TVPlaybackCoordinator {
             if !atEnd, gettingStatus == nil {
                 actions.append(TVMenuItem(title: "Watch Credits", symbol: "text.append") { [weak self] in
                     self?.creditsDismissed = true
+                    self?.choseWatchCredits = true
                     self?.countdownStarted = nil
                     self?.refreshNextActions(atEnd: false)
                 })
@@ -762,6 +801,7 @@ final class TVPlaybackCoordinator {
 
     private func playNext() {
         guard let entry = nextUp?.entry, !finished else { return }
+        learnCredits(pressedNext: true)
         // Next Episode (or its countdown): this one is watched, wherever it stopped.
         if let session, atStart {
             let position = currentSeconds, duration = currentDuration
@@ -769,6 +809,61 @@ final class TVPlaybackCoordinator {
         }
         finish()
         onNext?(entry)
+    }
+
+    // MARK: Credits
+
+    /// The show this episode belongs to, which learned credits timing is kept under.
+    private var showTMDBID: Int? {
+        guard let match = request.entry.match, match.mediaType == .tv else { return nil }
+        return match.tmdbID
+    }
+
+    /// An episode (of a show with a TMDB id, or with its season and episode known): its credits are estimated as an
+    /// episode's and learned per show.
+    private var isEpisode: Bool {
+        (request.entry.match?.season != nil && request.entry.match?.episode != nil) || showTMDBID != nil
+    }
+
+    /// The learned timing at once; the server's marker when it answers (playback doesn't wait for it).
+    private func startCreditsHints() {
+        let learned = isEpisode ? showTMDBID.flatMap { app.creditsMemory.learnedLength(showTMDBID: $0) } : nil
+        creditsHints = CreditsHints(learnedLength: learned, isEpisode: isEpisode)
+        if let demo = DemoMode.creditsAt {
+            creditsHints.serverStart = demo
+            return
+        }
+        // Only another source's server (Plex, Jellyfin) can have a marker; put.io's videos have no source here.
+        guard let source else { return }
+        creditsAskedUntil = .now + .seconds(5)
+        let entry = request.entry
+        creditsMarkerTask = Task { [weak self] in
+            let start = await source.creditsStart(for: entry)
+            guard let self, !self.finished, !Task.isCancelled else { return }
+            self.creditsHints.serverStart = start
+            self.creditsAskedUntil = nil
+        }
+    }
+
+    /// Where the credits start now: the server's marker, the video's chapters (the built-in player's, or Apple's
+    /// player's on a file), learned timing or an estimate.
+    private func creditsStart(duration: Double) -> CreditsStart? {
+        var hints = creditsHints
+        hints.chapters = builtIn?.chapters ?? appleChapters
+        return Credits.start(duration: duration, hints: hints)
+    }
+
+    /// Learns where this show's credits start from where the viewer left an episode (`CreditsLearning.sample` says
+    /// whether this play teaches anything). Once per play: a Next press followed by the close records one sample at most.
+    private func learnCredits(pressedNext: Bool) {
+        guard !creditsLearned else { return }
+        creditsLearned = true
+        guard let show = showTMDBID else { return }
+        let position = currentSeconds, duration = currentDuration
+        guard let sample = CreditsLearning.sample(position: position, duration: duration, playStartedAt: playStartedAt,
+                                                  credits: creditsStart(duration: duration), pressedNext: pressedNext,
+                                                  choseWatchCredits: choseWatchCredits, isEpisode: isEpisode) else { return }
+        app.creditsMemory.record(showTMDBID: show, position: sample, duration: duration)
     }
 
     private func getNext() {
@@ -851,7 +946,7 @@ final class TVPlaybackCoordinator {
             setVolume(1)
             sleepTimer = nil
             // Rebuilt without the countdown (this tick's offer was made before the stop).
-            updateNextOffer(at: position)
+            updateNextOffer(at: position, duration: duration, credits: creditsStart(duration: duration))
             rebuildMenus()
             return
         }
