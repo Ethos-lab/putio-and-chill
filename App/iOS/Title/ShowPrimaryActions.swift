@@ -15,13 +15,13 @@ struct ShowPrimaryActions: View {
         case let .resume(entry)?:
             let seconds = app.library.resumeSeconds(for: entry)
             Button { router.play(entry, resumeFrom: seconds) } label: {
-                Label("Resume \(Self.episodeLabel(entry))", systemImage: "play.fill")
+                Label("Resume \(Self.episodeLabel(entry))", systemImage: "play.fill").widePill()
             }
             .buttonStyle(.primaryPill)
             .playSourceMenu(entry: entry, resumeFrom: seconds)
         case let .upNext(card)?:
             if let entry = card.entry {
-                Button { router.open(card) } label: { Label("Play \(card.episodeLabel)", systemImage: "play.fill") }
+                Button { router.open(card) } label: { Label("Play \(card.episodeLabel)", systemImage: "play.fill").widePill() }
                     .buttonStyle(.primaryPill)
                     .playSourceMenu(entry: entry, resumeFrom: 0)
             } else {

@@ -9,12 +9,36 @@ struct CollectionPage: View {
     @Environment(Router.self) private var router
     @Environment(AmbientController.self) private var ambient
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPhone Duo: the backdrop runs under the status bar's strip on that side too.
+    @Environment(\.sideRailEdge) private var railEdge
     @State private var detail: CollectionDetail?
     @State private var failed = false
 
     var body: some View {
+        // The safe area's side insets, for the words and rows kept inside it while the backdrop goes under them.
+        GeometryReader { proxy in
+            let sides = railEdge == nil ? EdgeInsets() : EdgeInsets(top: 0, leading: proxy.safeAreaInsets.leading, bottom: 0,
+                                                                    trailing: proxy.safeAreaInsets.trailing)
+            page(sides: sides)
+                .overlay(alignment: .topLeading) { BackButton() }
+        }
+        .ambientBackground()
+        .toolbar(.hidden, for: .navigationBar)
+        .task {
+            guard detail == nil, let catalog = app.catalog else { return }
+            do {
+                let loaded = try await catalog.collection(id: collectionID)
+                detail = loaded
+                ambient.focus(path: loaded.backdropPath, seed: loaded.name)
+            } catch {
+                failed = true
+            }
+        }
+    }
+
+    private func page(sides: EdgeInsets) -> some View {
         let regular = sizeClass != .compact
-        ScrollView(.vertical, showsIndicators: false) {
+        return ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 if let detail {
                     ZStack(alignment: .bottomLeading) {
@@ -33,12 +57,14 @@ struct CollectionPage: View {
                                 .font(.footnote).foregroundStyle(.white.opacity(0.65))
                         }
                         .padding(.horizontal, Metrics.gutter(sizeClass))
+                        .safeColumn(sides)
                         .padding(.bottom, 12)
                     }
                     if !detail.overview.isEmpty {
                         Text(detail.overview).font(.callout).foregroundStyle(.white.opacity(0.8))
                             .frame(maxWidth: 760, alignment: .leading)
                             .padding(.horizontal, Metrics.gutter(sizeClass))
+                            .safeColumn(sides)
                     }
                     VStack(spacing: regular ? 12 : 8) {
                         ForEach(Array(detail.parts.enumerated()), id: \.element.id) { index, item in
@@ -47,6 +73,7 @@ struct CollectionPage: View {
                     }
                     .frame(maxWidth: 900)
                     .padding(.horizontal, Metrics.gutter(sizeClass))
+                    .safeColumn(sides)
                 } else if failed {
                     Text("Couldn't load this collection.").foregroundStyle(.secondary).padding(.top, 120).frame(maxWidth: .infinity)
                 } else {
@@ -55,20 +82,7 @@ struct CollectionPage: View {
             }
             .padding(.bottom, 120)
         }
-        .ignoresSafeArea(edges: .top)
-        .ambientBackground()
-        .toolbar(.hidden, for: .navigationBar)
-        .overlay(alignment: .topLeading) { BackButton() }
-        .task {
-            guard detail == nil, let catalog = app.catalog else { return }
-            do {
-                let loaded = try await catalog.collection(id: collectionID)
-                detail = loaded
-                ambient.focus(path: loaded.backdropPath, seed: loaded.name)
-            } catch {
-                failed = true
-            }
-        }
+        .ignoresSafeArea(edges: sides == EdgeInsets() ? .top : [.top, .horizontal])
     }
 }
 

@@ -235,13 +235,8 @@ struct MetaLine: View {
     @Environment(AppModel.self) private var app
 }
 
-/// Where the hero and Home's text cards sit around the fold. Everywhere without a fold or side rail (iPhone, iPad,
-/// Mac) it's all nil/0: today's heights (520/640), widths and spacing.
-///
-/// The fold comes from the system's division regions (iOS 27.1). A division region is the fold's strip with its
-/// margins, not the halves either side: on the open iPhone Duo (951×669) it's (455.5, 0, 40×669), margins 20 either
-/// side of the crease at 475.5; closed there is none. Lying flat it's inactive (the default query returns nothing),
-/// so inactive ones count too: the crease is still there to read across.
+/// Where the hero and Home's text cards sit around the fold (`FoldStrips`). Everywhere without a fold or side rail
+/// (iPhone, iPad, Mac) it's all nil/0: today's heights (520/640), widths and spacing.
 /// - Upright fold (the open screen held wide): the hero's text, "Can't decide?" and the sign-in card end where the
 ///   strip starts; the hero is about 70% of the height so the next row shows under it.
 /// - Level fold (the open screen held upright): the hero ends where the strip starts, so its text and buttons sit
@@ -259,30 +254,21 @@ struct HeroFit: Equatable {
     /// `proxy`: Home's own geometry (inside the safe area; Home's scroll view runs up under the top inset).
     static func measure(_ proxy: GeometryProxy, railEdge: HorizontalEdge?, sizeClass: UserInterfaceSizeClass?,
                         typeSize: DynamicTypeSize) -> HeroFit {
-        var folds: [CGRect] = []
-        if #available(iOS 27.1, *) {
-            folds = proxy.reservedRegions(kind: .division, options: .includeInactive).map(\.frame)
-        }
-        return resolve(folds: folds, size: proxy.size, safe: proxy.safeAreaInsets, railEdge: railEdge,
-                       gutter: Metrics.gutter(sizeClass), regular: sizeClass == .regular,
-                       accessibilityText: typeSize.isAccessibilitySize)
+        resolve(strips: FoldStrips.measure(proxy), size: proxy.size, safe: proxy.safeAreaInsets, railEdge: railEdge,
+                gutter: Metrics.gutter(sizeClass), regular: sizeClass == .regular,
+                accessibilityText: typeSize.isAccessibilitySize)
     }
 
-    /// The layout for these division frames (in the space of a view `size` big, `safe` in from the screen's edges).
-    static func resolve(folds: [CGRect], size: CGSize, safe: EdgeInsets, railEdge: HorizontalEdge?, gutter: CGFloat,
+    /// The layout for these fold strips (in the space of a view `size` big, `safe` in from the screen's edges).
+    static func resolve(strips: FoldStrips, size: CGSize, safe: EdgeInsets, railEdge: HorizontalEdge?, gutter: CGFloat,
                         regular: Bool, accessibilityText: Bool) -> HeroFit {
-        // Regions that fit the screen as it is now: mid-fold the system briefly reports the inner screen's strip
-        // (669 wide) on the closed one (466 wide).
-        let screen = CGRect(x: -safe.leading, y: -safe.top, width: size.width + safe.leading + safe.trailing,
-                            height: size.height + safe.top + safe.bottom)
-        let current = folds.filter { screen.insetBy(dx: -1, dy: -1).contains($0) }
-
-        if let level = current.filter({ $0.width > $0.height && $0.minY > screen.minY }).min(by: { $0.minY < $1.minY }) {
+        let screen = FoldStrips.screen(size: size, safe: safe)
+        if let level = strips.level {
             // The hero runs from the top of the screen (under the top inset) to the strip.
             return HeroFit(height: level.minY - screen.minY, textMaxWidth: nil, clearanceBelow: level.height,
                            textTop: -screen.minY + 8)
         }
-        let upright = current.filter { $0.height > $0.width && $0.minX > 0 }.map(\.minX).min()
+        let upright = strips.upright?.minX
         let wide = regular && size.width > size.height
         guard upright != nil || (wide && railEdge != nil) else { return HeroFit() }
         // From the text's leading edge (a gutter in) to where the strip starts; the strip's own margins keep the text

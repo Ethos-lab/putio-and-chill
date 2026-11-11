@@ -32,17 +32,20 @@ struct PrimaryActions: View {
                 NotInLibraryLabel()
             case .get:
                 Button { Task { await get() } } label: {
-                    if finding {
-                        HStack(spacing: 8) { ProgressView().controlSize(.small).tint(.black); Text("Matching…") }
-                    } else {
-                        Label("Get & Watch", systemImage: "play.fill")
+                    Group {
+                        if finding {
+                            HStack(spacing: 8) { ProgressView().controlSize(.small).tint(.black); Text("Matching…") }
+                        } else {
+                            Label("Get & Watch", systemImage: "play.fill")
+                        }
                     }
+                    .widePill()
                 }
                 .buttonStyle(.primaryPill)
                 .disabled(finding)
                 if app.settings.oneTapGet { versionsButton(title: versionsTitle) }
             case let .play(entry):
-                Button { router.play(entry, resumeFrom: 0) } label: { playLabel("Play", entry: entry) }
+                Button { router.play(entry, resumeFrom: 0) } label: { playLabel("Play", entry: entry).widePill() }
                     .buttonStyle(.primaryPill)
                     .playSourceMenu(entry: entry, resumeFrom: 0)
                 PlayFromMenu(choices: model.playChoices(season: season, episode: episode), current: entry)
@@ -50,7 +53,7 @@ struct PrimaryActions: View {
                 versionsButton(title: versionsTitle)
             case let .resume(entry, seconds):
                 Button { router.play(entry, resumeFrom: seconds) } label: {
-                    playLabel("Resume \(Format.clock(seconds))", entry: entry)
+                    playLabel("Resume \(Format.clock(seconds))", entry: entry).widePill()
                 }
                 .buttonStyle(.primaryPill)
                 .playSourceMenu(entry: entry, resumeFrom: seconds)

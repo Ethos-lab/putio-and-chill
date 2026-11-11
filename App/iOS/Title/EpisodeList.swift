@@ -4,6 +4,9 @@ import SwiftUI
 
 struct EpisodeList: View {
     let model: TitleModel
+    /// The open iPhone Duo's episode pane: the seasons as chips (the season's buttons beside them when they fit, under
+    /// them when not) and an "Episodes" heading, instead of the season menu.
+    var seasonChips = false
     @Environment(AppModel.self) private var app
     @Environment(OfflineDownloader.self) private var downloader
     @Environment(Router.self) private var router
@@ -13,8 +16,10 @@ struct EpisodeList: View {
     var body: some View {
         let seasons = model.detail?.seasons ?? []
         VStack(alignment: .leading, spacing: 16) {
-            // iPhone: the season name on its own line, the buttons under it (they'd wrap beside it).
-            if sizeClass == .compact {
+            if seasonChips {
+                chipsHeader(seasons)
+            } else if sizeClass == .compact {
+                // iPhone: the season name on its own line, the buttons under it (they'd wrap beside it).
                 VStack(alignment: .leading, spacing: 12) {
                     seasonMenu(seasons)
                     // Both buttons are put.io's (its downloads, Get for the season).
@@ -49,6 +54,57 @@ struct EpisodeList: View {
         .padding(.horizontal, Metrics.gutter(sizeClass))
         // Opened before the library knew where you are: move to the season being watched once it's known.
         .task(id: "\(model.watchingSeason ?? 0)-\(model.detail != nil)") { await model.followWatchingSeason() }
+    }
+
+    private func chipsHeader(_ seasons: [SeasonSummary]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    chips(seasons)
+                    Spacer(minLength: 8)
+                    seasonButtons
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    // Many seasons: the chips scroll sideways.
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) { chips(seasons) }
+                    }
+                    HStack(spacing: 10) { seasonButtons }
+                }
+            }
+            .lineLimit(1)
+            Text("Episodes").font(.headline)
+        }
+    }
+
+    /// Download and Get for the selected season (both put.io's).
+    @ViewBuilder private var seasonButtons: some View {
+        if app.putio != nil, let season = model.selectedSeason {
+            downloadSeasonButton(season)
+            seasonButton(season)
+        }
+    }
+
+    private func chips(_ seasons: [SeasonSummary]) -> some View {
+        ForEach(seasons, id: \.number) { season in
+            let selected = season.number == model.selectedSeason
+            Button { Task { await model.selectSeason(season.number) } } label: {
+                HStack(spacing: 5) {
+                    Text(season.name)
+                    if let mark = model.seasonMark(season.number) { DownloadMark(status: DownloadMark.Status(mark).iconOnly, size: 12) }
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(selected ? Color.black : .white.opacity(0.75))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 32)
+                .background(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.1)), in: Capsule())
+                // A 44 pt touch target around the 32 pt chip.
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.lift)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
     }
 
     private func seasonMenu(_ seasons: [SeasonSummary]) -> some View {

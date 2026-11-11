@@ -17,6 +17,8 @@ struct MyListButton: View {
                 Image(systemName: saved ? "checkmark" : "plus").font(.headline).frame(width: 22, height: 22)
             } else {
                 Label(saved ? "In My List" : "My List", systemImage: saved ? "checkmark" : "plus")
+                    // The title page's leading pane on the open iPhone Duo: it shares its row with Trailer.
+                    .widePill()
             }
         }
         .buttonStyle(.glassPill)

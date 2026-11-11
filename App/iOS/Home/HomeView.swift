@@ -224,6 +224,6 @@ private struct SurpriseCard: View {
 }
 
 /// Clips at the left and right edges only (40 pt of room above and below).
-private struct SidesOnly: Shape {
+struct SidesOnly: Shape {
     func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -40)) }
 }
