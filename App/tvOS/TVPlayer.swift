@@ -707,7 +707,7 @@ final class TVPlaybackCoordinator {
     /// The next episode isn't starting after all (its versions closed without playing one): the title held for it is
     /// asked about now.
     static func askHeld(app: AppModel, router: TVRouter) {
-        guard router.player == nil, let held = heldForRating.release(), app.shouldAskToRate(key: held.key) else { return }
+        guard router.player == nil, let held = heldForRating.release(at: Date()), app.shouldAskToRate(key: held.key) else { return }
         router.ratingWaiting = held
     }
 

@@ -110,6 +110,7 @@ struct MainView: View {
         }
         .task {
             KeyNav.shared.router = router
+            KeyNav.shared.app = app
             wireEvents()
             // The saved library first, so Home and Library fill instantly; put.io is checked afterwards.
             await app.library.loadCached()

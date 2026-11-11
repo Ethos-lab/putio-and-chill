@@ -1,3 +1,4 @@
+import AMDBKit
 import SwiftUI
 import UIKit
 
@@ -17,6 +18,8 @@ final class KeyNav {
     private(set) var isEditingText = false
     // Observed, so the menu enables its keys once the app is up.
     var router: Router?
+    /// For "How was it?" about the episode held for a next one that isn't starting (Esc on its resume prompt).
+    @ObservationIgnored var app: AppModel?
     @ObservationIgnored private var items: [UUID: Item] = [:]
 
     struct Item {
@@ -73,6 +76,11 @@ final class KeyNav {
         if router.resumePrompt != nil {
             router.resumePrompt = nil
             router.player = nil
+            // As the prompt's Cancel: the next episode isn't starting, so the one finished is asked about now.
+            if let app { PlayerCoordinator.askHeld(app: app, router: router) }
+        } else if router.ratingPrompt != nil {
+            // "How was it?" is up: Esc closes it, not the page underneath.
+            router.ratingPrompt = nil
         } else if router.showSettings { router.showSettings = false } else if router.versions != nil { router.versions = nil } else {
             router.goBack()
         }

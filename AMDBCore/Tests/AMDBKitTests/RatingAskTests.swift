@@ -107,13 +107,24 @@ import Testing
     }
 
     /// The next player doesn't start after all (its resume prompt cancelled, its versions closed, its stream not
-    /// found): the held title is let go to be asked about now, once, however long the prompt waited.
+    /// found): the held title is let go to be asked about now, once.
     @Test func theNextNotStartingReleasesTheHeldTitleOnce() {
         var hold = RatingHold<String>()
         hold.hold("e:1:2:4", show: 1, at: now)
-        #expect(hold.release() == "e:1:2:4")
-        #expect(hold.release() == nil, "asked once")
+        #expect(hold.release(at: now.addingTimeInterval(60)) == "e:1:2:4")
+        #expect(hold.release(at: now.addingTimeInterval(60)) == nil, "asked once")
         #expect(hold.take(startingShow: 1, at: now) == nil, "nothing left for a later player")
+    }
+
+    /// A resume prompt left up for hours, then cancelled: the episode finished before it isn't asked about then, out
+    /// of context. It's let go.
+    @Test func aTitleHeldLongAgoIsNotReleased() {
+        var hold = RatingHold<String>()
+        hold.hold("e:1:2:4", show: 1, at: now)
+        #expect(hold.release(at: now.addingTimeInterval(RatingHold<String>.maxAge + 1)) == nil)
+        #expect(hold.isEmpty)
+        hold.hold("e:1:2:5", show: 1, at: now)
+        #expect(hold.release(at: now.addingTimeInterval(RatingHold<String>.maxAge - 1)) == "e:1:2:5")
     }
 
     /// A newer finished title replaces the one held; a profile switch drops it.
@@ -124,7 +135,7 @@ import Testing
         #expect(hold.take(startingShow: 1, at: now.addingTimeInterval(1805)) == "e:1:2:5")
         hold.hold("e:1:2:6", show: 1, at: now)
         hold.drop()
-        #expect(hold.release() == nil)
+        #expect(hold.release(at: now) == nil)
     }
 
     // MARK: When the card shows (`RatingAsk.canShowNow`)

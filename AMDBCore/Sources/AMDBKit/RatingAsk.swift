@@ -45,8 +45,8 @@ public enum RatingAsk {
 /// A title finished by a player that closed because the next episode was starting (autoplay, Next Episode, a version of
 /// it), held for that next player's close (`RatingAsk.onClose`).
 public struct RatingHold<Title> {
-    /// Held longer than this when a player starts: stale (every path where the next episode doesn't start lets the
-    /// title go itself; a resume prompt may sit for a while before it's answered).
+    /// Held longer than this when a player starts, or when the next one doesn't start after all: stale (a resume
+    /// prompt may sit for a while before it's answered).
     public static var maxAge: TimeInterval { 1800 }
 
     private var held: (title: Title, show: Int?, at: Date)?
@@ -68,10 +68,12 @@ public struct RatingHold<Title> {
     }
 
     /// The next player doesn't start after all (its resume prompt cancelled, its versions closed, its stream not
-    /// found): the held title, to ask about now.
-    public mutating func release() -> Title? {
+    /// found): the held title, to ask about now. One held longer than `maxAge` is let go unasked (a resume prompt
+    /// left up for hours: asking then would be out of context).
+    public mutating func release(at date: Date = Date()) -> Title? {
         defer { held = nil }
-        return held?.title
+        guard let held, date.timeIntervalSince(held.at) < Self.maxAge else { return nil }
+        return held.title
     }
 
     /// Lets the held title go unasked (the profile is switching).

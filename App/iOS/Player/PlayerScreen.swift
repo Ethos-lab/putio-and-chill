@@ -661,7 +661,7 @@ final class PlayerCoordinator {
     /// The next episode isn't starting after all (its resume prompt was cancelled, its versions closed without
     /// playing, its stream couldn't be had): the title held for it is asked about now.
     static func askHeld(app: AppModel, router: Router) {
-        guard current == nil, router.player == nil, let held = heldForRating.release() else { return }
+        guard current == nil, router.player == nil, let held = heldForRating.release(at: Date()) else { return }
         ask(held, app: app, router: router)
     }
 
