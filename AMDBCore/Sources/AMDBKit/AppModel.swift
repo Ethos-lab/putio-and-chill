@@ -337,6 +337,7 @@ public final class AppModel {
         episodeAlerts = EpisodeAlerts(store: store)
         searchSources = SourcesFileLoader(defaults: defaults, transport: searchSourcesTransport)
         registry.onChange = { [weak self] in self?.sourcesChanged() }
+        profiles.onForget = { [weak self] id in self?.forgetRatingAsks(of: id) }
         registry.migrateTokensToDeviceOnly()
         rebuild()
         resetStaleProfileAtLaunch(record: record, account: account)

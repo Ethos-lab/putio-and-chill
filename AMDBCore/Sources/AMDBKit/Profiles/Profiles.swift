@@ -28,6 +28,8 @@ public final class Profiles {
     static let saveProblem = "Couldn't reach put.io to save profiles."
     static let readProblem = "Couldn't read profiles from put.io."
 
+    /// A profile is gone for good (deleted here or on another device): what the app keeps of it elsewhere goes too.
+    @ObservationIgnored var onForget: (@MainActor (String) -> Void)?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let directory: URL?
     @ObservationIgnored private var store: ProfileStore?
@@ -465,6 +467,7 @@ public final class Profiles {
         missingOnce.remove(id)
         photoUnsent.remove(id)
         removePhoto(of: id)
+        onForget?(id)
     }
 
     private func clearState() {

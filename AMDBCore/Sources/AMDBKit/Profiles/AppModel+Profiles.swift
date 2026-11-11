@@ -861,6 +861,7 @@ extension AppModel {
                   account == profilesAccountGeneration else { return }
             await profiles.add(first)
             madeMain = true
+            giveEarlyRatingAsks(to: first.id)
         } else if let id = appliedProfileID, let local = profiles.all.first(where: { $0.id == id }) {
             // What changed here since its last save (the app may have quit first) goes into its profile.
             if let captured = await capture(into: local, baseline: profileBaseline, now: now)?.profile,

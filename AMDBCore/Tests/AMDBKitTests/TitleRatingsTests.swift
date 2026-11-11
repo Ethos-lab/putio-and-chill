@@ -624,6 +624,54 @@ extension AppProfilesTests {
         #expect(try await ProfileStore(putio: putio).list().allSatisfy { $0.ratings.isEmpty && $0.extra == nil })
     }
 
+    /// Asked before there was any profile: the main profile made from this device's data was asked.
+    @Test func asksBeforeAnyProfileAreTheFirstMainProfiles() async throws {
+        let app = makeApp(FakePutio())
+        app.markAsked(key: Self.ratedMovie, now: Self.now)
+        #expect(app.ratingAsks.keys.sorted() == [""])
+        await app.startProfiles(now: Self.now.addingTimeInterval(1))
+        let main = try #require(app.profiles.active)
+        #expect(!app.shouldAskToRate(key: Self.ratedMovie))
+        #expect(app.ratingAsks == [main.id: [Self.ratedMovie: Self.now]])
+        await app.ratingsKept?.value
+        #expect(await app.store.snapshot.ratingAsks == app.ratingAsks)
+    }
+
+    /// A profile deleted (here, or on another device) takes this device's asks with it; another account's profiles
+    /// keep theirs.
+    @Test func asksGoWithTheirProfile() async throws {
+        let (app, a, _) = try await twoAccounts()
+        let main = try #require(app.profiles.active)
+        let sara = sara(app)
+        let kid = Profile(name: "Kid", icon: .paw, isMain: false, settings: app.settings.personal, now: Self.now)
+        await app.profiles.add(sara)
+        await app.profiles.add(kid)
+        for profile in [sara, kid, main] {
+            await app.switchProfile(to: profile.id, now: Self.now.addingTimeInterval(2))
+            app.markAsked(key: Self.ratedMovie, now: Self.now)
+        }
+        #expect(Set(app.ratingAsks.keys) == [main.id, sara.id, kid.id])
+
+        #expect(await app.deleteProfile(sara.id))
+        #expect(Set(app.ratingAsks.keys) == [main.id, kid.id])
+        let there = makeApp(a)
+        await there.startProfiles(now: Self.now.addingTimeInterval(5))
+        #expect(await there.deleteProfile(kid.id))
+        // Gone from two listings in a row: deleted elsewhere.
+        await app.refreshProfiles(force: true, now: Self.now.addingTimeInterval(10))
+        await app.refreshProfiles(force: true, now: Self.now.addingTimeInterval(20))
+        #expect(!app.profiles.all.contains { $0.id == kid.id })
+        #expect(Set(app.ratingAsks.keys) == [main.id])
+        await app.ratingsKept?.value
+        #expect(Set(await app.store.snapshot.ratingAsks.keys) == [main.id])
+
+        app.setToken("q", for: .putio)
+        await app.startProfiles(now: Self.now.addingTimeInterval(30))
+        await app.refreshProfiles(force: true, now: Self.now.addingTimeInterval(40))
+        await app.refreshProfiles(force: true, now: Self.now.addingTimeInterval(50))
+        #expect(app.ratingAsks[main.id] != nil, "A's main profile wasn't deleted")
+    }
+
     @Test func theAskedListKeepsTheNewest500PerProfile() async throws {
         let app = makeApp()
         await app.startProfiles(now: Self.now)

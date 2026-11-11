@@ -48,11 +48,29 @@ extension AppModel {
         let profile = ratingAsksProfile
         var asked = ratingAsks[profile] ?? [:]
         asked[key] = now
-        if asked.count > Self.maxRatingAsks {
-            let newest = asked.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(Self.maxRatingAsks)
-            asked = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
-        }
-        ratingAsks[profile] = asked
+        ratingAsks[profile] = Self.newestAsks(asked)
+        keepRatingsOnDevice()
+    }
+
+    /// The newest `maxRatingAsks` of a profile's asks.
+    static func newestAsks(_ asked: [String: Date]) -> [String: Date] {
+        guard asked.count > maxRatingAsks else { return asked }
+        let newest = asked.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(maxRatingAsks)
+        return Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+    }
+
+    /// A profile was deleted (here or on another device): this device's asks of it go. (Those of another account's
+    /// profiles stay: only a profile this account's list had and lost is known to be gone.)
+    func forgetRatingAsks(of id: String) {
+        guard ratingAsks.removeValue(forKey: id) != nil else { return }
+        keepRatingsOnDevice()
+    }
+
+    /// The first profile, made from this device's data (the main profile): what was asked before any profile was
+    /// asked of it.
+    func giveEarlyRatingAsks(to id: String) {
+        guard let early = ratingAsks.removeValue(forKey: "") else { return }
+        ratingAsks[id] = Self.newestAsks((ratingAsks[id] ?? [:]).merging(early) { max($0, $1) })
         keepRatingsOnDevice()
     }
 
