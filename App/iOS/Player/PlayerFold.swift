@@ -34,7 +34,7 @@ struct VideoReflection: UIViewRepresentable {
     let player: AVPlayer?
     /// The picture's view, copied when there's no AVPlayer.
     let source: UIView
-    /// Where the picture sits in `source`, so the copy shows just the picture.
+    /// Where the picture sits in `source` (all of it, now that the picture's view is fitted to the picture).
     let crop: CGRect
     let fill: Bool
 

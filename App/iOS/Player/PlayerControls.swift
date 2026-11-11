@@ -37,6 +37,8 @@ final class PlayerChrome {
     /// closed). False and π on every other device.
     var hingeHalfOpen = false
     var hingeAngle: Double = .pi
+    /// The device has a hinge (iPhone Duo), as the system reports it.
+    var hasHinge = false
     /// Goes up whenever what draws the picture changes (another player, or the built-in one changing path): the
     /// half-folded reflection looks for its source again.
     var pictureVersion = 0
@@ -129,11 +131,12 @@ struct PlayerControlsView: View {
                                    folds: FoldStrips.measure(proxy, fillsScreen: true))
     }
 
-    /// The picture fills the screen, except half-folded: then it's above the fold, below the status bar.
+    /// The picture fills the screen, except half-folded: then it sits on the fold (fitted into the part above it,
+    /// against its bottom edge, so the reflection carries straight on from it; any spare room goes above).
     private func pictureFrame(_ stage: PlayerStage, proxy: GeometryProxy) -> CGRect? {
         guard case let .halfFolded(fold) = stage else { return nil }
         let top = proxy.safeAreaInsets.top
-        return CGRect(x: 0, y: top, width: proxy.size.width, height: max(0, fold.minY - top))
+        return videoRect(in: CGRect(x: 0, y: top, width: proxy.size.width, height: max(0, fold.minY - top)), onBottom: true)
     }
 
     /// How far subtitles and the Next Episode card keep above the screen's bottom while the controls show.
@@ -154,6 +157,8 @@ struct PlayerControlsView: View {
                 Group {
                     if case let .side(edge) = stage {
                         sideControls(edge: edge, proxy: proxy)
+                    } else if let clearance = statusBarClearance(proxy) {
+                        controls(clearingStatusBar: clearance)
                     } else {
                         controls
                     }
@@ -196,14 +201,35 @@ struct PlayerControlsView: View {
         }
     }
 
-    private var controls: some View {
+    private var controls: some View { controls(clearingStatusBar: nil) }
+
+    /// iPhone Duo (it has a hinge) outside the side layout: the player gets no safe area there, and the status bar
+    /// sits in a top corner over the picture (held upright: top right, 144×82 pt). The top bar keeps that much clear
+    /// on that side: how far the corner's inset (iOS 26+) reaches past the screen's plain rounded corner below it.
+    /// Nil everywhere else, where the top bar stays as it is.
+    private func statusBarClearance(_ proxy: GeometryProxy) -> (leading: CGFloat, trailing: CGFloat)? {
+        guard chrome.hasHinge, #available(iOS 26.0, *) else { return nil }
+        let corners = proxy.containerCornerInsets
+        let side: CGFloat = regular ? 32 : 20
+        let leading = corners.topLeading.width > corners.bottomLeading.width ? max(0, corners.topLeading.width - side) : 0
+        let trailing = corners.topTrailing.width > corners.bottomTrailing.width ? max(0, corners.topTrailing.width - side) : 0
+        return leading > 0 || trailing > 0 ? (leading, trailing) : nil
+    }
+
+    private func controls(clearingStatusBar clearance: (leading: CGFloat, trailing: CGFloat)?) -> some View {
         ZStack {
             LinearGradient(stops: [.init(color: .black.opacity(0.7), location: 0), .init(color: .clear, location: 0.25),
                                    .init(color: .clear, location: 0.6), .init(color: .black.opacity(0.8), location: 1)],
                            startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false)
             VStack(spacing: 0) {
-                topBar
+                Group {
+                    if let clearance {
+                        topBar.padding(.leading, clearance.leading).padding(.trailing, clearance.trailing)
+                    } else {
+                        topBar
+                    }
+                }
                 Spacer()
                 bottomBar
             }
@@ -496,14 +522,14 @@ struct PlayerControlsView: View {
     /// Where the picture sits: aspect-fit inside the screen, or the whole screen when filling.
     private func videoRect(in size: CGSize) -> CGRect { videoRect(in: CGRect(origin: .zero, size: size)) }
 
-    /// The same inside `area` (half-folded: the part above the fold).
-    private func videoRect(in area: CGRect) -> CGRect {
+    /// The same inside `area`, centered (or on its bottom edge: half-folded, the picture sits on the fold).
+    private func videoRect(in area: CGRect, onBottom: Bool = false) -> CGRect {
         let video = engine.presentationSize
         guard !chrome.fillsScreen, video.width > 0, video.height > 0 else { return area }
         let scale = min(area.width / video.width, area.height / video.height)
         let fitted = CGSize(width: video.width * scale, height: video.height * scale)
-        return CGRect(x: area.minX + (area.width - fitted.width) / 2, y: area.minY + (area.height - fitted.height) / 2,
-                      width: fitted.width, height: fitted.height)
+        let y = onBottom ? area.maxY - fitted.height : area.minY + (area.height - fitted.height) / 2
+        return CGRect(x: area.minX + (area.width - fitted.width) / 2, y: y, width: fitted.width, height: fitted.height)
     }
 }
 
@@ -684,8 +710,9 @@ extension PlayerControlsView {
     /// reflection (mockup "Half-folded").
     fileprivate func halfFoldedScreen(fold: CGRect, proxy: GeometryProxy) -> some View {
         let size = proxy.size
-        let area = pictureFrame(.halfFolded(fold: fold), proxy: proxy) ?? CGRect(origin: .zero, size: size)
-        let video = videoRect(in: area)
+        // The picture's frame (the controller puts it there; it's the fitted picture itself, or the whole part above
+        // the fold while filling or before the picture's size is known).
+        let video = pictureFrame(.halfFolded(fold: fold), proxy: proxy) ?? CGRect(origin: .zero, size: size)
         let deckTop = fold.midY
         return ZStack(alignment: .top) {
             // Above the fold: the picture's gestures and what sits on it.
@@ -707,7 +734,7 @@ extension PlayerControlsView {
                     .frame(width: size.width, height: size.height)
             }
             ZStack(alignment: .top) {
-                deckBackdrop(video: video, area: area, height: size.height - deckTop)
+                deckBackdrop(video: video, width: size.width, height: size.height - deckTop)
                 Rectangle().fill(.white.opacity(0.12)).frame(height: 1).accessibilityHidden(true)
                 ViewThatFits(in: .vertical) {
                     deck
@@ -741,16 +768,17 @@ extension PlayerControlsView {
     /// The picture mirrored upside down as if on a glossy table: blurred, a little more saturated, about half as
     /// strong at the fold and gone by 85% of the way down, under a dark scrim that keeps the controls readable. Plain
     /// dark without the effects (and while the TV shows the picture over AirPlay).
-    private func deckBackdrop(video: CGRect, area: CGRect, height: CGFloat) -> some View {
+    private func deckBackdrop(video: CGRect, width: CGFloat, height: CGFloat) -> some View {
         ZStack(alignment: .top) {
             Color(red: 0.02, green: 0.02, blue: 0.024)
             if foldEffects, !engine.isExternalPlayback, video.width > 0, video.height > 0 {
                 let _ = chrome.pictureVersion
                 VideoReflection(player: engine.backend.mirrorPlayer, source: engine.backend.videoView,
-                                crop: video.offsetBy(dx: -area.minX, dy: -area.minY), fill: chrome.fillsScreen)
+                                crop: CGRect(origin: .zero, size: video.size), fill: chrome.fillsScreen)
                     .frame(width: video.width, height: video.height)
                     .scaleEffect(x: 1.06, y: -1.06, anchor: .top)
-                    .offset(x: video.midX - area.midX, y: video.height * 1.06 - 6)
+                    // Flipped about its top edge: moved down by its height so it starts right under the fold.
+                    .offset(x: video.midX - width / 2, y: video.height * 1.06)
                     .blur(radius: 14)
                     .saturation(1.3)
                     .opacity(0.5)

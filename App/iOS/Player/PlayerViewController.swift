@@ -90,6 +90,7 @@ final class PlayerViewController: UIViewController, @MainActor AVPictureInPictur
         let interaction = UIHingeInteraction { [weak self] _, update in
             guard let self else { return }
             let hinge = update.hinge
+            if chrome.hasHinge != (hinge != nil) { chrome.hasHinge = hinge != nil }
             let halfOpen = hinge?.status == .partiallyOpen
             if chrome.hingeHalfOpen != halfOpen { chrome.hingeHalfOpen = halfOpen }
             let angle = Double(hinge?.angle ?? .pi)
