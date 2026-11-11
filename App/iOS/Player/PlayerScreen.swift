@@ -665,11 +665,13 @@ final class PlayerCoordinator {
         ask(held, app: app, router: router)
     }
 
-    /// Shows "How was it?" (only if `AppModel.shouldAskToRate` allows it), or, while something else is presented over
-    /// the app (Settings, Versions, Fix Match, Add Source: a second sheet wouldn't show), once that has closed
-    /// (`MainView`). Never a prompt set that isn't on the screen.
+    /// Shows "How was it?" (only to the profile it was asked for, and if `AppModel.shouldAskToRate` allows it), or,
+    /// while something else is presented over the app (Settings, Versions, Fix Match, Add Source: a second sheet
+    /// wouldn't show), once that has closed (`MainView`). Never a prompt set that isn't on the screen.
     private static func ask(_ prompt: RatingPrompt, app: AppModel, router: Router) {
-        guard app.shouldAskToRate(key: prompt.key) else { return }
+        // Asked for another profile than the one now active (switched since): not this one's card, not even briefly.
+        guard RatingAsk.isStillFor(askedFor: prompt.profile, active: app.profiles.activeID),
+              app.shouldAskToRate(key: prompt.key) else { return }
         if canShowRatingNow(app: app, router: router, playerAsked: false) {
             router.ratingPrompt = prompt
         } else {
