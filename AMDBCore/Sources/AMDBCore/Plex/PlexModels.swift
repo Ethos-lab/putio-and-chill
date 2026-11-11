@@ -90,19 +90,56 @@ public struct PlexItem: Sendable, Hashable {
     public let positionSeconds: Int?, viewCount: Int
     public let lastViewedAt: Date?
     public let media: PlexMedia?
+    public let markers: [PlexMarker]
 
     public var played: Bool { viewCount > 0 }
+
+    /// Where the server says the credits start, in seconds: the credits marker flagged final if there is one, else the
+    /// one that starts last. Intro and other markers don't count.
+    public var creditsStartSeconds: Double? {
+        let credits = markers.filter { $0.type == "credits" }
+        let pick = credits.last(where: \.isFinal) ?? credits.max(by: { $0.startMs < $1.startMs })
+        return pick.map { Double($0.startMs) / 1000 }
+    }
 
     public init(ratingKey: String, title: String, type: String, year: Int? = nil, tmdbID: Int? = nil, imdbID: String? = nil,
                 showRatingKey: String? = nil, showTitle: String? = nil, season: Int? = nil, episode: Int? = nil,
                 addedAt: Date? = nil, runTimeSeconds: Int? = nil, positionSeconds: Int? = nil, viewCount: Int = 0,
-                lastViewedAt: Date? = nil, media: PlexMedia? = nil) {
+                lastViewedAt: Date? = nil, media: PlexMedia? = nil, markers: [PlexMarker] = []) {
         self.ratingKey = ratingKey; self.title = title; self.type = type; self.year = year
         self.tmdbID = tmdbID; self.imdbID = imdbID
         self.showRatingKey = showRatingKey; self.showTitle = showTitle; self.season = season; self.episode = episode
         self.addedAt = addedAt; self.runTimeSeconds = runTimeSeconds
         self.positionSeconds = positionSeconds; self.viewCount = viewCount
-        self.lastViewedAt = lastViewedAt; self.media = media
+        self.lastViewedAt = lastViewedAt; self.media = media; self.markers = markers
+    }
+}
+
+/// A server-detected marker (intro, credits) inside an item's metadata; offsets are milliseconds.
+public struct PlexMarker: Sendable, Hashable, Decodable {
+    public let type: String, startMs: Int64, isFinal: Bool
+
+    public init(type: String, startMs: Int64, isFinal: Bool = false) {
+        self.type = type; self.startMs = startMs; self.isFinal = isFinal
+    }
+
+    enum CodingKeys: String, CodingKey { case type, startTimeOffset, final }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decode(String.self, forKey: .type)
+        startMs = try c.decode(PlexLooseInt.self, forKey: .startTimeOffset).value
+        isFinal = ((try? c.decodeIfPresent(PlexLooseBool.self, forKey: .final)) ?? nil)?.value ?? false
+    }
+}
+
+private struct PlexLooseInt: Decodable {
+    let value: Int64
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let n = try? c.decode(Int64.self) { value = n }
+        else if let text = try? c.decode(String.self), let n = Int64(text) { value = n }
+        else { throw DecodingError.dataCorruptedError(in: c, debugDescription: "not a number") }
     }
 }
 
@@ -158,6 +195,7 @@ private struct PlexLooseBool: Decodable {
         let c = try decoder.singleValueContainer()
         if let flag = try? c.decode(Bool.self) { value = flag }
         else if let number = try? c.decode(Int.self) { value = number != 0 }
+        else if let text = try? c.decode(String.self) { value = ["1", "true"].contains(text.lowercased()) }
         else { value = false }
     }
 }
@@ -230,7 +268,7 @@ extension PlexItem: Decodable {
     enum CodingKeys: String, CodingKey {
         case ratingKey, title, type, year, guids = "Guid", grandparentRatingKey, grandparentTitle
         case season = "parentIndex", episode = "index", addedAt, duration, viewOffset, viewCount, lastViewedAt
-        case media = "Media"
+        case media = "Media", markers = "Marker"
     }
     struct Guid: Decodable { let id: String? }
 
@@ -255,7 +293,8 @@ extension PlexItem: Decodable {
             positionSeconds: number(.viewOffset).map { Int($0 / 1000) },
             viewCount: number(.viewCount).map(Int.init) ?? 0,
             lastViewedAt: number(.lastViewedAt).map { Date(timeIntervalSince1970: TimeInterval($0)) },
-            media: medias.compactMap(\.value).first)
+            media: medias.compactMap(\.value).first,
+            markers: (((try? c.decodeIfPresent([PlexLenient<PlexMarker>].self, forKey: .markers)) ?? nil) ?? []).compactMap(\.value))
     }
 }
 

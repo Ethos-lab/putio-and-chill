@@ -216,3 +216,23 @@ extension JellyfinMediaSource: Decodable {
                   subtitles: subtitles)
     }
 }
+
+/// A stretch of an item the server marked (an intro, an outro); times in seconds.
+public struct JellyfinMediaSegment: Sendable, Hashable, Decodable {
+    public let type: String, startSeconds: Double
+
+    public init(type: String, startSeconds: Double) { self.type = type; self.startSeconds = startSeconds }
+
+    enum CodingKeys: String, CodingKey { case type = "Type", startTicks = "StartTicks" }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decode(String.self, forKey: .type)
+        startSeconds = Double(try c.decode(Int64.self, forKey: .startTicks)) / Double(JellyfinClient.ticksPerSecond)
+    }
+}
+
+struct JellyfinSegmentsPage: Decodable {
+    let items: [JellyfinLenient<JellyfinMediaSegment>]
+    enum CodingKeys: String, CodingKey { case items = "Items" }
+}

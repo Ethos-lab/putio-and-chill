@@ -131,8 +131,10 @@ public struct PlexServerClient: Sendable {
     }
 
     /// One item in full, including `Part.Stream` (subtitles, audio and video streams), which listings leave out.
-    public func metadata(ratingKey: String) async throws -> PlexItem {
-        let container = try await http.decode(PlexContainer<PlexItem>.self, get("library/metadata/\(ratingKey)"))
+    /// `includeMarkers` adds the server's intro and credits markers (`PlexItem.markers`).
+    public func metadata(ratingKey: String, includeMarkers: Bool = false) async throws -> PlexItem {
+        let query = includeMarkers ? [("includeMarkers", "1")] : []
+        let container = try await http.decode(PlexContainer<PlexItem>.self, get("library/metadata/\(ratingKey)", query: query))
         guard let item = container.entries.compactMap(\.value).first else {
             throw AppError.decoding(service: "plex", detail: "no metadata for \(ratingKey)")
         }

@@ -94,6 +94,18 @@ public struct JellyfinClient: Sendable {
         try await http.decode(JellyfinItem.self, get("Items/\(id)", query: [("userId", userID)]))
     }
 
+    /// Media segments of the given types (`Outro`, `Intro`, ...): Jellyfin 10.10 and later. An older server answers 404:
+    /// no segments.
+    public func mediaSegments(itemID: String, types: [String]) async throws -> [JellyfinMediaSegment] {
+        do {
+            let page = try await http.decode(JellyfinSegmentsPage.self,
+                                             get("MediaSegments/\(itemID)", query: [("includeSegmentTypes", types.joined(separator: ","))]))
+            return page.items.compactMap(\.value)
+        } catch AppError.http(_, 404) {
+            return []
+        }
+    }
+
     // MARK: Watch state
 
     public func reportStart(itemID: String, mediaSourceID: String?, positionSeconds: Int, playSessionID: String) async throws {

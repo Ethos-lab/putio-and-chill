@@ -151,6 +151,12 @@ public struct JellyfinSource: MediaSource {
         }
     }
 
+    public func creditsStart(for entry: LibraryEntry) async -> Double? {
+        guard let ref = try? ref(entry),
+              let segments = try? await client.mediaSegments(itemID: ref.itemID, types: ["Outro"]) else { return nil }
+        return segments.filter { $0.type == "Outro" }.map(\.startSeconds).max()
+    }
+
     private static let log = Logger(subsystem: "AMDB", category: "jellyfin")
 }
 
