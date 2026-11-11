@@ -44,3 +44,33 @@ public final class CreditsMemory {
     /// Waits for pending writes to reach the store.
     public func flush() async { await lastWrite?.value }
 }
+
+/// What one play teaches about where a show's credits start. Both players ask this when Next Episode is pressed and
+/// when the player closes.
+public enum CreditsLearning {
+    /// A close this soon after the credits were expected came because the card appeared, not because the credits did.
+    static let closeAfterCardGrace = 15.0
+    /// Playback has to move this far from where the play started for a close to mean anything.
+    static let minimumPlayed = 5.0
+
+    /// The position to record as "credits start here", or nil when this play teaches nothing:
+    /// - only episodes teach, and never after Watch Credits;
+    /// - nothing is learned when the server or the chapters already said (or nothing is known);
+    /// - a resume-and-close (within 5 s of where the play started) records nothing;
+    /// - Next pressed while the card was already showing records nothing;
+    /// - closing at most 15 s after the card appeared records nothing, so the estimate or the learned start isn't fed
+    ///   back to itself.
+    /// `CreditsMemory.record` still keeps only stops close to the end.
+    public static func sample(position: Double, duration: Double, playStartedAt: Double, credits: CreditsStart?,
+                              pressedNext: Bool, choseWatchCredits: Bool, isEpisode: Bool) -> Double? {
+        guard isEpisode, !choseWatchCredits, let credits, position.isFinite,
+              credits.source == .learned || credits.source == .estimate,
+              position > playStartedAt + minimumPlayed else { return nil }
+        if pressedNext {
+            guard position < credits.seconds else { return nil }
+        } else if position >= credits.seconds, position - credits.seconds < closeAfterCardGrace {
+            return nil
+        }
+        return position
+    }
+}

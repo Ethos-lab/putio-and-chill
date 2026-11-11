@@ -177,6 +177,8 @@ final class PlayerCoordinator {
     private var choseWatchCredits = false
     /// This play's lesson about the credits is done (Next Episode was pressed): closing adds nothing.
     private var creditsLearned = false
+    /// The server's credits marker being fetched; cancelled when the player closes.
+    private var creditsMarkerTask: Task<Void, Never>?
     private var gettingNext: Task<Void, Never>?
     private var appliedLanguages = false
     private var inPictureInPicture = false
@@ -578,6 +580,7 @@ final class PlayerCoordinator {
         progressTask?.cancel()
         gettingNext?.cancel()
         conversionTask?.cancel()
+        creditsMarkerTask?.cancel()
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         engine.onPause = nil
         engine.onPlay = nil
@@ -670,9 +673,9 @@ final class PlayerCoordinator {
         guard let source else { return }
         creditsAskedUntil = .now + .seconds(5)
         let entry = request.entry
-        Task { [weak self] in
+        creditsMarkerTask = Task { [weak self] in
             let start = await source.creditsStart(for: entry)
-            guard let self, !self.finished else { return }
+            guard let self, !self.finished, !Task.isCancelled else { return }
             self.creditsHints.serverStart = start
             self.creditsAskedUntil = nil
         }
@@ -685,18 +688,17 @@ final class PlayerCoordinator {
         return Credits.start(duration: duration, hints: hints)
     }
 
-    /// Learns where this show's credits start from where the viewer left an episode: Next Episode pressed before the
-    /// credits were expected (or with the card away), or the player closed. Once per play; never after Watch Credits;
-    /// not when the server or the chapters already say exactly. `CreditsMemory.record` keeps only stops close to the
-    /// end (not the last 10 s).
+    /// Learns where this show's credits start from where the viewer left an episode (`CreditsLearning.sample` says
+    /// whether this play teaches anything). Once per play: a Next press followed by the close records one sample at most.
     private func learnCredits(pressedNext: Bool) {
         guard !creditsLearned else { return }
         creditsLearned = true
-        guard !choseWatchCredits, isEpisode, let show = showTMDBID else { return }
+        guard let show = showTMDBID else { return }
         let position = engine.position, duration = engine.duration
-        guard let credits = creditsStart(duration: duration), credits.source == .learned || credits.source == .estimate else { return }
-        if pressedNext, chrome.nextUpCard != .hidden, position >= credits.seconds { return }
-        app.creditsMemory.record(showTMDBID: show, position: position, duration: duration)
+        guard let sample = CreditsLearning.sample(position: position, duration: duration, playStartedAt: Double(startSeconds),
+                                                  credits: creditsStart(duration: duration), pressedNext: pressedNext,
+                                                  choseWatchCredits: choseWatchCredits, isEpisode: isEpisode) else { return }
+        app.creditsMemory.record(showTMDBID: show, position: sample, duration: duration)
     }
 
     // MARK: Next episode
