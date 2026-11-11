@@ -294,10 +294,10 @@ struct MainView: View {
                 router.ratingWaiting = nil
                 return
             }
-            if RatingAsk.canShowNow(somethingPresented: PlayerPresenter.rootPresents || router.presentsSomething,
-                                    playerOpen: PlayerCoordinator.current != nil || router.player != nil) {
+            if PlayerCoordinator.canShowRatingNow(app: app, router: router) {
                 router.ratingWaiting = nil
-                router.ratingPrompt = waiting
+                // Turned off in Settings, or rated, while it waited: not asked.
+                if app.shouldAskToRate(key: waiting.key) { router.ratingPrompt = waiting }
                 return
             }
             try? await Task.sleep(for: .milliseconds(500))

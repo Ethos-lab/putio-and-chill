@@ -45,8 +45,9 @@ public enum RatingAsk {
 /// A title finished by a player that closed because the next episode was starting (autoplay, Next Episode, a version of
 /// it), held for that next player's close (`RatingAsk.onClose`).
 public struct RatingHold<Title> {
-    /// Held longer than this when a player starts: the next episode didn't start after all.
-    public static var maxAge: TimeInterval { 120 }
+    /// Held longer than this when a player starts: stale (every path where the next episode doesn't start lets the
+    /// title go itself; a resume prompt may sit for a while before it's answered).
+    public static var maxAge: TimeInterval { 1800 }
 
     private var held: (title: Title, show: Int?, at: Date)?
 

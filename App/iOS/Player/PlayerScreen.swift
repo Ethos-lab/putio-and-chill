@@ -670,12 +670,19 @@ final class PlayerCoordinator {
     /// (`MainView`). Never a prompt set that isn't on the screen.
     private static func ask(_ prompt: RatingPrompt, app: AppModel, router: Router) {
         guard app.shouldAskToRate(key: prompt.key) else { return }
-        if RatingAsk.canShowNow(somethingPresented: PlayerPresenter.rootPresents || router.presentsSomething,
-                                playerOpen: current != nil) {
+        if canShowRatingNow(app: app, router: router, playerAsked: false) {
             router.ratingPrompt = prompt
         } else {
             router.ratingWaiting = prompt
         }
+    }
+
+    /// Nothing is over the app (a sheet, Who's watching?, a player): the card can show. `playerAsked`: a video asked
+    /// for but not playing yet (its resume prompt) counts as a player too, for a card that waited.
+    static func canShowRatingNow(app: AppModel, router: Router, playerAsked: Bool = true) -> Bool {
+        let presented = PlayerPresenter.rootPresents || router.presentsSomething || router.picking || app.needsPicker
+        return RatingAsk.canShowNow(somethingPresented: presented,
+                                    playerOpen: current != nil || (playerAsked && router.player != nil))
     }
 
     /// Saves where playback is now (in the library at once, then to put.io), finishing even if the app is leaving.
