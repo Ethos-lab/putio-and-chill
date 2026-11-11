@@ -29,7 +29,7 @@ import Testing
         let m = memory()
         m.record(showTMDBID: 1, position: 2595, duration: 2600) // 5 s
         m.record(showTMDBID: 1, position: 1400, duration: 2700) // 1300 s of a 45-min episode
-        m.record(showTMDBID: 1, position: 2300, duration: 2700) // 400 s, over 15% of... no: 15% = 405, kept
+        m.record(showTMDBID: 1, position: 2300, duration: 2700) // 400 s, inside 15% (405 s)
         m.record(showTMDBID: 1, position: 2290, duration: 2700) // 410 s, over 15%
         #expect(m.learnedLength(showTMDBID: 1) == nil)
         m.record(showTMDBID: 1, position: 2310, duration: 2700) // 390 s
