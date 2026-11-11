@@ -10,6 +10,8 @@ protocol PlayerBackend: AnyObject {
     var kind: PlaybackEngineKind { get }
     /// The picture. Hosted full-size by the player screen.
     var videoView: UIView { get }
+    /// See the extension below (nil unless the backend says otherwise).
+    var mirrorPlayer: AVPlayer? { get }
     var volume: Float { get set }
 
     /// Starts reporting state into `engine`.
@@ -29,6 +31,13 @@ protocol PlayerBackend: AnyObject {
     /// Picture in Picture started or stopped (the built-in player keeps decoding video for the window).
     func pictureInPictureChanged(active: Bool)
     func tearDown()
+}
+
+extension PlayerBackend {
+    /// The AVPlayer drawing the picture now, when there is one (Apple's player; the built-in one on its native path):
+    /// a second layer on it shows the same frames without decoding them again (iPhone Duo's half-folded reflection).
+    /// Nil where the picture comes from elsewhere (the built-in player's software path).
+    var mirrorPlayer: AVPlayer? { nil }
 }
 
 /// Where loading stands, for the screen's "Preparing…" and the fallback to the next player.

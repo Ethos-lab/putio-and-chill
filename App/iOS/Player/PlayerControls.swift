@@ -1,5 +1,6 @@
 import AMDBKit
 import AVKit
+import Combine
 import SwiftUI
 
 /// Everything around the picture that isn't playback state: title, overlays, subtitles, and what the buttons do.
@@ -32,6 +33,13 @@ final class PlayerChrome {
     var sleepTimer: SleepTimer?
     /// "29:41 left", refreshed by the coordinator every second.
     var sleepLabel: String?
+    /// iPhone Duo (iOS 27.1+): the hinge is part-way open (half-folded), and its angle in radians (π lying flat, 0
+    /// closed). False and π on every other device.
+    var hingeHalfOpen = false
+    var hingeAngle: Double = .pi
+    /// Goes up whenever what draws the picture changes (another player, or the built-in one changing path): the
+    /// half-folded reflection looks for its source again.
+    var pictureVersion = 0
 
     /// "Movie details" / "Show details" in the top bar: closes the player and opens the title's page.
     var detailsLabel: String?
@@ -42,6 +50,9 @@ final class PlayerChrome {
     @ObservationIgnored var onChooseNextVersion: () -> Void = {}
     @ObservationIgnored var onTogglePiP: () -> Void = {}
     @ObservationIgnored var onFillChanged: (Bool) -> Void = { _ in }
+    /// Where the picture goes, in the player's space: nil fills the screen (as everywhere); the iPhone Duo half-folded
+    /// with its fold across puts it above the fold.
+    @ObservationIgnored var onPictureFrameChanged: (CGRect?) -> Void = { _ in }
     @ObservationIgnored var onStyleChanged: (SubtitleStyle) -> Void = { _ in }
     /// Swipe down on the video to close: how far, and (at the end) how far it would have gone.
     @ObservationIgnored var onSwipeDownChanged: (CGFloat) -> Void = { _ in }
@@ -60,49 +71,35 @@ struct PlayerControlsView: View {
     let engine: PlayerEngine
     let chrome: PlayerChrome
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPhone Duo: the edge the system puts its bars on (nil everywhere else).
+    @Environment(\.sideRailEdge) private var railEdge
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var scrubbing: Double?
     @State private var showOptions = false
     @State private var hideToken = 0
     @State private var skipFlash: (forward: Bool, id: Int)?
+    /// iPhone Duo half-folded: the controls sit below the fold, off the picture, and stay.
+    @State private var halfFolded = false
+    /// The half-folded reflection and glow are off in Low Power Mode.
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     private var regular: Bool { sizeClass != .compact }
-    private var visible: Bool { chrome.controlsVisible || !engine.isPlaying || scrubbing != nil }
+    private var visible: Bool { chrome.controlsVisible || !engine.isPlaying || scrubbing != nil || halfFolded }
 
     var body: some View {
         GeometryReader { proxy in
-            ZStack {
-                gestureSurface(width: proxy.size.width)
-                if let subtitles = chrome.subtitles {
-                    SubtitleOverlayView(finder: subtitles, engine: engine, videoRect: videoRect(in: proxy.size),
-                                        style: chrome.subtitleStyle, liftedBy: visible ? (regular ? 150 : 110) : 0)
-                }
-                if visible {
-                    controls
-                        .transition(.opacity)
-                } else if engine.isBuffering {
-                    ProgressView().controlSize(.large).tint(.white)
-                }
-                skipIndicator(width: proxy.size.width)
-                if let conversion = chrome.conversion, conversion != .failed, chrome.failure == nil {
-                    ConversionCard(state: conversion)
-                } else if chrome.preparing, chrome.failure == nil {
-                    Text("Preparing…").font(.callout.weight(.medium)).foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 14).padding(.vertical, 7).glassCapsule()
-                        .offset(y: 90)
-                }
-                if chrome.nextUpCard != .hidden, let next = chrome.nextUp {
-                    NextUpCard(next: next, chrome: chrome, regular: regular, liftedBy: visible ? (regular ? 150 : 110) : 0)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
-                if let notice = engine.airPlayNotice, chrome.failure == nil {
-                    AirPlayNotice(text: notice, regular: regular)
-                }
-                if let failure = chrome.failure {
-                    PlayerFailureView(message: failure, link: chrome.failureLink, close: chrome.onClose)
+            let stage = stage(in: proxy)
+            Group {
+                if case let .halfFolded(fold) = stage {
+                    halfFoldedScreen(fold: fold, proxy: proxy)
+                } else {
+                    screen(stage, proxy: proxy)
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: visible)
             .animation(.spring(response: 0.4, dampingFraction: 0.85), value: chrome.nextUpCard)
+            .onChange(of: pictureFrame(stage, proxy: proxy), initial: true) { _, frame in chrome.onPictureFrameChanged(frame) }
+            .onChange(of: stage.isHalfFolded, initial: true) { _, folded in halfFolded = folded }
         }
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
@@ -124,6 +121,81 @@ struct PlayerControlsView: View {
 
     // MARK: Layout
 
+    /// iPhone Duo's layouts come from what the system reports (its bars down a side; the hinge half-folded with the
+    /// fold across); everywhere else it's `.standard`.
+    private func stage(in proxy: GeometryProxy) -> PlayerStage {
+        guard railEdge != nil || chrome.hingeHalfOpen else { return .standard }
+        return PlayerStage.resolve(railEdge: railEdge, regularWidth: sizeClass == .regular, hingeHalfOpen: chrome.hingeHalfOpen,
+                                   folds: FoldStrips.measure(proxy, fillsScreen: true))
+    }
+
+    /// The picture fills the screen, except half-folded: then it's above the fold, below the status bar.
+    private func pictureFrame(_ stage: PlayerStage, proxy: GeometryProxy) -> CGRect? {
+        guard case let .halfFolded(fold) = stage else { return nil }
+        let top = proxy.safeAreaInsets.top
+        return CGRect(x: 0, y: top, width: proxy.size.width, height: max(0, fold.minY - top))
+    }
+
+    /// How far subtitles and the Next Episode card keep above the screen's bottom while the controls show.
+    private func lift(_ stage: PlayerStage) -> CGFloat {
+        if case .side = stage { return 124 }
+        return regular ? 150 : 110
+    }
+
+    /// The controls over the picture (every device; iPhone Duo open has them down the side).
+    private func screen(_ stage: PlayerStage, proxy: GeometryProxy) -> some View {
+        ZStack {
+            gestureSurface(width: proxy.size.width)
+            if let subtitles = chrome.subtitles {
+                SubtitleOverlayView(finder: subtitles, engine: engine, videoRect: videoRect(in: proxy.size),
+                                    style: chrome.subtitleStyle, liftedBy: visible ? lift(stage) : 0)
+            }
+            if visible {
+                Group {
+                    if case let .side(edge) = stage {
+                        sideControls(edge: edge, proxy: proxy)
+                    } else {
+                        controls
+                    }
+                }
+                .transition(.opacity)
+            } else if engine.isBuffering {
+                ProgressView().controlSize(.large).tint(.white)
+            }
+            skipIndicator(width: proxy.size.width)
+            progressNotices
+            if chrome.nextUpCard != .hidden, let next = chrome.nextUp {
+                NextUpCard(next: next, chrome: chrome, regular: regular, liftedBy: visible ? lift(stage) : 0)
+                    .modifier(SideColumnClearance(stage: stage, width: visible ? sideClearance(stage, proxy: proxy) : 0))
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+            if let notice = engine.airPlayNotice, chrome.failure == nil {
+                AirPlayNotice(text: notice, regular: regular)
+            }
+            if let failure = chrome.failure {
+                PlayerFailureView(message: failure, link: chrome.failureLink, close: chrome.onClose)
+            }
+        }
+    }
+
+    /// iPhone Duo open: how far the Next Episode card keeps from the column's edge (beyond the safe area).
+    private func sideClearance(_ stage: PlayerStage, proxy: GeometryProxy) -> CGFloat {
+        guard case let .side(edge) = stage else { return 0 }
+        let strip = edge == .leading ? proxy.safeAreaInsets.leading : proxy.safeAreaInsets.trailing
+        return max(0, sideColumnSpace(edge, proxy: proxy) - strip)
+    }
+
+    /// put.io converting the video, or the player getting ready.
+    @ViewBuilder private var progressNotices: some View {
+        if let conversion = chrome.conversion, conversion != .failed, chrome.failure == nil {
+            ConversionCard(state: conversion)
+        } else if chrome.preparing, chrome.failure == nil {
+            Text("Preparing…").font(.callout.weight(.medium)).foregroundStyle(.white.opacity(0.85))
+                .padding(.horizontal, 14).padding(.vertical, 7).glassCapsule()
+                .offset(y: 90)
+        }
+    }
+
     private var controls: some View {
         ZStack {
             LinearGradient(stops: [.init(color: .black.opacity(0.7), location: 0), .init(color: .clear, location: 0.25),
@@ -142,7 +214,10 @@ struct PlayerControlsView: View {
         }
     }
 
-    private var topBar: some View {
+    private var topBar: some View { topBar(airPlayAndPiPHere: true) }
+
+    /// `airPlayAndPiPHere` false: they're in the side column instead (iPhone Duo open).
+    private func topBar(airPlayAndPiPHere: Bool) -> some View {
         HStack(alignment: .center, spacing: 14) {
             circleButton("xmark", label: "Close", size: 44, key: .escape) { chrome.onClose() }
             VStack(alignment: .leading, spacing: 2) {
@@ -161,14 +236,16 @@ struct PlayerControlsView: View {
                     .padding(.horizontal, 12).frame(height: 32)
                     .glassCapsule()
             }
-            // The built-in player can't send the picture over AirPlay (only the sound): no video devices first there.
-            RoutePicker(prefersVideo: engine.kind == .apple)
-                .frame(width: 44, height: 44)
-                .glassCapsule()
-                .accessibilityLabel("AirPlay")
-            if chrome.pipSupported {
-                circleButton(chrome.pipActive ? "pip.exit" : "pip.enter", label: "Picture in Picture", size: 44) {
-                    chrome.onTogglePiP()
+            if airPlayAndPiPHere {
+                // The built-in player can't send the picture over AirPlay (only the sound): no video devices first there.
+                RoutePicker(prefersVideo: engine.kind == .apple)
+                    .frame(width: 44, height: 44)
+                    .glassCapsule()
+                    .accessibilityLabel("AirPlay")
+                if chrome.pipSupported {
+                    circleButton(chrome.pipActive ? "pip.exit" : "pip.enter", label: "Picture in Picture", size: 44) {
+                        chrome.onTogglePiP()
+                    }
                 }
             }
         }
@@ -200,15 +277,19 @@ struct PlayerControlsView: View {
         .foregroundStyle(.white)
     }
 
+    private var scrubber: some View {
+        Scrubber(position: scrubbing ?? engine.position, duration: engine.duration, buffered: engine.buffered,
+                 onScrub: { value in scrubbing = value },
+                 onCommit: { value in
+                     engine.seek(to: value)
+                     scrubbing = nil
+                     poke()
+                 })
+    }
+
     private var bottomBar: some View {
         VStack(spacing: regular ? 14 : 10) {
-            Scrubber(position: scrubbing ?? engine.position, duration: engine.duration, buffered: engine.buffered,
-                     onScrub: { value in scrubbing = value },
-                     onCommit: { value in
-                         engine.seek(to: value)
-                         scrubbing = nil
-                         poke()
-                     })
+            scrubber
             HStack(spacing: regular ? 12 : 8) {
                 Text(timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.8))
                 Spacer(minLength: 8)
@@ -256,13 +337,17 @@ struct PlayerControlsView: View {
         .accessibilityLabel(chrome.sleepLabel.map { "Sleep timer, \($0)" } ?? "Sleep timer")
     }
 
+    private var speedChoices: some View {
+        ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2], id: \.self) { rate in
+            Button { engine.rate = rate; poke() } label: {
+                if engine.rate == rate { Label(Self.speedText(rate), systemImage: "checkmark") } else { Text(Self.speedText(rate)) }
+            }
+        }
+    }
+
     private var speedMenu: some View {
         Menu {
-            ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2], id: \.self) { rate in
-                Button { engine.rate = rate; poke() } label: {
-                    if engine.rate == rate { Label(Self.speedText(rate), systemImage: "checkmark") } else { Text(Self.speedText(rate)) }
-                }
-            }
+            speedChoices
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "gauge.with.dots.needle.67percent")
@@ -360,7 +445,7 @@ struct PlayerControlsView: View {
 
     private func autoHide() async {
         try? await Task.sleep(for: .seconds(4))
-        guard !Task.isCancelled, engine.isPlaying, scrubbing == nil, !showOptions else { return }
+        guard !Task.isCancelled, engine.isPlaying, scrubbing == nil, !showOptions, !halfFolded else { return }
         withAnimation(.easeInOut(duration: 0.3)) { chrome.controlsVisible = false }
     }
 
@@ -409,12 +494,472 @@ struct PlayerControlsView: View {
     }
 
     /// Where the picture sits: aspect-fit inside the screen, or the whole screen when filling.
-    private func videoRect(in size: CGSize) -> CGRect {
+    private func videoRect(in size: CGSize) -> CGRect { videoRect(in: CGRect(origin: .zero, size: size)) }
+
+    /// The same inside `area` (half-folded: the part above the fold).
+    private func videoRect(in area: CGRect) -> CGRect {
         let video = engine.presentationSize
-        guard !chrome.fillsScreen, video.width > 0, video.height > 0 else { return CGRect(origin: .zero, size: size) }
-        let scale = min(size.width / video.width, size.height / video.height)
+        guard !chrome.fillsScreen, video.width > 0, video.height > 0 else { return area }
+        let scale = min(area.width / video.width, area.height / video.height)
         let fitted = CGSize(width: video.width * scale, height: video.height * scale)
-        return CGRect(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2, width: fitted.width, height: fitted.height)
+        return CGRect(x: area.minX + (area.width - fitted.width) / 2, y: area.minY + (area.height - fitted.height) / 2,
+                      width: fitted.width, height: fitted.height)
+    }
+}
+
+// MARK: - iPhone Duo
+
+extension PlayerControlsView {
+    // MARK: Open: down the side
+
+    /// The column's width (its buttons plus padding), and the room it wants in the status bar's strip.
+    fileprivate static let sideColumnWidth: CGFloat = 66
+
+    /// iPhone Duo open: close and title top left, progress along the bottom, and transport and options in a column
+    /// in the status bar's strip, under the status bar (mockup "Open · Player").
+    fileprivate func sideControls(edge: HorizontalEdge, proxy: GeometryProxy) -> some View {
+        let insets = proxy.safeAreaInsets
+        let strip = edge == .leading ? insets.leading : insets.trailing
+        let column = sideColumnSpace(edge, proxy: proxy)
+        return ZStack {
+            LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0), .init(color: .clear, location: 0.22),
+                                   .init(color: .clear, location: 0.72), .init(color: .black.opacity(0.7), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false)
+            LinearGradient(colors: [.clear, .black.opacity(0.55)],
+                           startPoint: edge == .trailing ? .leading : .trailing, endPoint: edge == .trailing ? .trailing : .leading)
+                .frame(width: column + 116)
+                .frame(maxWidth: .infinity, alignment: edge == .trailing ? .trailing : .leading)
+                .allowsHitTesting(false)
+            VStack(spacing: 0) {
+                topBar(airPlayAndPiPHere: false)
+                Spacer()
+                VStack(spacing: 10) {
+                    scrubber
+                    HStack(spacing: 12) {
+                        Text(timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.8))
+                        Spacer(minLength: 8)
+                        sleepMenu
+                        pillButton(chrome.fillsScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                                   title: nil, label: chrome.fillsScreen ? "Fit to screen" : "Fill screen") { toggleFill() }
+                    }
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 24)
+            .safeAreaPadding(.all)
+            // The player's own safe area doesn't include the status bar's strip: keep clear of the column.
+            .padding(edge == .leading ? .leading : .trailing, max(0, column - strip))
+            ViewThatFits(in: .vertical) {
+                sideColumn(labels: true)
+                sideColumn(labels: false)
+                ScrollView(.vertical, showsIndicators: false) { sideColumn(labels: false) }
+                    .frame(width: Self.sideColumnWidth)
+            }
+            .frame(width: column)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .leading ? .topLeading : .topTrailing)
+            .padding(.top, statusColumnBottom(edge, proxy: proxy))
+            .padding(.bottom, insets.bottom + 4)
+        }
+    }
+
+    /// How wide the side column's space is, at the screen's edge: the status bar's strip (the screen's corner inset
+    /// on that side, iOS 26+: 84 pt on iPhone Duo; the player's own safe area leaves it out), at least the column.
+    fileprivate func sideColumnSpace(_ edge: HorizontalEdge, proxy: GeometryProxy) -> CGFloat {
+        var strip = edge == .leading ? proxy.safeAreaInsets.leading : proxy.safeAreaInsets.trailing
+        if #available(iOS 26.0, *) {
+            let corners = proxy.containerCornerInsets
+            strip = max(strip, edge == .leading ? corners.topLeading.width : corners.topTrailing.width)
+        }
+        return max(strip, Self.sideColumnWidth + 8)
+    }
+
+    /// Where the status bar's column ends on that side, from the top of the screen: the screen's corner inset there
+    /// (iOS 26+; 124 pt on iPhone Duo open), else the side rail's measured clearance.
+    private func statusColumnBottom(_ edge: HorizontalEdge, proxy: GeometryProxy) -> CGFloat {
+        if #available(iOS 26.0, *) {
+            let corners = proxy.containerCornerInsets
+            let column = edge == .leading ? corners.topLeading.height : corners.topTrailing.height
+            if column > 0 { return column }
+        }
+        return SideRail.statusBarClearance
+    }
+
+    /// Back 10 s, play/pause, forward 10 s; subtitles, audio, Picture in Picture, AirPlay, speed; next episode.
+    private func sideColumn(labels: Bool) -> some View {
+        VStack(spacing: labels ? 4 : 2) {
+            sideButton("gobackward.10", title: nil, label: "Skip back 10 seconds", key: .leftArrow) { skip(-10) }
+            playButton(size: 56, symbolSize: 22, background: .white.opacity(0.18), foreground: .white)
+            sideButton("goforward.10", title: nil, label: "Skip forward 10 seconds", key: .rightArrow) { skip(10) }
+            columnDivider
+            if chrome.subtitles != nil {
+                sideButton(subtitlesShowing ? "captions.bubble.fill" : "captions.bubble", title: labels ? "Subtitles" : nil,
+                           label: "Subtitles") { showOptions = true }
+                if engine.audioTracks.count > 1 {
+                    sideButton("speaker.wave.2", title: labels ? "Audio" : nil, label: "Audio") { showOptions = true }
+                }
+            }
+            if chrome.pipSupported {
+                sideButton(chrome.pipActive ? "pip.exit" : "pip.enter", title: labels ? "PiP" : nil, label: "Picture in Picture") {
+                    chrome.onTogglePiP()
+                }
+            }
+            airPlayButton(title: labels ? "AirPlay" : nil, width: 56, height: labels ? 50 : 44)
+            Menu {
+                speedChoices
+            } label: {
+                SideItem(text: Self.speedText(engine.rate), title: labels ? "Speed" : nil)
+            }
+            .tint(.white)
+            .accessibilityLabel("Playback speed")
+            .accessibilityShowsLargeContentViewer { Text("Playback speed, \(Self.speedText(engine.rate))") }
+            if let label = chrome.nextLabel {
+                columnDivider
+                sideButton("forward.end.fill", title: labels ? "Next" : nil, label: "Next episode \(label)") { chrome.onNext() }
+            }
+        }
+        .padding(.vertical, 10)
+        .foregroundStyle(.white)
+        .frame(width: Self.sideColumnWidth)
+        .glassRounded(Self.sideColumnWidth / 2)
+        .shadow(color: .black.opacity(0.3), radius: 18, y: 6)
+    }
+
+    private var columnDivider: some View {
+        Rectangle().fill(.white.opacity(0.18)).frame(width: 34, height: 1).padding(.vertical, 4).accessibilityHidden(true)
+    }
+
+    private var subtitlesShowing: Bool { chrome.subtitles?.isShowing == true || engine.embeddedSubtitleID != nil }
+
+    private func sideButton(_ symbol: String, title: String?, label: String, key: KeyEquivalent? = nil,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            SideItem(symbol: symbol, title: title)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityShowsLargeContentViewer { Label(title ?? label, systemImage: symbol) }
+        .modifier(OptionalShortcut(key: key))
+    }
+
+    /// Play/pause (Space), with the buffering spinner, in the side column and below the fold.
+    private func playButton(size: CGFloat, symbolSize: CGFloat, background: Color, foreground: Color) -> some View {
+        Button { engine.togglePlay(); poke() } label: {
+            ZStack {
+                if engine.isBuffering, engine.isPlaying {
+                    ProgressView().tint(foreground)
+                } else {
+                    Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: symbolSize, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
+            .foregroundStyle(foreground)
+            .frame(width: size, height: size)
+            .background(background, in: Circle())
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
+        .keyboardShortcut(.space, modifiers: [])
+    }
+
+    /// AirPlay with a label: the system's button, invisible, over the app's own icon (blue while the TV plays it).
+    private func airPlayButton(title: String?, width: CGFloat?, height: CGFloat, large: Bool = false) -> some View {
+        ZStack {
+            SideItem(symbol: engine.kind == .apple ? "airplayvideo" : "airplayaudio", title: title, large: large)
+                .foregroundStyle(engine.isExternalPlayback ? Color.blue : Color.white)
+                .accessibilityHidden(true)
+            RoutePicker(prefersVideo: engine.kind == .apple, drawsIcon: false)
+                .accessibilityLabel("AirPlay")
+        }
+        .frame(width: width, height: height)
+        .frame(maxWidth: width == nil ? .infinity : nil)
+    }
+
+    // MARK: Half-folded: below the fold
+
+    /// iPhone Duo half-folded like a laptop: the picture above the fold (the controller puts it there), and below it
+    /// the title, progress, big transport, Subtitles / Audio / Episodes / AirPlay and Up next, over the picture's
+    /// reflection (mockup "Half-folded").
+    fileprivate func halfFoldedScreen(fold: CGRect, proxy: GeometryProxy) -> some View {
+        let size = proxy.size
+        let area = pictureFrame(.halfFolded(fold: fold), proxy: proxy) ?? CGRect(origin: .zero, size: size)
+        let video = videoRect(in: area)
+        let deckTop = fold.midY
+        return ZStack(alignment: .top) {
+            // Above the fold: the picture's gestures and what sits on it.
+            ZStack {
+                gestureSurface(width: size.width)
+                if engine.isBuffering, engine.isPlaying {
+                    ProgressView().controlSize(.large).tint(.white)
+                }
+                skipIndicator(width: size.width)
+                progressNotices
+                if chrome.nextUpCard != .hidden, let next = chrome.nextUp {
+                    NextUpCard(next: next, chrome: chrome, regular: regular, liftedBy: 0)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .frame(width: size.width, height: fold.minY)
+            if let subtitles = chrome.subtitles {
+                SubtitleOverlayView(finder: subtitles, engine: engine, videoRect: video, style: chrome.subtitleStyle, liftedBy: 0)
+                    .frame(width: size.width, height: size.height)
+            }
+            ZStack(alignment: .top) {
+                deckBackdrop(video: video, area: area, height: size.height - deckTop)
+                Rectangle().fill(.white.opacity(0.12)).frame(height: 1).accessibilityHidden(true)
+                ViewThatFits(in: .vertical) {
+                    deck
+                    ScrollView(.vertical, showsIndicators: false) { deck }
+                }
+                .padding(.top, max(0, fold.maxY - deckTop) + 12)
+                .padding(.horizontal, max(32, max(proxy.safeAreaInsets.leading, proxy.safeAreaInsets.trailing) + 16))
+                .padding(.bottom, proxy.safeAreaInsets.bottom + 12)
+            }
+            .frame(width: size.width, height: max(0, size.height - deckTop))
+            .clipped()
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            if let notice = engine.airPlayNotice, chrome.failure == nil {
+                AirPlayNotice(text: notice, regular: regular)
+            }
+            if let failure = chrome.failure {
+                PlayerFailureView(message: failure, link: chrome.failureLink, close: chrome.onClose)
+            }
+        }
+        .task {
+            for await _ in NotificationCenter.default.publisher(for: Notification.Name.NSProcessInfoPowerStateDidChange)
+                .map({ _ in () }).receive(on: RunLoop.main).values {
+                lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
+        }
+    }
+
+    /// The reflection and the glow, unless Reduce Transparency or Low Power Mode is on.
+    private var foldEffects: Bool { !reduceTransparency && !lowPower }
+
+    /// The picture mirrored upside down as if on a glossy table: blurred, a little more saturated, about half as
+    /// strong at the fold and gone by 85% of the way down, under a dark scrim that keeps the controls readable. Plain
+    /// dark without the effects (and while the TV shows the picture over AirPlay).
+    private func deckBackdrop(video: CGRect, area: CGRect, height: CGFloat) -> some View {
+        ZStack(alignment: .top) {
+            Color(red: 0.02, green: 0.02, blue: 0.024)
+            if foldEffects, !engine.isExternalPlayback, video.width > 0, video.height > 0 {
+                let _ = chrome.pictureVersion
+                VideoReflection(player: engine.backend.mirrorPlayer, source: engine.backend.videoView,
+                                crop: video.offsetBy(dx: -area.minX, dy: -area.minY), fill: chrome.fillsScreen)
+                    .frame(width: video.width, height: video.height)
+                    .scaleEffect(x: 1.06, y: -1.06, anchor: .top)
+                    .offset(x: video.midX - area.midX, y: video.height * 1.06 - 6)
+                    .blur(radius: 14)
+                    .saturation(1.3)
+                    .opacity(0.5)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .mask {
+                        LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.35), location: 0.45),
+                                               .init(color: .clear, location: 0.85)], startPoint: .top, endPoint: .bottom)
+                    }
+                LinearGradient(stops: [.init(color: .black.opacity(0.3), location: 0), .init(color: .black.opacity(0.6), location: 0.55),
+                                       .init(color: .black.opacity(0.85), location: 1)], startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .frame(height: height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var deck: some View {
+        let glow = foldEffects ? PlayerStage.glow(hingeAngle: chrome.hingeAngle) : 0
+        return VStack(spacing: 16) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(chrome.title).font(.title3.weight(.bold)).lineLimit(1)
+                    if let subtitle = chrome.subtitle {
+                        Text(subtitle).font(.subheadline).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                if chrome.playingFromDevice {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel("On this device")
+                }
+                if chrome.pipSupported {
+                    deckCircle(chrome.pipActive ? "pip.exit" : "pip.enter", label: "Picture in Picture") { chrome.onTogglePiP() }
+                }
+                deckCircle("xmark", label: "Close", key: .escape) { chrome.onClose() }
+            }
+            VStack(spacing: 6) {
+                scrubber
+                HStack(spacing: 10) {
+                    Text(Format.clock(Int(scrubbing ?? engine.position)))
+                    Spacer(minLength: 8)
+                    sleepMenu
+                    speedMenu
+                    pillButton(chrome.fillsScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                               title: nil, label: chrome.fillsScreen ? "Fit to screen" : "Fill screen") { toggleFill() }
+                    Spacer(minLength: 8)
+                    Text(engine.duration > 0 ? "−\(Format.clock(max(Int(engine.duration) - Int(scrubbing ?? engine.position), 0)))" : "")
+                }
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.white.opacity(0.75))
+            }
+            HStack(spacing: 56) {
+                deckSkip(back: true)
+                playButton(size: 76, symbolSize: 28, background: .white, foreground: .black)
+                deckSkip(back: false)
+            }
+            HStack(spacing: 10) {
+                if chrome.subtitles != nil {
+                    deckTile(subtitlesShowing ? "captions.bubble.fill" : "captions.bubble", title: "Subtitles", glow: glow) {
+                        showOptions = true
+                    }
+                    if engine.audioTracks.count > 1 {
+                        deckTile("speaker.wave.2", title: "Audio", glow: glow) { showOptions = true }
+                    }
+                }
+                if let details = chrome.detailsLabel {
+                    let show = chrome.subtitle != nil
+                    deckTile(show ? "list.bullet.rectangle" : "info.circle", title: show ? "Episodes" : "Details", glow: glow) {
+                        chrome.onDetails()
+                    }
+                    .accessibilityHint(show ? "Closes the player and opens the show's page." : details)
+                }
+                airPlayButton(title: "AirPlay", width: nil, height: 64, large: true)
+                    .modifier(FoldTileBackground(glow: glow, plain: !foldEffects))
+            }
+            if let next = chrome.nextUp {
+                upNext(next, glow: glow)
+            }
+        }
+        .foregroundStyle(.white)
+    }
+
+    private func deckCircle(_ symbol: String, label: String, key: KeyEquivalent? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .background(.white.opacity(0.12), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .modifier(OptionalShortcut(key: key))
+    }
+
+    private func deckSkip(back: Bool) -> some View {
+        Button { skip(back ? -10 : 10) } label: {
+            Image(systemName: back ? "gobackward.10" : "goforward.10")
+                .font(.system(size: 32, weight: .medium))
+                .frame(width: 60, height: 60)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(back ? "Skip back 10 seconds" : "Skip forward 10 seconds")
+        .keyboardShortcut(back ? .leftArrow : .rightArrow, modifiers: [])
+    }
+
+    private func deckTile(_ symbol: String, title: String, glow: Double, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            SideItem(symbol: symbol, title: title, large: true)
+                .frame(maxWidth: .infinity)
+                .frame(height: 64)
+                .modifier(FoldTileBackground(glow: glow, plain: !foldEffects))
+                .contentShape(RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private func upNext(_ next: NextUp, glow: Double) -> some View {
+        HStack(spacing: 14) {
+            RemoteImage(path: next.stillPath, size: "w300", seed: next.name)
+                .frame(width: 104, height: 58)
+                .clipShape(RoundedRectangle(cornerRadius: 9))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(upNextStatus ?? "Up next").font(.caption).foregroundStyle(.white.opacity(0.72)).lineLimit(2)
+                Text("\(next.label) · \(next.name)").font(.subheadline.weight(.semibold)).lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            if case .failed? = chrome.nextUpGetting {
+                Button("Choose Version") { chrome.onChooseNextVersion() }
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 16).frame(minHeight: 44)
+                    .background(.white.opacity(0.14), in: Capsule())
+                    .buttonStyle(.plain)
+            } else {
+                Button { chrome.onNext() } label: {
+                    Text(next.isInPutio ? "Play Next" : chrome.nextUpGetting == nil ? "Get" : "Getting…")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .background(.white.opacity(0.14), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(chrome.nextUpGetting != nil)
+                .accessibilityLabel(next.isInPutio ? "Next episode, \(next.label)" : "Get next episode, \(next.label)")
+            }
+        }
+        .padding(10)
+        .modifier(FoldTileBackground(glow: glow * 0.5, plain: !foldEffects, radius: 16))
+    }
+
+    private var upNextStatus: String? {
+        switch chrome.nextUpGetting {
+        case .searching?: "Matching…"
+        case let .downloading(percent)?: "Getting it from put.io… \(percent)%"
+        case let .failed(message)?: message
+        case nil: nil
+        }
+    }
+}
+
+/// iPhone Duo open: padding on the side column's edge. Nothing at all in the other layouts (no modifier).
+private struct SideColumnClearance: ViewModifier {
+    let stage: PlayerStage
+    let width: CGFloat
+
+    func body(content: Content) -> some View {
+        if case let .side(edge) = stage {
+            content
+                .padding(edge == .leading ? .leading : .trailing, width)
+                .animation(.easeInOut(duration: 0.2), value: width)
+        } else {
+            content
+        }
+    }
+}
+
+/// A button's face in the side column (icon or text over a small label) or a half-folded tile (`large`).
+private struct SideItem: View {
+    var symbol: String?
+    var text: String?
+    var title: String?
+    var large = false
+
+    var body: some View {
+        VStack(spacing: large ? 6 : 3) {
+            Group {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: large ? 20 : 19, weight: .semibold))
+                } else if let text {
+                    Text(text).font(.system(size: 15, weight: .bold)).monospacedDigit()
+                }
+            }
+            .frame(height: 24)
+            if let title {
+                Text(title)
+                    .font(.system(size: large ? 12 : 10, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .frame(width: large ? nil : 56, height: large ? nil : (title == nil ? 44 : 50))
+        .contentShape(Rectangle())
     }
 }
 
@@ -477,14 +1022,16 @@ struct Scrubber: View {
     }
 }
 
-/// AirPlay button.
+/// AirPlay button. `drawsIcon` false: the button is invisible (but still takes the tap) over an icon drawn by the
+/// caller.
 struct RoutePicker: UIViewRepresentable {
     var prefersVideo = true
+    var drawsIcon = true
 
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
-        picker.tintColor = .white
-        picker.activeTintColor = .systemBlue
+        picker.tintColor = drawsIcon ? .white : .clear
+        picker.activeTintColor = drawsIcon ? .systemBlue : .clear
         picker.prioritizesVideoDevices = prefersVideo
         return picker
     }

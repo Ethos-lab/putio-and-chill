@@ -11,13 +11,14 @@ struct FoldStrips: Equatable {
     /// The first strip running across (the open screen held upright), in the measuring view's space.
     var level: CGRect?
 
-    /// The strips in `proxy`'s space (its local space, as the system reports them).
-    static func measure(_ proxy: GeometryProxy) -> FoldStrips {
+    /// The strips in `proxy`'s space (its local space, as the system reports them). `fillsScreen`: the proxy's view
+    /// covers the whole screen (it ignores the safe area), so the screen is its own frame.
+    static func measure(_ proxy: GeometryProxy, fillsScreen: Bool = false) -> FoldStrips {
         var folds: [CGRect] = []
         if #available(iOS 27.1, *) {
             folds = proxy.reservedRegions(kind: .division, options: .includeInactive).map(\.frame)
         }
-        return resolve(folds: folds, size: proxy.size, safe: proxy.safeAreaInsets)
+        return resolve(folds: folds, size: proxy.size, safe: fillsScreen ? EdgeInsets() : proxy.safeAreaInsets)
     }
 
     /// The screen in the space of a view `size` big, `safe` in from the screen's edges.

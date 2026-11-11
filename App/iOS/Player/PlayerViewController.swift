@@ -13,6 +13,8 @@ final class PlayerViewController: UIViewController, @MainActor AVPictureInPictur
     private var pip: AVPictureInPictureController?
     /// Picture in Picture is being closed because the picture changed underneath it: set it up again once it has.
     private var rebuildPiPAfterStop = false
+    /// Where the picture goes when it doesn't fill the screen (iPhone Duo half-folded: above the fold).
+    private var pictureFrame: CGRect?
 
     /// Picture in Picture started (the full-screen player gets out of the way) / ended.
     var onPiPChanged: (Bool) -> Void = { _ in }
@@ -41,8 +43,9 @@ final class PlayerViewController: UIViewController, @MainActor AVPictureInPictur
         videoContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(videoContainer)
         showPicture()
+        followHinge()
 
-        let controls = UIHostingController(rootView: PlayerControlsView(engine: engine, chrome: chrome))
+        let controls = UIHostingController(rootView: PlayerControlsView(engine: engine, chrome: chrome).readsSideRailEdge())
         controls.view.backgroundColor = .clear
         controls.view.frame = view.bounds
         controls.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -53,12 +56,47 @@ final class PlayerViewController: UIViewController, @MainActor AVPictureInPictur
         chrome.onSwipeDownChanged = { [weak self] drag in self?.followSwipe(drag) }
         chrome.onSwipeDownEnded = { [weak self] drag, predicted in self?.endSwipe(drag, predicted: predicted) }
         chrome.onFillChanged = { [weak self] fill in self?.engine.setFill(fill) }
+        chrome.onPictureFrameChanged = { [weak self] frame in self?.placePicture(frame) }
         chrome.onTogglePiP = { [weak self] in
             guard let pip = self?.pip else { return }
             pip.isPictureInPictureActive ? pip.stopPictureInPicture() : pip.startPictureInPicture()
         }
         engine.onBackendChanged = { [weak self] in self?.showPicture() }
-        engine.onPictureSourceChanged = { [weak self] in self?.setUpPictureInPicture() }
+        engine.onPictureSourceChanged = { [weak self] in
+            self?.setUpPictureInPicture()
+            self?.chrome.pictureVersion += 1
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if let pictureFrame { videoContainer.frame = pictureFrame }
+    }
+
+    /// The picture fills the screen (nil), or sits in `frame` (iPhone Duo half-folded: above the fold).
+    private func placePicture(_ frame: CGRect?) {
+        guard frame != pictureFrame else { return }
+        pictureFrame = frame
+        videoContainer.clipsToBounds = frame != nil
+        UIView.animate(withDuration: 0.3, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut]) {
+            self.videoContainer.frame = frame ?? self.view.bounds
+        }
+    }
+
+    /// iPhone Duo (iOS 27.1+): whether the hinge is half-folded, and its angle, for the controls' layout and the glow
+    /// on their tiles. Nothing happens on a device without a hinge (the update's hinge is nil).
+    private func followHinge() {
+        guard #available(iOS 27.1, *) else { return }
+        let interaction = UIHingeInteraction { [weak self] _, update in
+            guard let self else { return }
+            let hinge = update.hinge
+            let halfOpen = hinge?.status == .partiallyOpen
+            if chrome.hingeHalfOpen != halfOpen { chrome.hingeHalfOpen = halfOpen }
+            let angle = Double(hinge?.angle ?? .pi)
+            // Only a change the glow can show (about a degree): the angle can update often while folding.
+            if abs(chrome.hingeAngle - angle) > 0.015 { chrome.hingeAngle = angle }
+        }
+        view.addInteraction(interaction)
     }
 
     /// Puts the current player's picture on screen (again, after the built-in player took over).
@@ -70,6 +108,7 @@ final class PlayerViewController: UIViewController, @MainActor AVPictureInPictur
         videoContainer.addSubview(picture)
         engine.setFill(chrome.fillsScreen)
         setUpPictureInPicture()
+        chrome.pictureVersion += 1
     }
 
     /// Picture in Picture for whatever draws the picture now. The built-in player's layer only exists once it has
