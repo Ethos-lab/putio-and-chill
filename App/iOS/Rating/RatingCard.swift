@@ -56,6 +56,7 @@ struct RatingCard: View {
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.7))
                         .multilineTextAlignment(.center)
                     Text("How was it?").font(.title2.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
                 }
                 .padding(.top, 8)
                 choices
@@ -124,8 +125,7 @@ struct RatingCard: View {
 
     /// The movie, or "Severance · S2 E4 · Episode name".
     private var titleLine: String {
-        guard let season = prompt.season, let episode = prompt.episode else { return prompt.item.title }
-        return [prompt.item.title, "S\(season) E\(episode)", episodeName].compactMap { $0 }.joined(separator: " · ")
+        RatingAsk.titleLine(title: prompt.item.title, season: prompt.season, episode: prompt.episode, episodeName: episodeName)
     }
 
     /// Two rows of five round buttons, each at least 44 pt.

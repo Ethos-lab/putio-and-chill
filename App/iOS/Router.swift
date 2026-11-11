@@ -154,11 +154,13 @@ final class Router {
     var addSource: AddSourceSheet?
     /// The Files folder picker, from the same cards (see `addSource`).
     var addingFolder = false
+    /// Auto-clean's first list, asking before it deletes (`MainView`'s sheet).
+    var cleanupReview: [LibraryEntry]?
 
     /// One of `MainView`'s sheets or full-screen pages is up, or about to be (set this update, not yet presented).
     var presentsSomething: Bool {
         versions != nil || seasonQuestion != nil || fixMatch != nil || ratingPrompt != nil || showSettings || showSurprise
-            || showBlast || showProfiles || addSource != nil || addingFolder
+            || showBlast || showProfiles || addSource != nil || addingFolder || cleanupReview != nil
     }
 
     func open(_ item: CatalogItem) { push(.title(item)) }

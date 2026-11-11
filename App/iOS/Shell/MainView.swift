@@ -19,7 +19,6 @@ struct MainView: View {
     @State private var barWidth: CGFloat = 0
     @State private var barSpace: CGFloat = 0
     @State private var backUnderBar = false
-    @State private var cleanupReview: [LibraryEntry]?
     @State private var liveActivities = LiveActivityManager()
     /// The saved library and the tracked transfers have been read: a play link can be looked up. Before that (a
     /// widget tap that cold-launches the app) the link waits for them instead of being dropped.
@@ -192,15 +191,15 @@ struct MainView: View {
             Task { await EpisodeAlertScheduler.reschedule(app) }
         }
         // Not over Who's watching?: it waits for the pick.
-        .sheet(item: Binding(get: { pickerUp ? nil : cleanupReview.map(CleanupList.init) },
-                             set: { if $0 == nil { cleanupReview = nil } })) { list in
+        .sheet(item: Binding(get: { pickerUp ? nil : router.cleanupReview.map(CleanupList.init) },
+                             set: { if $0 == nil { router.cleanupReview = nil } })) { list in
             AutoCleanReview(entries: list.entries) {
-                cleanupReview = nil
+                router.cleanupReview = nil
                 var settings = app.settings
                 settings.autoCleanConfirmed = true
                 app.updateSettings(settings)
                 Task { await clean(list.entries) }
-            } onSkip: { cleanupReview = nil }
+            } onSkip: { router.cleanupReview = nil }
         }
         .overlay(alignment: .bottom) {
             if let toast = router.toast {
@@ -344,7 +343,7 @@ struct MainView: View {
     private func runAutoClean() async {
         let due = await app.autoCleanCandidates(olderThanDays: app.settings.autoCleanDays)
         guard !due.isEmpty else { return }
-        if app.settings.autoCleanConfirmed { await clean(due) } else { cleanupReview = due }
+        if app.settings.autoCleanConfirmed { await clean(due) } else { router.cleanupReview = due }
     }
 
     private func clean(_ entries: [LibraryEntry]) async {
