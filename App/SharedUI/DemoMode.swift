@@ -57,6 +57,10 @@ enum DemoMode {
     static var hasUnclaimedHistory: Bool { ProcessInfo.processInfo.arguments.contains("-demoUnclaimedHistory") }
 
     @MainActor static func makeModel() -> AppModel {
+        // `-demoResetSettings`: the demo's saved settings start over (a UI test's first launch).
+        if ProcessInfo.processInfo.arguments.contains("-demoResetSettings") {
+            UserDefaults(suiteName: "amdb.demo")?.removePersistentDomain(forName: "amdb.demo")
+        }
         let putio = DemoPutio()
         if hasProfiles {
             let now = Date(timeIntervalSince1970: 1_793_000_000)

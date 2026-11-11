@@ -13,7 +13,11 @@ struct SettingsView: View {
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var username: String?
+    /// What the pages edit: every change goes to the app as it's made (`onChange`), so going back from a page, closing
+    /// Settings any way, or a relaunch never loses one. Read from the app once, when Settings opens, and again when the
+    /// app's settings change elsewhere (a profile applied, a change made on another device).
     @State private var draft = AppSettings.defaults
+    @State private var loaded = false
     @State private var tmdbDraft = ""
     @State private var mdblistDraft = ""
     /// Why the key just entered wasn't saved, shown under its field (saving used to fail without a word).
@@ -97,8 +101,6 @@ struct SettingsView: View {
                 if app.profiles.isEnabled {
                     Section {
                         Button {
-                            // Personal settings are the profile's: these go into the one in use before another's arrive.
-                            app.updateSettings(draft)
                             showProfiles = true
                         } label: {
                             HStack(spacing: 8) {
@@ -151,13 +153,9 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        app.updateSettings(draft)
-                        dismiss()
-                    }
+                    Button("Done") { dismiss() }
                 }
             }
-            .task { draft = app.settings }
             // Again after signing in to put.io from here (a Jellyfin server alone doesn't change it).
             .task(id: app.putio != nil) {
                 username = try? await app.putio?.accountInfo().username
@@ -175,11 +173,18 @@ struct SettingsView: View {
                 Text("You can keep browsing without an account. Your downloads stay on this device for when you sign in again.")
             }
             .sheet(isPresented: $organizing) { OrganizeSheet(layout: FolderLayout(settings: draft)) }
-            // Another profile's settings now: what's shown here (and saved by Done) is theirs.
-            .fullScreenCover(isPresented: $showProfiles, onDismiss: { draft = app.settings }) {
+            .fullScreenCover(isPresented: $showProfiles) {
                 ProfilePicker(finish: { showProfiles = false }, close: { showProfiles = false })
             }
         }
+        // On the stack, not the list: the list disappears and appears again with every page pushed and popped, and
+        // reading the app's settings then threw away what the page just changed.
+        .task {
+            if !loaded { draft = app.settings; loaded = true }
+        }
+        .onChange(of: draft) { _, newValue in if loaded, newValue != app.settings { app.updateSettings(newValue) } }
+        // Another profile's settings now (or the profile's, changed on another device): what's shown here is theirs.
+        .onChange(of: app.settings) { _, newValue in if loaded, newValue != draft { draft = newValue } }
     }
 
     // MARK: Hub
@@ -402,8 +407,7 @@ struct SettingsView: View {
             Text("Turn on notifications for Putio & Chill in the Settings app to get new-episode alerts.")
         }
         .onDisappear {
-            // Applies the time / on-off right away (Done applies everything else).
-            app.updateSettings(draft)
+            // The time / on-off are the app's already (`onChange(of: draft)`); the alerts follow them.
             Task { await EpisodeAlertScheduler.reschedule(app) }
         }
     }
