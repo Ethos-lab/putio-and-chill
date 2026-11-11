@@ -37,6 +37,7 @@ struct TVRatingCard: View {
     @FocusState private var focused: Int?
     @State private var episodeName: String?
     @State private var started = false
+    @State private var shownAt: Date?
 
     /// Where focus starts: a fair "good", one step either way to say more.
     private static let firstFocus = 7
@@ -64,7 +65,7 @@ struct TVRatingCard: View {
                 .padding(.top, 70)
                 .focusSection()
                 HStack {
-                    Button("Not now") { dismiss() }
+                    Button("Not now") { if takesInput { dismiss() } }
                         .tvPill()
                         .focused($focused, equals: Self.notNowID)
                 }
@@ -72,7 +73,7 @@ struct TVRatingCard: View {
                 .padding(.top, 70)
                 .focusSection()
                 Text("You can turn this off in Settings.")
-                    .font(.system(size: 22))
+                    .font(.system(size: 25))
                     .foregroundStyle(TVMetrics.secondaryText)
                     .padding(.top, 44)
             }
@@ -88,20 +89,27 @@ struct TVRatingCard: View {
                 return
             }
             focused = Self.firstFocus
+            shownAt = Date()
             // Shown: this TV won't ask this profile about it again.
             app.markAsked(key: prompt.key)
         }
-        .onExitCommand { dismiss() }
+        .onExitCommand { if takesInput { dismiss() } }
         .task { await loadEpisodeName() }
         // The profile changed under the card: it goes, saving nothing.
         .onChange(of: app.profiles.activeID) { _, _ in if !isForActiveProfile { dismiss() } }
     }
+
+    /// A press that was on its way as the card came up (a second Menu leaving the player, a stray click) isn't an
+    /// answer: the card takes input a moment after it shows.
+    private var takesInput: Bool { shownAt.map { Date().timeIntervalSince($0) >= Self.inputDelay } ?? false }
+    private static let inputDelay: TimeInterval = 0.7
 
     private var isForActiveProfile: Bool { RatingAsk.isStillFor(askedFor: prompt.profile, active: app.profiles.activeID) }
 
     /// One number: a glass circle with a star, white when focused; the stars up to the focused one fill.
     private func choice(_ value: Int) -> some View {
         Button {
+            guard takesInput else { return }
             if isForActiveProfile { app.rate(key: prompt.key, value: value) }
             dismiss()
         } label: {

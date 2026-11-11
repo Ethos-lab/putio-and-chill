@@ -193,7 +193,8 @@ struct TVRootView: View {
             let somethingUp = launchPicker || router.tab == .profiles || router.showSignIn || router.ratingPrompt != nil
             if RatingAsk.canShowNow(somethingPresented: somethingUp, playerOpen: router.player != nil || router.playerCoverUp) {
                 router.ratingWaiting = nil
-                router.ratingPrompt = waiting
+                // Turned off in Settings, or rated (here or on another device), while it waited: not asked.
+                if app.shouldAskToRate(key: waiting.key) { router.ratingPrompt = waiting }
                 return
             }
             try? await Task.sleep(for: .milliseconds(300))
