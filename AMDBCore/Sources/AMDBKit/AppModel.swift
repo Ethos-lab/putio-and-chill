@@ -457,7 +457,7 @@ public final class AppModel {
     }
 
     /// Connects a public IMDb watchlist from a link the user pasted. Returns what's wrong, or nil when it worked.
-    public func connectIMDb(_ link: String) async -> String? {
+    public func connectIMDb(_ link: String, now: Date = Date()) async -> String? {
         guard let ref = IMDbListRef.parse(link) else {
             return "That doesn't look like an IMDb profile, watchlist or list link."
         }
@@ -473,7 +473,7 @@ public final class AppModel {
             guard var profile = appliedOtherProfile else { return "Couldn't save the link to this profile. Try again in a moment." }
             // Another profile's own watchlist: the main profile's link (the synced token) stays as it is.
             profile.imdbLink = link
-            profile.imdbLinkAt = ProfileFile.rounded(Date())
+            profile.imdbLinkAt = ProfileFile.rounded(now)
             await saveProfileLink(profile)
         } else {
             tokens.write(link, for: .imdb)

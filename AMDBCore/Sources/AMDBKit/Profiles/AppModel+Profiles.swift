@@ -123,19 +123,19 @@ extension AppModel {
 
     /// Captures the active profile, then applies `id`'s and remembers it. Callers must not switch while a player is
     /// open: its positions would land in the next profile.
-    public func switchProfile(to id: String) async {
+    public func switchProfile(to id: String, now: Date = Date()) async {
         guard profiles.all.contains(where: { $0.id == id }) else { return }
         // This device's history nobody took goes into the main profile, as before profiles, so nothing is lost. Kept
         // here at once, uploaded after the switch.
         var claimed: Profile?
         if hasUnclaimedHistory, let main = profiles.all.first(where: \.isMain) {
             // (Not claimed: a profile was being applied meanwhile. The history stays, and so does the picker.)
-            guard let kept = await claimHistoryNow(for: main.id, now: Date()) else { return }
+            guard let kept = await claimHistoryNow(for: main.id, now: now) else { return }
             claimed = kept
         }
         profilePicked = true
         // Kept here at once; uploaded after the switch, so the next profile doesn't wait for put.io.
-        let previous = await keepActiveProfileIfChanged(now: Date())
+        let previous = await keepActiveProfileIfChanged(now: now)
         guard let target = profiles.all.first(where: { $0.id == id }) else { return }
         await apply(target)
         // The main profile's positions put.io wasn't sent yet (kept by `applyNow`): sent without waiting. (Staying
