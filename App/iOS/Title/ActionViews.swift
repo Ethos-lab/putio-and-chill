@@ -216,7 +216,8 @@ struct DownloadStatus: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(headline).font(large ? .headline : .caption.weight(.semibold)).lineLimit(1).fixedSize(horizontal: large, vertical: false)
                     Text(details).font(.caption).foregroundStyle(.white.opacity(0.65)).lineLimit(2)
-                    if large {
+                    // Cancelling changes the account: never from a Kids profile.
+                    if large, !app.isKidsActive {
                         Button("Cancel", role: .destructive) { Task { await router.cancelTransfer(transfer.id, app: app) } }
                             .font(.caption.weight(.semibold)).padding(.top, 2)
                     }
@@ -303,8 +304,10 @@ struct EpisodeActionButton: View {
                     Button { Task { await get() } } label: { Label("Get Episode", systemImage: "icloud.and.arrow.down") }
                 }
             case let .downloading(transfer):
-                Button(role: .destructive) { Task { await router.cancelTransfer(transfer.id, app: app) } } label: {
-                    Label("Cancel Download", systemImage: "xmark")
+                if !app.isKidsActive {
+                    Button(role: .destructive) { Task { await router.cancelTransfer(transfer.id, app: app) } } label: {
+                        Label("Cancel Download", systemImage: "xmark")
+                    }
                 }
             case .failed:
                 EmptyView()
@@ -465,6 +468,7 @@ extension Router {
     /// Cancels a transfer at put.io; when put.io didn't take it, the transfer stays and the toast says so (it used
     /// to fail without a word, and the ring kept turning).
     func cancelTransfer(_ id: Int64, app: AppModel) async {
+        guard !app.isKidsActive else { return }
         do {
             try await app.transfers.cancel(id)
         } catch {
