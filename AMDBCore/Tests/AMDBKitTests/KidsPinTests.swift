@@ -77,10 +77,103 @@ import Testing
     }
 
     @Test func theLockSurvivesARelaunch() {
-        let defaults = UserDefaults(suiteName: "amdb.test.\(UUID().uuidString)")!
+        let suite = "amdb.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         var attempts = PinAttempts()
         for _ in 0..<5 { attempts.record(correct: false, now: Self.t0) }
         attempts.save(to: defaults)
         #expect(PinAttempts.load(from: defaults).lockedFor(now: Self.t0.addingTimeInterval(30)) == 30)
+    }
+
+    @Test func aFifthWrongTryAfterTheLockExpiresLocksAgain() {
+        var attempts = PinAttempts()
+        for _ in 0..<5 { attempts.record(correct: false, now: Self.t0) }
+        let later = Self.t0.addingTimeInterval(61)
+        for _ in 0..<5 { attempts.record(correct: false, now: later) }
+        #expect(attempts.lockedFor(now: later) == 60)
+    }
+
+    @Test func theLockNeverExceedsSixtySecondsWhenTheClockMovesBack() {
+        var attempts = PinAttempts()
+        for _ in 0..<5 { attempts.record(correct: false, now: Self.t0) }
+        #expect(attempts.lockedFor(now: Self.t0.addingTimeInterval(-86_400)) == 60)
+    }
+
+    @Test func wrongTriesDuringTheLockDoNotCount() {
+        var attempts = PinAttempts()
+        for _ in 0..<5 { attempts.record(correct: false, now: Self.t0) }
+        for _ in 0..<10 { attempts.record(correct: false, now: Self.t0.addingTimeInterval(10)) }
+        #expect(attempts.wrongInARow == 0)
+        #expect(attempts.lockedFor(now: Self.t0.addingTimeInterval(60)) == nil)
+        for _ in 0..<4 { attempts.record(correct: false, now: Self.t0.addingTimeInterval(61)) }
+        #expect(attempts.lockedFor(now: Self.t0.addingTimeInterval(61)) == nil)
+    }
+
+    @Test func aHashOrSaltOfTheWrongSizeNeverMatches() throws {
+        let pin = try #require(KidsPin.make("1234", now: Self.t0))
+        #expect(pin.matches("1234"))
+        var short = pin; short.hash = pin.hash.prefix(8)
+        var long = pin; long.hash = pin.hash + Data([1])
+        var shortSalt = pin; shortSalt.salt = pin.salt.prefix(8)
+        var longSalt = pin; longSalt.salt = pin.salt + Data([1])
+        for bad in [short, long, shortSalt, longSalt] { #expect(!bad.matches("1234")) }
+    }
+
+    @Test func mergingKeepsKidsNilOnTheMainProfile() {
+        var a = Profile(name: "Alex", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal, now: Self.t0)
+        var b = a
+        b.kids = KidsInfo(birthYear: 2018, birthMonth: 3)
+        b.identityAt = Self.t0.addingTimeInterval(5)
+        #expect(Profile.merged(a, b, now: Self.t0).kids == nil)
+        a.kids = nil
+        #expect(Profile.merged(b, a, now: Self.t0).kids == nil)
+    }
+
+    @Test func anUnreadableKidsIsKeptAndCountsAsKidsAgedZero() throws {
+        let kid = Profile(name: "Sam", icon: .star, isMain: false, settings: AppSettings.defaults.personal, now: Self.t0)
+        var object = try #require(try JSONSerialization.jsonObject(with: ProfileFile.encode(kid)) as? [String: Any])
+        object["kids"] = ["birthYear": "twenty-eighteen", "future": [1, 2]] as [String: Any]
+        let read = try ProfileFile.decode(JSONSerialization.data(withJSONObject: object))
+        #expect(read.kids == nil)
+        #expect(read.isKids)
+        #expect(read.kidsAge(on: Self.t0) == 0)
+        let written = try #require(try JSONSerialization.jsonObject(with: ProfileFile.encode(read)) as? [String: Any])
+        let kept = try #require(written["kids"] as? [String: Any])
+        #expect(kept["birthYear"] as? String == "twenty-eighteen")
+        #expect(kept["future"] as? [Int] == [1, 2])
+        #expect(!kid.isKids)
+    }
+
+    @Test func anUnreadablePinIsKeptAndMatchesNothing() throws {
+        let main = Profile(name: "Alex", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal, now: Self.t0)
+        var object = try #require(try JSONSerialization.jsonObject(with: ProfileFile.encode(main)) as? [String: Any])
+        object["kidsPin"] = ["scheme": "argon2", "blob": "xyz"]
+        let read = try ProfileFile.decode(JSONSerialization.data(withJSONObject: object))
+        #expect(read.kidsPin == nil)
+        #expect(read.hasKidsPin)
+        #expect(!read.kidsPinMatches("1234"))
+        let written = try #require(try JSONSerialization.jsonObject(with: ProfileFile.encode(read)) as? [String: Any])
+        #expect((written["kidsPin"] as? [String: String])?["scheme"] == "argon2")
+        // A newer PIN set here replaces it.
+        var replaced = read
+        replaced.kidsPin = KidsPin.make("1234", now: Self.t0)
+        let again = try ProfileFile.decode(ProfileFile.encode(replaced))
+        #expect(again.kidsPinMatches("1234"))
+        #expect(again.unreadKidsPin == nil)
+    }
+
+    @Test func aPinOnANormalProfileIsNotReadOrWritten() throws {
+        var other = Profile(name: "Sam", icon: .star, isMain: false, settings: AppSettings.defaults.personal, now: Self.t0)
+        other.kidsPin = KidsPin.make("1234", now: Self.t0)
+        let object = try #require(try JSONSerialization.jsonObject(with: ProfileFile.encode(other)) as? [String: Any])
+        #expect(object["kidsPin"] == nil)
+        var asMain = other; asMain.isMain = true
+        let mainObject = try #require(try JSONSerialization.jsonObject(with: ProfileFile.encode(asMain)) as? [String: Any])
+        var withPin = object
+        withPin["kidsPin"] = mainObject["kidsPin"]
+        let read = try ProfileFile.decode(JSONSerialization.data(withJSONObject: withPin))
+        #expect(read.kidsPin == nil)
+        #expect(Profile.merged(other, other, now: Self.t0).kidsPin == nil)
     }
 }

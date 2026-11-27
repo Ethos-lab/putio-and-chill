@@ -173,6 +173,11 @@ public struct Profile: Codable, Sendable, Equatable, Identifiable {
     public var kids: KidsInfo?
     /// The parent PIN (main profile only), "kidsPin" in its file.
     public var kidsPin: KidsPin?
+    /// A `kids` this build can't read, kept and written back unchanged (not part of Codable). While it's there the
+    /// profile counts as a Kids profile aged 0, the most restrictive, never an unrestricted one.
+    public var unreadKids: Data?
+    /// A `kidsPin` (main profile) this build can't read: a PIN exists but can't be checked. Kept and written back.
+    public var unreadKidsPin: Data?
     /// Top-level fields this build doesn't know, as JSON, written back unchanged (not part of Codable).
     public var extra: Data?
     /// Marks of the file's `seen` this build can't read (a newer build's), as a JSON object by title key, written back
@@ -186,8 +191,23 @@ public struct Profile: Codable, Sendable, Equatable, Identifiable {
         version = Self.version; self.id = id; self.name = name; picture = ProfilePicture(icon: icon); self.isMain = isMain
         createdAt = now; identityAt = now; updatedAt = now; self.settings = settings; settingsAt = now
         watch = ProfileWatchState(); myList = []; followed = []; imdbLink = nil; imdbLinkAt = now; recentSearches = []
-        subtitleChoices = [:]; ratings = [:]; kids = nil; kidsPin = nil; extra = nil; unreadSeen = nil; unreadRatings = nil
+        subtitleChoices = [:]; ratings = [:]; kids = nil; kidsPin = nil; unreadKids = nil; unreadKidsPin = nil; extra = nil; unreadSeen = nil; unreadRatings = nil
     }
+
+    /// A Kids profile: a readable `kids`, or one this build can't read (never treated as unrestricted).
+    public var isKids: Bool { !isMain && (kids != nil || unreadKids != nil) }
+
+    /// The child's age on `date`; 0 when `kids` can't be read; nil for an ordinary profile.
+    public func kidsAge(on date: Date, calendar: Calendar = Calendar(identifier: .gregorian)) -> Int? {
+        guard isKids else { return nil }
+        return kids?.age(on: date, calendar: calendar) ?? 0
+    }
+
+    /// A parent PIN is set, even one this build can't read.
+    public var hasKidsPin: Bool { kidsPin != nil || unreadKidsPin != nil }
+
+    /// Whether `pin` is the parent PIN; an unreadable one matches nothing.
+    public func kidsPinMatches(_ pin: String) -> Bool { kidsPin?.matches(pin) ?? false }
 
     /// The same content ignoring `updatedAt` (to tell whether anything changed since the last save).
     public func sameContent(as other: Profile) -> Bool {

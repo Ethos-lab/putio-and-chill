@@ -206,10 +206,34 @@ public final class Profiles {
         // become normal profiles with their data, sent so every device agrees.
         let demoted = Self.demotedMains(merged)
         if !demoted.isEmpty {
+            // The PIN is the main profile's alone: the newest of the demoted ones' moves to the one that stays.
+            var carried: KidsPin?
+            var carriedUnread: Data?
+            for profile in merged where demoted.contains(profile.id) {
+                carried = KidsPin.newest(carried, profile.kidsPin)
+                carriedUnread = carriedUnread ?? profile.unreadKidsPin
+            }
+            if let index = merged.firstIndex(where: { $0.isMain && !demoted.contains($0.id) }) {
+                var main = merged[index]
+                var changed = false
+                if let carried, KidsPin.newest(main.kidsPin, carried) == carried, main.kidsPin != carried {
+                    main.kidsPin = carried; main.unreadKidsPin = nil; changed = true
+                } else if main.kidsPin == nil, main.unreadKidsPin == nil, carried == nil, let carriedUnread {
+                    main.unreadKidsPin = carriedUnread; changed = true
+                }
+                if changed {
+                    main.updatedAt = max(main.updatedAt, ProfileFile.rounded(now))
+                    merged[index] = main
+                    unsent.removeAll { $0.id == main.id }
+                    unsent.append(main)
+                }
+            }
             merged = merged.map { profile in
                 guard demoted.contains(profile.id) else { return profile }
                 var profile = profile
                 profile.isMain = false
+                profile.kidsPin = nil
+                profile.unreadKidsPin = nil
                 profile.updatedAt = max(profile.updatedAt, ProfileFile.rounded(now))
                 return profile
             }

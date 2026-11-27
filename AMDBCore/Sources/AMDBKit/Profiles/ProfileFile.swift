@@ -15,8 +15,13 @@ public enum ProfileFile {
         let unknownSettings = try fields(profile.settings.extra)
         let unreadSeen = try fields(profile.unreadSeen)
         let unreadRatings = try fields(profile.unreadRatings)
-        guard !unknown.isEmpty || !unknownSettings.isEmpty || !unreadSeen.isEmpty || !unreadRatings.isEmpty,
+        let keptKids = profile.isMain || profile.kids != nil ? nil : profile.unreadKids
+        let keptPin = profile.isMain && profile.kidsPin == nil ? profile.unreadKidsPin : nil
+        guard !unknown.isEmpty || !unknownSettings.isEmpty || !unreadSeen.isEmpty || !unreadRatings.isEmpty
+                || keptKids != nil || keptPin != nil,
               var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
+        if let keptKids { object[Profile.CodingKeys.kids.stringValue] = try JSONSerialization.jsonObject(with: keptKids, options: .fragmentsAllowed) }
+        if let keptPin { object[Profile.CodingKeys.kidsPin.stringValue] = try JSONSerialization.jsonObject(with: keptPin, options: .fragmentsAllowed) }
         for (key, value) in unknown where object[key] == nil { object[key] = value }
         // This build's own mark or rating of a title replaces one it couldn't read.
         for (field, unread) in [(Profile.CodingKeys.seen, unreadSeen), (.ratings, unreadRatings)] where !unread.isEmpty {
@@ -48,6 +53,13 @@ public enum ProfileFile {
             let unread = ratings.filter { profile.ratings[$0.key] == nil }
             profile.unreadRatings = unread.isEmpty ? nil : try JSONSerialization.data(withJSONObject: unread, options: options)
         }
+        // A `kids` or `kidsPin` that is there but unreadable is kept as it was (and a Kids profile aged 0 meanwhile).
+        let raw = { (key: Profile.CodingKeys) -> Data? in
+            guard let value = object[key.stringValue], !(value is NSNull) else { return nil }
+            return try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys])
+        }
+        if !profile.isMain, profile.kids == nil { profile.unreadKids = raw(.kids) }
+        if profile.isMain, profile.kidsPin == nil { profile.unreadKidsPin = raw(.kidsPin) }
         return profile
     }
 
@@ -211,8 +223,11 @@ extension Profile {
         let ratings = (try? c.decodeIfPresent([String: LenientRating].self, forKey: .ratings)).flatMap { $0 } ?? [:]
         self.ratings = ratings.compactMapValues(\.rating)
         // Added in build 56. Unreadable reads as none; the main profile is never a Kids profile.
+        // (An unreadable one is kept by `ProfileFile.decode`.) The PIN is the main profile's alone.
         kids = isMain ? nil : (try? c.decodeIfPresent(KidsInfo.self, forKey: .kids)).flatMap { $0 }
-        kidsPin = (try? c.decodeIfPresent(KidsPin.self, forKey: .kidsPin)).flatMap { $0 }
+        kidsPin = isMain ? (try? c.decodeIfPresent(KidsPin.self, forKey: .kidsPin)).flatMap { $0 } : nil
+        unreadKids = nil
+        unreadKidsPin = nil
         myList = try c.decodeIfPresent([MyListChange].self, forKey: .myList) ?? []
         followed = try c.decodeIfPresent([MyListChange].self, forKey: .followed) ?? []
         imdbLink = try c.decodeIfPresent(String.self, forKey: .imdbLink)
@@ -242,7 +257,7 @@ extension Profile {
         // (Likewise ratings this build couldn't read.)
         if !ratings.isEmpty { try c.encode(ratings, forKey: .ratings) }
         try c.encodeIfPresent(isMain ? nil : kids, forKey: .kids)
-        try c.encodeIfPresent(kidsPin, forKey: .kidsPin)
+        try c.encodeIfPresent(isMain ? kidsPin : nil, forKey: .kidsPin)
         try c.encode(myList, forKey: .myList)
         try c.encode(followed, forKey: .followed)
         try c.encodeIfPresent(imdbLink, forKey: .imdbLink)
@@ -264,9 +279,15 @@ extension Profile {
         m.updatedAt = newer.updatedAt
         // (Two main profiles are settled after merging: `Profiles.demotedMains`.)
         m.isMain = a.isMain || b.isMain
-        if b.identityAt > a.identityAt { m.name = b.name; m.picture = b.picture; m.kids = b.kids; m.identityAt = b.identityAt }
-        if m.isMain { m.kids = nil }
-        m.kidsPin = KidsPin.newest(a.kidsPin, b.kidsPin)
+        if b.identityAt > a.identityAt { m.name = b.name; m.picture = b.picture; m.kids = b.kids; m.unreadKids = b.unreadKids; m.identityAt = b.identityAt }
+        if m.isMain { m.kids = nil; m.unreadKids = nil }
+        // The PIN belongs to the main profile; a readable one wins over one this build can't read.
+        if m.isMain {
+            m.kidsPin = KidsPin.newest(a.kidsPin, b.kidsPin)
+            m.unreadKidsPin = m.kidsPin == nil ? (a.unreadKidsPin ?? b.unreadKidsPin) : nil
+        } else {
+            m.kidsPin = nil; m.unreadKidsPin = nil
+        }
         if b.settingsAt > a.settingsAt { m.settings = b.settings; m.settingsAt = b.settingsAt }
         if b.imdbLinkAt > a.imdbLinkAt { m.imdbLink = b.imdbLink; m.imdbLinkAt = b.imdbLinkAt }
         m.watch.positions = mergedPositions(a.watch.positions, b.watch.positions)

@@ -236,6 +236,28 @@ struct ProfilesTests {
         #expect(listed.first { $0.id == second.id }?.watch.positions[5]?.seconds == 700)
     }
 
+    /// The PIN is the main profile's alone: when a second main is demoted, its newer PIN moves to the one that stays.
+    @Test func demotingAMainCarriesItsNewerPinToTheMain() async throws {
+        let putio = FakePutio()
+        let a = Self.device(putio)
+        var first = Self.profile("Me", icon: .popcorn, isMain: true)
+        first.kidsPin = KidsPin.make("1111", now: Self.now)
+        var second = Profile(name: "Me too", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal,
+                             now: Self.now.addingTimeInterval(1))
+        second.kidsPin = KidsPin.make("2222", now: Self.now.addingTimeInterval(30))
+        await a.add(first)
+        await a.add(second)
+        #expect(await a.refresh(now: Self.now.addingTimeInterval(5)))
+        let main = try #require(a.all.first { $0.isMain })
+        #expect(main.id == first.id)
+        #expect(main.kidsPinMatches("2222"))
+        let demoted = try #require(a.all.first { $0.id == second.id })
+        #expect(demoted.kidsPin == nil)
+        let listed = try await ProfileStore(putio: putio).list()
+        #expect(listed.first { $0.id == first.id }?.kidsPinMatches("2222") == true)
+        #expect(listed.first { $0.id == second.id }?.kidsPin == nil)
+    }
+
     /// A profile file put.io has that can't be read (a newer format, damaged) is kept, not dropped as missing.
     @Test func aProfileWhoseFileCannotBeReadIsKept() async throws {
         let (here, putio) = make()

@@ -30,8 +30,9 @@ public struct KidsPin: Codable, Sendable, Equatable {
     }
 
     public func matches(_ pin: String) -> Bool {
-        guard Self.isValid(pin), !salt.isEmpty, !hash.isEmpty,
-              let candidate = Self.derive(pin, salt: salt, rounds: Self.rounds, length: hash.count) else { return false }
+        // A stored copy of any other size isn't one this build made: never a match.
+        guard Self.isValid(pin), salt.count == Self.saltLength, hash.count == Self.hashLength,
+              let candidate = Self.derive(pin, salt: salt, rounds: Self.rounds, length: Self.hashLength) else { return false }
         // Every byte compared, so the time taken doesn't tell how much matched.
         return zip(candidate, hash).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
     }
@@ -74,11 +75,14 @@ public struct PinAttempts: Codable, Sendable, Equatable {
     /// Seconds left of the lock; nil when the pad takes a PIN.
     public func lockedFor(now: Date) -> TimeInterval? {
         guard let lockedUntil, lockedUntil > now else { return nil }
-        return lockedUntil.timeIntervalSince(now)
+        // Capped, so a clock moved back can't lock the pad for longer than the lockout.
+        return min(lockedUntil.timeIntervalSince(now), Self.lockout)
     }
 
     public mutating func record(correct: Bool, now: Date) {
         if correct { self = PinAttempts(); return }
+        // A try during the lock doesn't count.
+        guard lockedFor(now: now) == nil else { return }
         if let lockedUntil, lockedUntil <= now { self.lockedUntil = nil }
         wrongInARow += 1
         if wrongInARow >= Self.maxWrong {
