@@ -27,11 +27,20 @@ struct TitleView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            page.onChange(of: model?.episodes.count ?? 0) { _, count in
-                guard let focus, !scrolledToFocus, count > 0, model?.selectedSeason == focus.season else { return }
-                scrolledToFocus = true
-                withAnimation { proxy.scrollTo(focus, anchor: .center) }
+        // A Kids profile opens the page only once the title's rating is known and fits the child's age (an episode
+        // goes by its show's). Nothing of the title shows before that: no artwork, no name, no glow.
+        switch app.kidsAccess(TitleRef(item)) {
+        case .hidden:
+            KidsUnavailableView().modifier(KidsGateChrome())
+        case .checking:
+            ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(KidsGateChrome())
+        case .allowed:
+            ScrollViewReader { proxy in
+                page.onChange(of: model?.episodes.count ?? 0) { _, count in
+                    guard let focus, !scrolledToFocus, count > 0, model?.selectedSeason == focus.season else { return }
+                    scrolledToFocus = true
+                    withAnimation { proxy.scrollTo(focus, anchor: .center) }
+                }
             }
         }
     }
@@ -73,6 +82,8 @@ struct TitleView: View {
                                    episodeRatings: { [app] imdbID, season in await app.episodeRatings(seriesIMDbID: imdbID, season: season) })
             model = title
             await title.load()
+            // What the page learned of the rating keeps the Kids gate up to date.
+            if let detail = title.detail, let ref = TitleRef(item) { app.certifications.note(detail.ageRating, for: ref) }
         }
     }
 
@@ -104,7 +115,7 @@ struct TitleView: View {
             if let detail = model?.detail, !(detail.cast.isEmpty && detail.crew.isEmpty) {
                 CastAndCrewRow(cast: detail.cast, crew: detail.crew)
             }
-            if let recommendations = model?.detail?.recommendations, !recommendations.isEmpty {
+            if case let recommendations = app.kidsVisible(model?.detail?.recommendations ?? []), !recommendations.isEmpty {
                 CatalogRowView(row: CatalogRow(id: "more-\(item.id)", title: "More Like This", items: recommendations))
             }
         }
@@ -157,6 +168,17 @@ struct TitleView: View {
         } else if router.activeTitle == item.tmdbID {
             router.activeTitle = nil
         }
+    }
+}
+
+/// What a page a Kids profile doesn't show keeps of the page around it: the background and the way back.
+struct KidsGateChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ambientBackground()
+            .toolbar(.hidden, for: .navigationBar)
+            .overlay(alignment: .topLeading) { BackButton() }
     }
 }
 
@@ -280,7 +302,7 @@ private struct TitleHeader: View {
         let detail = model?.detail
         return VStack(alignment: .leading, spacing: 12) {
             if showsTitle { title(pane: pane) }
-            MetaLine(item: item, detail: detail, ratings: model?.ratings, showsYourRating: true)
+            MetaLine(item: item, detail: detail, ratings: model?.ratings, showsYourRating: true, showsAgeRating: true)
             Text(detail?.item.overview.isEmpty == false ? detail!.item.overview : item.overview)
                 .font(.callout).foregroundStyle(.white.opacity(0.82)).lineLimit(4)
             if let genres = detail?.genres, !genres.isEmpty {

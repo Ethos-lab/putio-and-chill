@@ -95,12 +95,15 @@ struct PrimaryActions: View {
             row(stacked: stacked) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(failure(transfer)).font(.footnote).foregroundStyle(Theme.poor)
-                    if OutOfSpace.matches(transfer) { MakeRoomRetryButton(transfer: transfer) }
-                    Button {
-                        app.transfers.dismiss(transfer.id)
-                        openVersions()
-                    } label: { Label("Choose Another Version", systemImage: "arrow.triangle.2.circlepath") }
-                    .buttonStyle(.primaryPill)
+                    // A Kids profile never gets anything (so never another version or more room for one).
+                    if !app.isKidsActive {
+                        if OutOfSpace.matches(transfer) { MakeRoomRetryButton(transfer: transfer) }
+                        Button {
+                            app.transfers.dismiss(transfer.id)
+                            openVersions()
+                        } label: { Label("Choose Another Version", systemImage: "arrow.triangle.2.circlepath") }
+                        .buttonStyle(.primaryPill)
+                    }
                 }
             }
         }
@@ -278,7 +281,9 @@ struct EpisodeActionButton: View {
             case let .downloading(transfer):
                 DownloadStatus(transfer: transfer, ringOnly: true)
             case .failed:
-                iconButton("exclamationmark.arrow.circlepath", label: "Retry episode") { openVersions() }
+                if !app.isKidsActive {
+                    iconButton("exclamationmark.arrow.circlepath", label: "Retry episode") { openVersions() }
+                }
             }
             moreMenu(action)
         }

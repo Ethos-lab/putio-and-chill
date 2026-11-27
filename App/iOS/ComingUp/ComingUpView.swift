@@ -43,38 +43,47 @@ struct ComingUpView: View {
 
     // MARK: Movies
 
+    /// A Kids profile sees only titles rated for the child's age, in each section (and no section left empty).
     @ViewBuilder private func movies(_ model: ComingUpModel) -> some View {
-        if !model.boxOffice.isEmpty {
+        let boxOffice = app.kidsVisible(model.boxOffice, ref: { TitleRef($0.item) })
+        if !boxOffice.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 header("Box Office This Weekend", note: "US · Trakt")
-                ForEach(model.boxOffice) { BoxOfficeRow(item: $0) }
+                ForEach(boxOffice) { BoxOfficeRow(item: $0) }
             }
             .padding(.horizontal, Metrics.gutter(sizeClass))
         }
-        if !model.inCinemas.isEmpty {
-            CatalogRowView(row: CatalogRow(id: "cinemas", title: "In Cinemas Now", items: model.inCinemas))
+        let inCinemas = app.kidsVisible(model.inCinemas)
+        if !inCinemas.isEmpty {
+            CatalogRowView(row: CatalogRow(id: "cinemas", title: "In Cinemas Now", items: inCinemas))
         }
-        if !model.comingSoon.isEmpty { DatedRow(title: "Coming Soon to Cinemas", items: model.comingSoon) }
+        let comingSoon = app.kidsVisible(model.comingSoon, ref: { TitleRef($0.item) })
+        if !comingSoon.isEmpty { DatedRow(title: "Coming Soon to Cinemas", items: comingSoon) }
     }
 
     // MARK: TV
 
     @ViewBuilder private func shows(_ model: ComingUpModel) -> some View {
+        // Each day with the episodes of shows the profile may see; a day left with none isn't shown.
+        let days = model.yourEpisodes.map { day in VisibleDay(day: day, episodes: app.kidsVisible(day.episodes, ref: { TitleRef($0.show) })) }
+            .filter { !$0.episodes.isEmpty }
         VStack(alignment: .leading, spacing: 10) {
             header("Your Upcoming Episodes", note: "Shows in your library and My List")
-            if model.yourEpisodes.isEmpty, !model.isLoading {
+            if days.isEmpty, !model.isLoading {
                 Text("Nothing scheduled in the next 30 days for your shows.").font(.subheadline).foregroundStyle(.secondary)
             }
-            ForEach(model.yourEpisodes) { day in
-                Text(day.label.uppercased()).font(.caption.weight(.semibold)).tracking(2).foregroundStyle(.white.opacity(0.6))
+            ForEach(days) { day in
+                Text(day.day.label.uppercased()).font(.caption.weight(.semibold)).tracking(2).foregroundStyle(.white.opacity(0.6))
                     .padding(.top, 6)
                 ForEach(day.episodes) { EpisodeRow(episode: $0) }
             }
         }
         .padding(.horizontal, Metrics.gutter(sizeClass))
-        if !model.premieringSoon.isEmpty { DatedRow(title: "Premiering Soon", items: model.premieringSoon) }
-        if !model.returning.isEmpty {
-            CatalogRowView(row: CatalogRow(id: "returning", title: "Returning This Week", items: model.returning))
+        let premiering = app.kidsVisible(model.premieringSoon, ref: { TitleRef($0.item) })
+        if !premiering.isEmpty { DatedRow(title: "Premiering Soon", items: premiering) }
+        let returning = app.kidsVisible(model.returning)
+        if !returning.isEmpty {
+            CatalogRowView(row: CatalogRow(id: "returning", title: "Returning This Week", items: returning))
         }
     }
 
@@ -85,6 +94,13 @@ struct ComingUpView: View {
             Text(note).font(.caption).foregroundStyle(.secondary)
         }
     }
+}
+
+/// A day of Your Upcoming Episodes with the episodes the profile may see.
+private struct VisibleDay: Identifiable {
+    let day: ComingUpModel.Day
+    let episodes: [UpcomingEpisode]
+    var id: String { day.id }
 }
 
 private struct BoxOfficeRow: View {

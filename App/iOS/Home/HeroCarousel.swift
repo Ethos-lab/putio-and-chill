@@ -214,11 +214,17 @@ struct MetaLine: View {
     var ratings: Ratings?
     /// The title page: the profile's own rating ("★ 8 Your rating", or "Rate" once watched), and its IMDb one.
     var showsYourRating = false
+    /// The title page: the age rating first.
+    var showsAgeRating = false
 
     var body: some View {
         let tmdb = detail?.item.voteAverage ?? item.voteAverage
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
+                if showsAgeRating, let rating = detail?.ageRating {
+                    AgeBadge(rating: rating)
+                    if item.year != nil || detail?.runtimeMinutes != nil { Text("·") }
+                }
                 if let year = item.year { Text(String(year)) }
                 if let runtime = Format.runtime(detail?.runtimeMinutes) { Text("·"); Text(runtime) }
                 if app.library.matching(tmdbID: item.tmdbID).isEmpty == false {

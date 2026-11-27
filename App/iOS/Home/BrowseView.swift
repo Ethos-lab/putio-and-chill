@@ -68,7 +68,8 @@ struct BrowseView: View {
             }
             Task { await app.refreshLatestFeed() }
             await browse.load()
-            if let first = browse.rows.first?.items.first { ambient.focus(first) }
+            // A Kids profile: never the backdrop of a title it doesn't show.
+            if let first = app.kidsVisible(browse.rows.first?.items ?? []).first { ambient.focus(first) }
         }
     }
 }

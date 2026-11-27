@@ -80,42 +80,55 @@ private struct SearchContent: View {
                         Label("Ask Chill", systemImage: "sparkles").font(.headline)
                         if !askSummary.isEmpty { Text(askSummary).font(.footnote).foregroundStyle(.secondary) }
                     }
+                    // A Kids profile: only titles rated for the child's age.
+                    let shown = app.kidsVisible(askResults)
                     if askResults.isEmpty {
                         Text("Nothing matched all of that. Try saying it a little differently.").font(.footnote).foregroundStyle(.secondary)
                     }
-                    grid(askResults)
+                    grid(shown)
                 } else if let askError {
                     Text(askError).font(.footnote).foregroundStyle(.secondary)
                 }
 
                 if askResults == nil, let releaseQuery = model.releaseQuery {
-                    Button {
-                        Task { await model.commit() }
-                        router.versions = VersionsRequest(query: releaseQuery, target: nil, playNow: [])
-                    } label: {
-                        Label("Search releases for “\(model.query.trimmingCharacters(in: .whitespaces))”", systemImage: "antenna.radiowaves.left.and.right")
-                            .font(.subheadline.weight(.semibold))
+                    // A Kids profile never searches releases (no Get there).
+                    if !app.isKidsActive {
+                        Button {
+                            Task { await model.commit() }
+                            router.versions = VersionsRequest(query: releaseQuery, target: nil, playNow: [])
+                        } label: {
+                            Label("Search releases for “\(model.query.trimmingCharacters(in: .whitespaces))”", systemImage: "antenna.radiowaves.left.and.right")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .buttonStyle(.glassPill)
                     }
-                    .buttonStyle(.glassPill)
 
+                    // A Kids profile: only titles rated for the child's age.
+                    let shownGrid = app.kidsVisible(model.grid)
                     if compact {
                         suggestions
-                        grid(model.grid, paged: true)
+                        grid(shownGrid, paged: true)
                     } else {
                         HStack(alignment: .top, spacing: 28) {
                             suggestions.frame(width: 260)
-                            grid(model.grid, paged: true)
+                            grid(shownGrid, paged: true)
                         }
                     }
                     if model.isLoadingMore {
                         ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
                     }
-                    if model.results.isEmpty && !model.isSearching {
+                    if app.isKidsActive {
+                        if shownGrid.isEmpty && !model.isSearching
+                            && !model.grid.contains(where: { app.kidsAccess(TitleRef($0)) == .checking }) {
+                            Text("No titles match.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } else if model.results.isEmpty && !model.isSearching {
                         Text("No titles match. Try “Search releases” for anything TMDB doesn't know.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 } else {
-                    if !model.recent.isEmpty {
+                    // Recent searches are the device's, not the profile's: a Kids profile doesn't see them.
+                    if !model.recent.isEmpty, !app.isKidsActive {
                         Text("Recent").font(.headline)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
@@ -129,9 +142,10 @@ private struct SearchContent: View {
                             }
                         }
                     }
-                    if !trending.isEmpty {
+                    let popular = app.kidsVisible(trending)
+                    if !popular.isEmpty {
                         Text("Popular searches").font(.headline)
-                        grid(trending)
+                        grid(popular)
                     }
                 }
             }
@@ -156,7 +170,7 @@ private struct SearchContent: View {
     private var suggestions: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Top suggestions").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 4)
-            ForEach(model.suggestions) { item in
+            ForEach(app.kidsVisible(model.suggestions)) { item in
                 Button { open(item) } label: {
                     HStack(spacing: 10) {
                         RemoteImage(path: item.posterPath, size: "w92", seed: item.title)

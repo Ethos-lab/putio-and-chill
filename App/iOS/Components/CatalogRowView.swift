@@ -6,10 +6,19 @@ struct CatalogRowView: View {
     let row: CatalogRow
     /// Shows "See all" next to the title when set.
     var seeAll: (() -> Void)?
+    @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
+        // A Kids profile: only titles rated for the child's age, and no row at all when none is.
+        let items = app.kidsVisible(row.items)
+        if !items.isEmpty {
+            content(items)
+        }
+    }
+
+    private func content(_ items: [CatalogItem]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(row.title).font(.title3.weight(.semibold))
@@ -24,7 +33,7 @@ struct CatalogRowView: View {
             .padding(.horizontal, Metrics.gutter(sizeClass))
             Shelf {
                 LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(row.items) { item in
+                    ForEach(items) { item in
                         Button { router.open(item) } label: { PosterCard(item: item, width: Metrics.poster(sizeClass)) }
                             .buttonStyle(.lift)
                     }
@@ -43,13 +52,17 @@ struct EntryRowView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.title3.weight(.semibold)).padding(.horizontal, Metrics.gutter(sizeClass))
-            Shelf {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(entries) { entry in EntryCard(entry: entry, width: Metrics.poster(sizeClass)) }
+        // A Kids profile: only matched files whose title is rated for the child's age.
+        let shown = app.kidsVisible(entries)
+        if !shown.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title).font(.title3.weight(.semibold)).padding(.horizontal, Metrics.gutter(sizeClass))
+                Shelf {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(shown) { entry in EntryCard(entry: entry, width: Metrics.poster(sizeClass)) }
+                    }
+                    .padding(.horizontal, Metrics.gutter(sizeClass))
                 }
-                .padding(.horizontal, Metrics.gutter(sizeClass))
             }
         }
     }

@@ -65,7 +65,8 @@ struct RatingCard: View {
                         .buttonStyle(.primaryPill)
                         .disabled(selected == nil)
                         .opacity(selected == nil ? 0.5 : 1)
-                    if let imdbURL {
+                    // Not from a Kids profile: IMDb's site is the account holder's, and no place for a child.
+                    if let imdbURL, !app.isKidsActive {
                         Button { rateOnIMDb(imdbURL) } label: { Text("Rate on IMDb").frame(maxWidth: .infinity) }
                             .buttonStyle(.glassPill)
                     }

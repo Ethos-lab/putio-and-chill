@@ -88,14 +88,15 @@ enum DemoMode {
         let putio = DemoPutio()
         if hasProfiles {
             let now = Date(timeIntervalSince1970: 1_793_000_000)
+            // Stable ids, and UUIDs: put.io's profile files are only read under a UUID name.
             // Sam differs from Alex: Past Lives in My List, and Interstellar half watched.
-            var sam = Profile(id: "demo-sam", name: "Sam", icon: .moon, isMain: false, settings: AppSettings.defaults.personal, now: now)
+            var sam = Profile(id: "d3e00000-0000-4000-8000-000000000002", name: "Sam", icon: .moon, isMain: false, settings: AppSettings.defaults.personal, now: now)
             if let pastLives = DemoCatalog.movies.first(where: { $0.title == "Past Lives" }) {
                 sam.myList = [MyListChange(title: SavedTitle(pastLives), at: now, removed: false)]
             }
             sam.watch.positions[1] = WatchProgress(seconds: 4_000, at: Date(), source: .device, watchedAt: Date())
-            var alex = Profile(id: "demo-alex", name: "Alex", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal, now: now)
-            var kids = Profile(id: "demo-kids", name: "Kids", icon: .paw, isMain: false, settings: AppSettings.defaults.personal, now: now)
+            var alex = Profile(id: "d3e00000-0000-4000-8000-000000000001", name: "Alex", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal, now: now)
+            var kids = Profile(id: "d3e00000-0000-4000-8000-000000000003", name: "Kids", icon: .paw, isMain: false, settings: AppSettings.defaults.personal, now: now)
             if hasKids {
                 let calendar = Calendar(identifier: .gregorian)
                 kids.kids = KidsInfo(birthYear: calendar.component(.year, from: Date()) - 13,

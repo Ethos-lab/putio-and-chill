@@ -19,7 +19,8 @@ final class ProfilesUITests: XCTestCase {
 
     func testPickASwitchAndEdit() {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoProfiles"]
+        // The demo profiles have stable ids, so the pick of an earlier run would be remembered: start over.
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoResetSettings"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Who's watching?"].waitForExistence(timeout: 20))
         XCTAssertTrue(button(app, "profile-Sam").waitForExistence(timeout: 5))

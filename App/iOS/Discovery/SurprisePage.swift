@@ -54,7 +54,9 @@ struct SurprisePage: View {
         .task {
             guard model == nil, let catalog = app.catalog else { return }
             let app = app
-            let picker = SurpriseModel(catalog: catalog, mode: mode, watched: { app.watchedTitles() })
+            // A Kids profile: picks only from titles rated for the child's age (waiting for their ratings).
+            let picker = SurpriseModel(catalog: catalog, mode: mode, watched: { app.watchedTitles() },
+                                       admit: { await app.kidsAllowed($0) })
             model = picker
             await picker.roll(kind: kind, mood: mood)
             // Opened before the IMDb history was read: once it's in, again.

@@ -209,7 +209,8 @@ struct MakeRoomRetryButton: View {
 extension View {
     /// Shows the make-room confirmation the app asked for (Get & Watch, a retry), and its result as a toast.
     func makeRoomSheet(_ app: AppModel, router: Router) -> some View {
-        sheet(item: Binding(get: { app.transfers.room.offer }, set: { app.transfers.room.offer = $0 })) { offer in
+        // Never over a Kids profile: it lists the account's files, and Kids gets nothing.
+        sheet(item: Binding(get: { app.isKidsActive ? nil : app.transfers.room.offer }, set: { app.transfers.room.offer = $0 })) { offer in
             MakeRoomSheet(offer: offer) { message in
                 if let message { router.toast = message }
             }

@@ -45,7 +45,8 @@ struct ChartPage: View {
                     } else if model.error != nil {
                         Text("Couldn't load the chart. Pull to retry.").foregroundStyle(.secondary).padding(.top, 40)
                     }
-                    ForEach(model.entries) { entry in
+                    // A Kids profile: only titles rated for the child's age.
+                    ForEach(app.kidsVisible(model.entries, ref: \.titleRef)) { entry in
                         ChartListRow(model: model, entry: entry)
                     }
                     if !model.entries.isEmpty {
@@ -65,12 +66,14 @@ struct ChartPage: View {
             guard model == nil, let shared = charts.model(chart, app: app) else { return }
             model = shared
             await shared.load()
-            if let first = shared.entries.first, let item = await shared.item(for: first) { ambient.focus(item) }
+            if let first = app.kidsVisible(shared.entries, ref: \.titleRef).first, let item = await shared.item(for: first) {
+                ambient.focus(item)
+            }
         }
     }
 
     private var subtitle: String {
-        let count = model?.entries.count ?? 0
+        let count = app.kidsVisible(model?.entries ?? [], ref: \.titleRef).count
         return count > 0 ? "\(count) titles, ranked by IMDb users" : "Ranked by IMDb users"
     }
 }

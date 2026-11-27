@@ -15,7 +15,8 @@ struct DownloadsPage: View {
     @State private var removingGroup: DownloadGroup?
 
     var body: some View {
-        let records = app.downloads.records
+        // A Kids profile: only downloads of titles rated for the child's age.
+        let records = app.kidsVisible(app.downloads.records, ref: LibraryView.ref)
         let groups = DownloadGroup.groups(records)
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
@@ -237,7 +238,7 @@ struct DownloadsPage: View {
     }
 
     private func summary(_ records: [DownloadRecord]) -> String {
-        let done = app.downloads.finished
+        let done = app.kidsVisible(app.downloads.finished, ref: LibraryView.ref)
         if records.isEmpty { return "Empty" }
         return "\(done.count) ready to watch offline · \(Format.bytes(totalBytes(done)))"
     }

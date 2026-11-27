@@ -47,8 +47,9 @@ struct HomeView: View {
     /// `fit`: the hero's height and the text's width around an iPhone Duo's fold (`HeroFit`).
     private func content(sides: EdgeInsets, fit: HeroFit) -> some View {
         VStack(alignment: .leading, spacing: 30) {
-            if let model, !model.hero.isEmpty {
-                HeroCarousel(items: model.hero, textInsets: sides, fit: fit)
+            // A Kids profile: only titles rated for the child's age, in every row below too.
+            if let model, case let hero = app.kidsVisible(model.hero), !hero.isEmpty {
+                HeroCarousel(items: hero, textInsets: sides, fit: fit)
                     // A level fold: the next row starts below its strip (the stack adds 30 itself).
                     .modifier(ExtraBottom(length: fit.clearanceBelow - 30))
             } else {
@@ -68,7 +69,7 @@ struct HomeView: View {
                 continueWatching
                 if railEdge != nil { SurpriseCard(maxWidth: fit.textMaxWidth) }
                 if !app.myList.items.isEmpty {
-                    CatalogRowView(row: CatalogRow(id: "mylist", title: "My List", items: app.myList.items.map(\.catalogItem))) {
+                    CatalogRowView(row: CatalogRow(id: "mylist", title: "My List", items: app.kidsVisible(app.myList.items.map(\.catalogItem)))) {
                         router.openMyList()
                     }
                 }
@@ -76,7 +77,7 @@ struct HomeView: View {
                     EntryRowView(title: "New in Your Library", entries: app.library.recentlyAdded)
                 }
                 if !app.imdbWatchlist.items.isEmpty {
-                    CatalogRowView(row: CatalogRow(id: "imdb", title: "IMDb Watchlist", items: Array(app.imdbWatchlist.items.prefix(30)))) {
+                    CatalogRowView(row: CatalogRow(id: "imdb", title: "IMDb Watchlist", items: Array(app.kidsVisible(app.imdbWatchlist.items).prefix(30)))) {
                         router.openIMDbWatchlist()
                     }
                 }
@@ -99,8 +100,8 @@ struct HomeView: View {
         if LibraryLoadingRow.isShowing(app.library) {
             LibraryLoadingRow(title: "Your library", cardSize: CGSize(width: Metrics.poster(sizeClass), height: Metrics.poster(sizeClass) * 1.5),
                               gutter: Metrics.gutter(sizeClass))
-        } else if !app.library.continueWatchingCards.isEmpty {
-            ContinueWatchingRow(cards: app.library.continueWatchingCards)
+        } else if case let cards = app.kidsVisible(app.library.continueWatchingCards), !cards.isEmpty {
+            ContinueWatchingRow(cards: cards)
         }
     }
 }

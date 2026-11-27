@@ -61,7 +61,8 @@ struct MainView: View {
                 PhoneStatusButtons().padding(.trailing, 16).padding(.top, 4)
             }
         }
-        .overlay(alignment: .top) { ReadyBanner() }
+        // A Kids profile: no transfers (they're the account's, and Kids gets nothing).
+        .overlay(alignment: .top) { if !app.isKidsActive { ReadyBanner() } }
         .overlay {
             if let prompt = router.resumePrompt {
                 ResumePrompt(request: prompt) { choice in
@@ -86,11 +87,17 @@ struct MainView: View {
             // The next episode's versions (from the player) closed without playing one: the episode finished is asked
             // about now.
             PlayerCoordinator.askHeld(app: app, router: router)
-        }) { VersionsSheet(request: $0) }
+        }) { request in
+            // A Kids profile never searches releases, however the sheet was asked for.
+            if app.isKidsActive { KidsUnavailableView() } else { VersionsSheet(request: request) }
+        }
         .seasonQuestion($router.seasonQuestion) { asked, note in
             router.versions = VersionsRequest(query: asked.query, target: asked.target, playNow: [], note: note)
         }
-        .sheet(item: $router.fixMatch) { FixMatchSheet(request: $0) }
+        .sheet(item: $router.fixMatch) { request in
+            // Fix Match searches the whole catalog: not in a Kids profile.
+            if app.isKidsActive { KidsUnavailableView() } else { FixMatchSheet(request: request) }
+        }
         .sheet(item: $router.ratingPrompt) { RatingCard(prompt: $0) }
         .task(id: router.ratingWaiting?.id) { await showWaitingRating() }
         .sheet(isPresented: $router.showSettings) { SettingsView() }
@@ -138,7 +145,7 @@ struct MainView: View {
             await runAutoClean()
             await app.episodeAlerts.load()
             await EpisodeAlertScheduler.reschedule(app)
-            await WidgetPublisher.publish(app.library)
+            await WidgetPublisher.publish(app)
         }
         .task {
             // While the app is open, update the library whenever the chosen interval has passed.
@@ -147,14 +154,15 @@ struct MainView: View {
                 if UIApplication.shared.applicationState == .active { await app.refreshLibraryIfDue() }
             }
         }
-        .onChange(of: app.transfers.tracked) { _, tracked in liveActivities.sync(tracked) }
+        // A Kids profile shows no transfers on the Lock Screen either; they come back with another profile.
+        .onChange(of: app.transfers.tracked) { _, tracked in liveActivities.sync(app.isKidsActive ? [] : tracked) }
         // put.io connected later (from Settings): its profiles start then.
         .onChange(of: app.putio != nil) { _, connected in
             if connected { Task { await app.startProfiles() } }
         }
         // Also when only a position changed (e.g. watched further on another device), or an Up Next card did.
-        .onChange(of: WidgetPublisher.signature(app.library)) { _, _ in
-            Task { await WidgetPublisher.publish(app.library) }
+        .onChange(of: WidgetPublisher.signature(app)) { _, _ in
+            Task { await WidgetPublisher.publish(app) }
         }
         // A show's episode was just watched (here or elsewhere): what comes next, from TMDB, for its Up Next card.
         .task(id: app.library.upNextToFind()) { await app.findUpNext() }
@@ -163,6 +171,13 @@ struct MainView: View {
         // Siri and Spotlight know your put.io and My List titles.
         .onChange(of: app.library.entries.count + app.myList.items.count) { _, _ in
             SpotlightIndexer.index(app)
+        }
+        // Into or out of a Kids profile: Siri, Spotlight, the widget and Live Activities follow what it may see.
+        .onChange(of: app.isKidsActive) { _, kids in
+            SpotlightIndexer.index(app)
+            Task { await WidgetPublisher.publish(app) }
+            liveActivities.sync(kids ? [] : app.transfers.tracked)
+            Task { await EpisodeAlertScheduler.reschedule(app) }
         }
         .onOpenURL { url in open(DeepLink(url: url)) }
         // Links that came while Who's watching? was up open once a profile is picked.
@@ -190,8 +205,8 @@ struct MainView: View {
             // New-episode alerts follow TMDB's schedule, which changes: plan them again.
             Task { await EpisodeAlertScheduler.reschedule(app) }
         }
-        // Not over Who's watching?: it waits for the pick.
-        .sheet(item: Binding(get: { pickerUp ? nil : router.cleanupReview.map(CleanupList.init) },
+        // Not over Who's watching?: it waits for the pick. Never in a Kids profile (it lists the account's files).
+        .sheet(item: Binding(get: { pickerUp || app.isKidsActive ? nil : router.cleanupReview.map(CleanupList.init) },
                              set: { if $0 == nil { router.cleanupReview = nil } })) { list in
             AutoCleanReview(entries: list.entries) {
                 router.cleanupReview = nil
@@ -312,6 +327,21 @@ struct MainView: View {
             return
         }
         switch link {
+        case let .play(fileID)? where app.isKidsActive:
+            // A Kids profile plays a link only to a file whose title it may see; one whose rating isn't known yet
+            // opens the title's page (which waits for it), and anything else says it isn't available.
+            let entry = app.library.entries.first { $0.id == fileID }
+            let ref = TitleRef(entry?.match)
+            if let entry, app.kidsAccess(ref) == .allowed {
+                router.play(entry, resumeFrom: app.library.resumeSeconds(for: entry))
+            } else if let ref, app.kidsAccess(ref) == .checking, let match = entry?.match {
+                router.tab = .home
+                router.open(CatalogItem(tmdbID: ref.tmdbID, mediaType: ref.kind, title: match.title))
+            } else if entry == nil, !linksResolvable {
+                PendingLink.set(DeepLink.play(fileID: fileID).url.absoluteString)
+            } else {
+                withAnimation { router.toast = "Not available in this profile" }
+            }
         case let .play(fileID)?:
             if let entry = app.library.entries.first(where: { $0.id == fileID }) {
                 router.play(entry, resumeFrom: app.library.resumeSeconds(for: entry))
@@ -358,6 +388,13 @@ struct MainView: View {
     /// Plays a request: first asks put.io where it was left (it may have been watched on another device since), briefly,
     /// then offers to resume from the newest position, or starts.
     private func open(_ request: PlayerRequest) async {
+        // The last check before anything plays: a Kids profile plays only a title rated for the child's age (never an
+        // unmatched file), however it was asked for.
+        if app.isKidsActive, app.kidsAccess(request.played.map { TitleRef(tmdbID: $0.tmdbID, kind: $0.kind) }) != .allowed {
+            router.player = nil
+            withAnimation { router.toast = "Not available in this profile" }
+            return
+        }
         var request = request
         if !request.exactStart {
             // Another copy of the title watched more recently (switching versions): from where that one was left.
@@ -433,7 +470,8 @@ struct MainView: View {
                 } else {
                     withAnimation(.snappy) { router.banner = .ready(transfer) }
                 }
-                if !active { Notifier.ready(transfer) }
+                // Not on the Lock Screen while a Kids profile is in (the transfer is someone else's).
+                if !active, !app.isKidsActive { Notifier.ready(transfer) }
             case let .failed(transfer):
                 withAnimation(.snappy) { router.banner = .failed(transfer) }
             case .replaced:
@@ -490,6 +528,8 @@ private struct TabStack: View {
         case .downloads where app.putio == nil, .files where app.putio == nil, .trash where app.putio == nil:
             SignInPage(title: "put.io", message: "Sign in with put.io to browse and manage your files, its Trash and your downloads.")
         case .downloads: DownloadsPage()
+        // A Kids profile sees no files by name, only titles rated for the child's age.
+        case .files where app.isKidsActive, .trash where app.isKidsActive: KidsUnavailableView().modifier(KidsGateChrome())
         case let .files(folder): FilesPage(folder: folder)
         case .trash: TrashPage()
         case .imdbWatchlist: IMDbWatchlistPage()

@@ -15,7 +15,9 @@ struct IMDbWatchlistPage: View {
         let regular = sizeClass != .compact
         let width = Metrics.poster(sizeClass)
         let watchlist = app.imdbWatchlist
-        let items = watchlist.items.filter { item in
+        // A Kids profile: only the titles rated for the child's age.
+        let all = app.kidsVisible(watchlist.items)
+        let items = all.filter { item in
             switch filter {
             case .all: true
             case .movies: item.mediaType == .movie
@@ -28,7 +30,7 @@ struct IMDbWatchlistPage: View {
                     Text("FROM IMDB").font(.caption.weight(.semibold)).tracking(3).foregroundStyle(.white.opacity(0.65))
                     Text("Watchlist").font(.system(size: regular ? 54 : 38, weight: .ultraLight)).tracking(3)
                     HStack(spacing: 8) {
-                        Text("\(watchlist.items.count) title\(watchlist.items.count == 1 ? "" : "s")")
+                        Text("\(all.count) title\(all.count == 1 ? "" : "s")")
                         if watchlist.isLoading { ProgressView().controlSize(.mini).tint(.white) }
                     }
                     .font(.footnote).foregroundStyle(.white.opacity(0.55))

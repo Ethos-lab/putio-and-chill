@@ -55,7 +55,8 @@ struct PosterWall: View {
         .task {
             guard paths.isEmpty, let catalog = app.catalog,
                   let items = try? await catalog.trending(nil) else { return }
-            let found = items.compactMap(\.posterPath)
+            // Who's watching? opened from a Kids profile: only posters of titles rated for the child's age.
+            let found = await app.kidsAllowed(items).compactMap(\.posterPath)
             withAnimation(.easeIn(duration: 0.8)) { paths = found }
         }
     }

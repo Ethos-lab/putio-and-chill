@@ -5,17 +5,26 @@ import SwiftUI
 /// "IMDb Top 250" row: big rank numerals beside posters, plus a See All grid.
 struct ChartRowView: View {
     let model: ChartModel
+    @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
+        // A Kids profile: only titles rated for the child's age, and no row at all when none is.
+        let entries = app.kidsVisible(model.entries, ref: \.titleRef)
+        if !(app.isKidsActive && entries.isEmpty) {
+            row(entries)
+        }
+    }
+
+    private func row(_ entries: [ChartEntry]) -> some View {
         let width = Metrics.poster(sizeClass)
-        VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text(model.chart.title).font(.title3.weight(.semibold))
                 Spacer()
-                if !model.entries.isEmpty {
-                    Button("See all \(model.entries.count)") { router.open(model.chart) }
+                if !entries.isEmpty {
+                    Button("See all \(entries.count)") { router.open(model.chart) }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.75))
                 }
@@ -30,13 +39,13 @@ struct ChartRowView: View {
             }
             Shelf {
                 LazyHStack(alignment: .top, spacing: 4) {
-                    ForEach(model.entries.prefix(20)) { entry in
+                    ForEach(entries.prefix(20)) { entry in
                         RankedPoster(model: model, entry: entry, width: width)
                     }
                 }
                 .padding(.horizontal, Metrics.gutter(sizeClass))
             }
-            if !model.entries.isEmpty {
+            if !entries.isEmpty {
                 Text("Lists from Trakt").font(.caption2).foregroundStyle(.white.opacity(0.4))
                     .padding(.horizontal, Metrics.gutter(sizeClass))
             }
@@ -87,4 +96,9 @@ struct ChartPoster: View {
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.08)))
             .task(id: entry.id) { await model.item(for: entry) }
     }
+}
+
+extension ChartEntry {
+    /// The title a Kids profile checks the rating of (nil without a TMDB id: hidden there).
+    var titleRef: TitleRef? { tmdbID.map { TitleRef(tmdbID: $0, kind: kind) } }
 }

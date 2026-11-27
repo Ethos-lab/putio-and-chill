@@ -10,21 +10,25 @@ import WidgetKit
 /// included: they play the next episode, or open the show when it isn't in put.io.
 @MainActor
 enum WidgetPublisher {
-    /// Changes whenever the widget's cards would: a card added or gone, or a position moved.
-    static func signature(_ library: LibraryIndex) -> [String] {
-        library.continueWatchingCards.map { card in
+    /// Changes whenever the widget's cards would: a card added or gone, or a position moved, or (a Kids profile) the
+    /// profile or what's known of the ratings.
+    static func signature(_ app: AppModel) -> [String] {
+        let library = app.library
+        return app.kidsVisible(library.continueWatchingCards).map { card in
             switch card {
             case let .resume(entry): "\(card.id):\(library.resumeSeconds(for: entry))"
             case let .upNext(next): "\(card.id):\(next.label):\(next.name ?? "")"
             }
-        }
+        } + ["kids:\(app.isKidsActive):\(app.isKidsActive ? app.certifications.version : 0)"]
     }
 
-    static func publish(_ library: LibraryIndex) async {
+    /// A Kids profile: only titles rated for the child's age (a title whose rating isn't known yet stays out).
+    static func publish(_ app: AppModel) async {
         guard let container = AppGroup.container else { return }
+        let library = app.library
         var items: [WidgetItem] = []
         var keep: Set<String> = []
-        for card in library.continueWatchingCards.prefix(6) {
+        for card in app.kidsVisible(library.continueWatchingCards).prefix(6) {
             switch card {
             case let .resume(entry):
                 let seconds = library.resumeSeconds(for: entry)
@@ -72,6 +76,16 @@ enum WidgetPublisher {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? []
         for name in files where (name.hasPrefix("poster-") || name.hasPrefix("backdrop-")) && !keep.contains(name) {
             try? FileManager.default.removeItem(at: container.appending(path: name))
+        }
+    }
+}
+
+extension WatchingCard {
+    /// The title a Kids profile checks the rating of: the file's movie or show, or the Up Next card's show.
+    var titleRef: TitleRef? {
+        switch self {
+        case let .resume(entry): TitleRef(entry.match)
+        case let .upNext(next): TitleRef(tmdbID: next.tmdbID, kind: .tv)
         }
     }
 }

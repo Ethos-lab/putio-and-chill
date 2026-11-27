@@ -14,6 +14,8 @@ struct GetOnPutioIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        // A Kids profile gets nothing, and isn't told what was found either.
+        guard !app.isKidsActive else { return .result(dialog: "Not available in this profile.") }
         guard let catalog = app.catalog,
               let item = try await catalog.searchMulti(query).first(where: { $0.mediaType == .movie }) else {
             return .result(dialog: "I couldn't find a movie called “\(query)”.")
@@ -54,7 +56,9 @@ struct ContinueWatchingIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         if app.library.entries.isEmpty { await app.library.refresh() }
-        switch app.library.continueWatchingCards.first {
+        // A Kids profile: the most recent title rated for the child's age, once the ratings are in.
+        if app.isKidsActive { await app.certifications.ensure(app.library.continueWatchingCards.compactMap(\.titleRef)) }
+        switch app.kidsVisible(app.library.continueWatchingCards).first {
         case let .resume(entry)?: router.play(entry, resumeFrom: app.library.resumeSeconds(for: entry))
         case let .upNext(card)?: router.open(card)
         case nil: break

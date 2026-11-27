@@ -42,8 +42,10 @@ struct PersonPage: View {
                         .padding(.horizontal, Metrics.gutter(sizeClass))
                     }
 
-                    if !person.knownFor.isEmpty {
-                        CatalogRowView(row: CatalogRow(id: "known-\(person.id)", title: "Known For", items: person.knownFor))
+                    // A Kids profile: only the titles rated for the child's age.
+                    let knownFor = app.kidsVisible(person.knownFor)
+                    if !knownFor.isEmpty {
+                        CatalogRowView(row: CatalogRow(id: "known-\(person.id)", title: "Known For", items: knownFor))
                     }
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -51,7 +53,7 @@ struct PersonPage: View {
                         let width = Metrics.poster(sizeClass)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width + 30), spacing: 12, alignment: .top)],
                                   alignment: .leading, spacing: 18) {
-                            ForEach(person.credits) { item in
+                            ForEach(app.kidsVisible(person.credits)) { item in
                                 Button { router.open(item) } label: {
                                     VStack(alignment: .leading, spacing: 2) {
                                         PosterCard(item: item, width: width)
@@ -79,7 +81,7 @@ struct PersonPage: View {
             do {
                 let loaded = try await catalog.person(id: personID)
                 person = loaded
-                if let top = loaded.knownFor.first { ambient.focus(top) }
+                if let top = app.kidsVisible(loaded.knownFor).first { ambient.focus(top) }
             } catch {
                 failed = true
             }

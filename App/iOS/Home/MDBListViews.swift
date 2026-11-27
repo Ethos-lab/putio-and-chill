@@ -12,7 +12,8 @@ struct MDBChartRow: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        let titles = app.lists.titles(chart, kind)
+        // A Kids profile: only titles rated for the child's age (before taking the first 20).
+        let titles = app.kidsVisible(app.lists.titles(chart, kind), ref: { TitleRef($0.catalogItem) })
         let width = Metrics.poster(sizeClass)
         if !titles.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
@@ -242,7 +243,9 @@ struct MDBChartPage: View {
                        titles: titles, ranked: true, isLoading: titles.isEmpty, failed: false, loadMore: nil)
             .task {
                 await app.lists.loadChart(chart, kind: kind)
-                if let first = app.lists.titles(chart, kind).first { ambient.focus(first.catalogItem) }
+                if let first = app.kidsVisible(app.lists.titles(chart, kind), ref: { TitleRef($0.catalogItem) }).first {
+                    ambient.focus(first.catalogItem)
+                }
             }
     }
 }
@@ -266,7 +269,7 @@ struct MDBListPage: View {
                 let loaded = MDBListModel(list: list, lists: app.lists)
                 model = loaded
                 await loaded.loadMore()
-                if let first = loaded.titles.first { ambient.focus(first.catalogItem) }
+                if let first = app.kidsVisible(loaded.titles, ref: { TitleRef($0.catalogItem) }).first { ambient.focus(first.catalogItem) }
             }
     }
 }
@@ -282,11 +285,14 @@ private struct PosterGridPage: View {
     let isLoading: Bool
     let failed: Bool
     let loadMore: (() -> Void)?
+    @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         let width = Metrics.poster(sizeClass)
+        // A Kids profile: only titles rated for the child's age.
+        let shown = app.kidsVisible(titles, ref: { TitleRef($0.catalogItem) })
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -300,7 +306,7 @@ private struct PosterGridPage: View {
                 }
                 .padding(.top, sizeClass == .compact ? 56 : 64)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 12, alignment: .top)], alignment: .leading, spacing: 18) {
-                    ForEach(titles) { title in
+                    ForEach(shown) { title in
                         Button { router.open(title.catalogItem) } label: {
                             PosterCard(item: title.catalogItem, width: width)
                                 .overlay(alignment: .topLeading) {
@@ -313,14 +319,18 @@ private struct PosterGridPage: View {
                                 .overlay(alignment: .topTrailing) { if ranked { RankChange(change: title.rankChange).padding(6) } }
                         }
                         .buttonStyle(.lift)
-                        .onAppear { if title.id == titles.last?.id { loadMore?() } }
+                        .onAppear { if title.id == shown.last?.id { loadMore?() } }
                     }
+                }
+                // A Kids profile that hides every title loaded so far: the next page is asked for all the same.
+                if shown.isEmpty, !titles.isEmpty, !isLoading, !failed, let loadMore {
+                    Color.clear.frame(height: 1).onAppear { loadMore() }
                 }
                 if isLoading {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 30)
                 } else if failed {
                     Button("Couldn't load more. Try Again") { loadMore?() }.frame(maxWidth: .infinity).padding(.vertical, 20)
-                } else if titles.isEmpty {
+                } else if shown.isEmpty {
                     Text("Nothing in this list yet.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 40)
                 }
                 Text("From MDBList").font(.caption2).foregroundStyle(.white.opacity(0.4))

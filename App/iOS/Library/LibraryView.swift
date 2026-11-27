@@ -30,8 +30,19 @@ struct LibraryView: View {
         return "Couldn't update your library. Pull to retry."
     }
 
+    /// A download's title, for a Kids profile's filter (nil: not matched, so hidden there).
+    static func ref(_ r: DownloadRecord) -> TitleRef? {
+        guard let id = r.tmdbID, let kind = r.kind else { return nil }
+        return TitleRef(tmdbID: id, kind: kind)
+    }
+
     var body: some View {
-        let cards = LibraryCard.cards(from: app.library.entries, filter: filter)
+        // A Kids profile: only matched files, downloads and saved titles rated for the child's age; no files by
+        // name, no transfers.
+        let kids = app.isKidsActive
+        let cards = LibraryCard.cards(from: app.kidsVisible(app.library.entries), filter: filter)
+        let downloads = app.kidsVisible(app.downloads.records, ref: Self.ref)
+        let saved = app.kidsVisible(app.myList.items.map(\.catalogItem))
         let width = Metrics.poster(sizeClass)
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
@@ -48,13 +59,15 @@ struct LibraryView: View {
                     HStack(alignment: .center, spacing: 16) {
                         StorageMeter()
                         Spacer(minLength: 0)
-                        Button { router.openFiles() } label: { Label("Files", systemImage: "folder") }
-                            .buttonStyle(.glassPill)
-                            .accessibilityLabel("Files: browse and manage all of put.io")
+                        if !kids {
+                            Button { router.openFiles() } label: { Label("Files", systemImage: "folder") }
+                                .buttonStyle(.glassPill)
+                                .accessibilityLabel("Files: browse and manage all of put.io")
+                        }
                     }
                 }
                 // Offline copies play through put.io (resume, subtitles), so they show while signed in to put.io.
-                if app.putio != nil, !app.downloads.records.isEmpty {
+                if app.putio != nil, !downloads.isEmpty {
                     HStack {
                         Text("On this device").font(.title3.weight(.semibold))
                         Spacer()
@@ -64,10 +77,10 @@ struct LibraryView: View {
                             .accessibilityLabel("Manage downloads")
                     }
                     Shelf {
-                        HStack(spacing: 12) { ForEach(app.downloads.records) { DownloadCard(record: $0) } }
+                        HStack(spacing: 12) { ForEach(downloads) { DownloadCard(record: $0) } }
                     }
                 }
-                if !app.myList.items.isEmpty {
+                if !saved.isEmpty {
                     HStack {
                         Text("My List").font(.title3.weight(.semibold))
                         Spacer()
@@ -78,14 +91,14 @@ struct LibraryView: View {
                     }
                     Shelf {
                         HStack(alignment: .top, spacing: 12) {
-                            ForEach(app.myList.items.map(\.catalogItem)) { item in
+                            ForEach(saved) { item in
                                 Button { router.open(item) } label: { PosterCard(item: item, width: width * 0.8) }
                                     .buttonStyle(.lift)
                             }
                         }
                     }
                 }
-                if app.isSignedIn, !app.transfers.tracked.isEmpty {
+                if app.isSignedIn, !kids, !app.transfers.tracked.isEmpty {
                     Text("Transfers").font(.title3.weight(.semibold))
                     Shelf {
                         HStack(spacing: 12) { ForEach(app.transfers.tracked) { TransferCard(transfer: $0) } }
@@ -154,8 +167,11 @@ private struct LibraryCardView: View {
                         Button { Task { await downloader.remove(fileID: entry.id) } } label: { Label("Remove download", systemImage: "minus.circle") }
                     }
                 }
-                Button { router.fixMatch = .entries(entries) } label: {
-                    Label("Fix Match…", systemImage: "wand.and.stars")
+                // Fix Match searches the whole catalog: not in a Kids profile.
+                if !app.isKidsActive {
+                    Button { router.fixMatch = .entries(entries) } label: {
+                        Label("Fix Match…", systemImage: "wand.and.stars")
+                    }
                 }
                 if !putioEntries.isEmpty {
                     Button(role: .destructive) { confirmDelete = true } label: {

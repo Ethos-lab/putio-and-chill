@@ -39,26 +39,27 @@ struct TitleEntity: AppEntity {
     }
 }
 
-/// Titles Siri and Spotlight can name: everything in put.io (shows once) and on My List.
+/// Titles Siri and Spotlight can name: everything in put.io (shows once) and on My List. A Kids profile: only those
+/// rated for the child's age.
 struct TitleEntityQuery: EntityStringQuery {
     @Dependency var app: AppModel
 
     @MainActor
     func entities(for identifiers: [TitleEntity.ID]) async throws -> [TitleEntity] {
-        let all = Self.known(app)
+        let all = await Self.knownAllowed(app)
         return identifiers.compactMap { id in all.first { $0.id == id } }
     }
 
     @MainActor
     func entities(matching string: String) async throws -> [TitleEntity] {
         let wanted = string.lowercased().trimmingCharacters(in: .whitespaces)
-        return Self.known(app).filter { $0.title.lowercased().contains(wanted) }
+        return await Self.knownAllowed(app).filter { $0.title.lowercased().contains(wanted) }
     }
 
     /// Also the titles Spotlight offers ("Severance" → Play), so not only a handful.
     @MainActor
     func suggestedEntities() async throws -> [TitleEntity] {
-        Array(Self.known(app).prefix(300))
+        Array(await Self.knownAllowed(app).prefix(300))
     }
 
     @MainActor
@@ -66,8 +67,25 @@ struct TitleEntityQuery: EntityStringQuery {
         var seen: Set<String> = []
         let library = app.library.entries.compactMap { entry in entry.match.map { TitleEntity(TVEntryItem.item($0)) } }
         let saved = app.myList.items.map { TitleEntity($0.catalogItem) }
-        return (library + saved).filter { seen.insert($0.id).inserted }
+        let all = (library + saved).filter { seen.insert($0.id).inserted }
+        // A Kids profile: only titles whose rating is known and allowed.
+        return app.kidsVisible(all) { $0.ref }
     }
+
+    /// `known`, once the Kids profile's ratings are in.
+    @MainActor
+    static func knownAllowed(_ app: AppModel) async -> [TitleEntity] {
+        if app.isKidsActive {
+            await app.certifications.ensure(app.library.entries.compactMap { TitleRef($0.match) }
+                + app.myList.items.compactMap { TitleRef($0.catalogItem) })
+        }
+        return known(app)
+    }
+}
+
+extension TitleEntity {
+    /// What a Kids profile checks the rating of.
+    var ref: TitleRef? { kind == .person ? nil : TitleRef(tmdbID: tmdbID, kind: kind) }
 }
 
 /// CatalogItem for a library match (same as the TV app's helper).
@@ -107,6 +125,11 @@ struct PlayTitleIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         if app.library.entries.isEmpty { await app.library.loadCached() }
+        // A Kids profile plays only what it may see (a title Siri remembers from another profile included).
+        if app.isKidsActive {
+            if let ref = target.ref { await app.certifications.ensure([ref]) }
+            guard app.kidsAccess(target.ref) == .allowed else { return .result(dialog: "Not available in this profile.") }
+        }
         let entries = app.library.matching(tmdbID: target.tmdbID)
         // Where you are in it: the episode to resume, or the one up next after a watched one.
         let card = app.library.watchingCard(tmdbID: target.tmdbID)
@@ -162,13 +185,16 @@ enum SpotlightPosters {
 @MainActor
 enum SpotlightIndexer {
     static func index(_ app: AppModel) {
-        let entities = TitleEntityQuery.known(app)
-        Task.detached {
-            // Entries earlier builds put in Spotlight themselves (some under the AMDB name); the app adds none now.
-            try? await CSSearchableIndex.default().deleteAllSearchableItems()
-            _ = await posters(for: entities)
-            // Now that the posters are saved, Spotlight's results pick them up.
-            AMDBShortcuts.updateAppShortcutParameters()
+        Task {
+            // A Kids profile: only the titles rated for the child's age, once their ratings are in.
+            let entities = await TitleEntityQuery.knownAllowed(app)
+            Task.detached {
+                // Entries earlier builds put in Spotlight themselves (some under the AMDB name); the app adds none now.
+                try? await CSSearchableIndex.default().deleteAllSearchableItems()
+                _ = await posters(for: entities)
+                // Now that the posters are saved, Spotlight's results pick them up.
+                AMDBShortcuts.updateAppShortcutParameters()
+            }
         }
     }
 

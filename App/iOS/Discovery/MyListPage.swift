@@ -26,7 +26,7 @@ struct MyListPage: View {
                 }
                 .padding(.top, regular ? 64 : 56)
 
-                if !app.myList.items.isEmpty {
+                if !saved.isEmpty {
                     HStack(spacing: 12) {
                         Picker("Show", selection: $filter) {
                             ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) }
@@ -50,7 +50,7 @@ struct MyListPage: View {
                     }
                 }
 
-                if app.myList.items.isEmpty {
+                if saved.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Nothing saved yet").font(.title3.weight(.semibold))
                         Text("Tap ＋ My List on any movie or show to keep it here for later.")
@@ -82,8 +82,11 @@ struct MyListPage: View {
         .ambientBackground()
     }
 
+    /// What's saved; a Kids profile: only the titles rated for the child's age.
+    private var saved: [CatalogItem] { app.kidsVisible(app.myList.items.map(\.catalogItem)) }
+
     private var visibleItems: [CatalogItem] {
-        var items = app.myList.items.map(\.catalogItem)
+        var items = saved
         switch filter {
         case .all: break
         case .movies: items = items.filter { $0.mediaType == .movie }
@@ -98,8 +101,8 @@ struct MyListPage: View {
     }
 
     private var countText: String {
-        let all = app.myList.items
-        let movies = all.filter { $0.kind == .movie }.count
+        let all = saved
+        let movies = all.filter { $0.mediaType == .movie }.count
         let shows = all.count - movies
         guard !all.isEmpty else { return "Empty" }
         return [movies > 0 ? "\(movies) movie\(movies == 1 ? "" : "s")" : nil, shows > 0 ? "\(shows) show\(shows == 1 ? "" : "s")" : nil]

@@ -130,7 +130,7 @@ struct CollectionPage: View {
             Text(detail.name.replacingOccurrences(of: " Collection", with: "").uppercased())
                 .font(.system(size: regular ? 52 : 32, weight: .ultraLight)).tracking(regular ? 4 : 2)
                 .lineLimit(2).minimumScaleFactor(0.6)
-            Text("\(detail.parts.count) titles · watch in release order")
+            Text("\(app.kidsVisible(detail.parts).count) titles · watch in release order")
                 .font(.footnote).foregroundStyle(.white.opacity(0.65))
         }
     }
@@ -141,7 +141,8 @@ struct CollectionPage: View {
 
     private func rows(_ detail: CollectionDetail) -> some View {
         VStack(spacing: sizeClass != .compact ? 12 : 8) {
-            ForEach(Array(detail.parts.enumerated()), id: \.element.id) { index, item in
+            // A Kids profile: only the titles rated for the child's age.
+            ForEach(Array(app.kidsVisible(detail.parts).enumerated()), id: \.element.id) { index, item in
                 CollectionRow(index: index + 1, item: item)
             }
         }
