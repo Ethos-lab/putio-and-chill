@@ -19,7 +19,7 @@ enum WidgetPublisher {
             case let .resume(entry): "\(card.id):\(library.resumeSeconds(for: entry))"
             case let .upNext(next): "\(card.id):\(next.label):\(next.name ?? "")"
             }
-        } + ["kids:\(app.isKidsActive):\(app.isKidsActive ? app.certifications.version : 0)"]
+        } + ["kids:\(app.kidsAge().map(String.init) ?? "off"):\(app.isKidsActive ? app.certifications.version : 0)"]
     }
 
     /// Bumped by each publish: only the newest one writes the snapshot.
