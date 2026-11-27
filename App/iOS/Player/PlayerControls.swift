@@ -29,6 +29,7 @@ final class PlayerChrome {
     /// Playing the downloaded copy rather than streaming.
     var playingFromDevice = false
     var subtitleStyle = SubtitleStyle.standard
+    var subtitleLanguages: [String] = []
     /// Stops playback after a while or at the end of the episode.
     var sleepTimer: SleepTimer?
     /// "29:41 left", refreshed by the coordinator every second.
@@ -109,7 +110,7 @@ struct PlayerControlsView: View {
         .persistentSystemOverlays(visible ? .automatic : .hidden)
         .sheet(isPresented: $showOptions) {
             if let finder = chrome.subtitles {
-                SubtitleSheet(finder: finder, engine: engine, style: Binding(get: { chrome.subtitleStyle }, set: { style in
+                SubtitleSheet(finder: finder, engine: engine, preferred: chrome.subtitleLanguages, style: Binding(get: { chrome.subtitleStyle }, set: { style in
                     chrome.subtitleStyle = style
                     chrome.onStyleChanged(style)
                 })) {}

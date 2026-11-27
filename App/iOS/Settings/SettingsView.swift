@@ -300,8 +300,9 @@ struct SettingsView: View {
     }
 
     private var subtitlesSummary: String {
-        guard let code = draft.subtitleLanguage else { return "Off" }
-        return Self.languages.first { $0.code == code }?.name.components(separatedBy: " (").first ?? code
+        guard let first = draft.subtitleLanguages.first else { return "Off" }
+        let name = SubtitleLanguagesEditor.name(first).components(separatedBy: " (").first ?? first
+        return draft.subtitleLanguages.count > 1 ? "\(name) +\(draft.subtitleLanguages.count - 1)" : name
     }
 
     private var smartGetSummary: String {
@@ -372,19 +373,17 @@ struct SettingsView: View {
 
     private var subtitlesPage: some View {
         Form {
+            SubtitleLanguagesEditor(languages: $draft.subtitleLanguages)
             Section {
-                Picker("Language", selection: $draft.subtitleLanguage) {
-                    Text("Off").tag(String?.none)
-                    ForEach(Self.languages, id: \.code) { Text($0.name).tag(String?.some($0.code)) }
-                }
                 NavigationLink { SubtitleStyleEditor(style: $draft.subtitleStyle) } label: {
                     LabeledContent("Style", value: SubtitleSheet.summary(draft.subtitleStyle))
                 }
             } footer: {
-                Text("Subtitles turn on in this language when put.io has them. In the player, the subtitles button lists put.io's subtitles and searches OpenSubtitles.")
+                Text("In the player, the subtitles button lists put.io's subtitles and searches OpenSubtitles.")
             }
             openSubtitlesSection
         }
+        .toolbar { if !draft.subtitleLanguages.isEmpty { EditButton() } }
     }
 
     private var notificationsPage: some View {

@@ -88,7 +88,8 @@ final class AetherBackend: NSObject, PlayerBackend {
         player.$subtitleTracks
             .sink { [weak self] tracks in
                 self?.engine?.embeddedSubtitles = tracks.filter { !$0.isExternal }.map {
-                    PlayerSubtitleTrack(id: $0.id, name: Self.subtitleName($0), isImage: Self.imageCodecs.contains($0.codec))
+                    PlayerSubtitleTrack(id: $0.id, name: Self.subtitleName($0), isImage: Self.imageCodecs.contains($0.codec),
+                                        language: SubtitleMenu.language($0.language))
                 }
             }
             .store(in: &subscriptions)

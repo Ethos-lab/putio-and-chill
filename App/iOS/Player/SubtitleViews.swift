@@ -52,6 +52,8 @@ struct SubtitleOverlayView: View {
 struct SubtitleSheet: View {
     let finder: SubtitleFinder
     var engine: PlayerEngine?
+    /// The preferred subtitle languages, first ones listed first.
+    var preferred: [String] = []
     var style: Binding<SubtitleStyle>?
     let onPicked: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -59,6 +61,31 @@ struct SubtitleSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if let choice = finder.choice, !choice.isOff, finder.isShowing {
+                    Section("Timing") {
+                        HStack {
+                            Text(SubtitleTiming.label(choice.offset)).font(.headline.monospacedDigit())
+                                .accessibilityIdentifier("timing-offset")
+                            Spacer()
+                            Button("Reset") { Task { await finder.resetTiming() } }
+                                .disabled(choice.offset == 0)
+                                .accessibilityIdentifier("timing-reset")
+                        }
+                        HStack(spacing: 6) {
+                            ForEach(SubtitleTiming.steps, id: \.self) { step in
+                                Button(SubtitleTiming.stepTitle(step)) { Task { await finder.shiftTiming(by: step) } }
+                                    .buttonStyle(.bordered)
+                                    .font(.caption.monospacedDigit())
+                                    .frame(maxWidth: .infinity)
+                                    .accessibilityIdentifier("timing-step-\(String(format: "%g", step))")
+                                    .accessibilityLabel(step < 0 ? "Show subtitles \(String(format: "%g", -step)) seconds earlier"
+                                                                 : "Show subtitles \(String(format: "%g", step)) seconds later")
+                            }
+                        }
+                        Text("\(languageName(choice.language)) · \(choice.putioKey == nil ? SubtitleMenu.openSubtitles : finder.sourceName)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 // AirPlay: the TV draws subtitles in its own caption style; what timing does there.
                 if let engine, let note = engine.airPlaySubtitleNote ?? engine.airPlayNotice {
                     Section {
@@ -85,35 +112,6 @@ struct SubtitleSheet: View {
                         }
                     }
                 }
-                if let choice = finder.choice, !choice.isOff, finder.isShowing {
-                    Section("Showing") {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(choice.release).font(.subheadline.weight(.semibold)).lineLimit(2)
-                            Text("\(languageName(choice.language)) · \(choice.putioKey == nil ? "OpenSubtitles" : finder.sourceName)")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        HStack {
-                            Button { Task { await finder.shiftTiming(by: -0.5) } } label: {
-                                Label("Earlier", systemImage: "minus").labelStyle(.iconOnly).frame(width: 36, height: 30)
-                            }
-                            .buttonStyle(.bordered)
-                            .accessibilityLabel("Show subtitles earlier")
-                            Spacer()
-                            VStack(spacing: 2) {
-                                Text(timing(choice.offset)).font(.headline.monospacedDigit())
-                                Text("Timing").font(.caption2).foregroundStyle(.secondary)
-                            }
-                            .accessibilityElement(children: .combine)
-                            Spacer()
-                            Button { Task { await finder.shiftTiming(by: 0.5) } } label: {
-                                Label("Later", systemImage: "plus").labelStyle(.iconOnly).frame(width: 36, height: 30)
-                            }
-                            .buttonStyle(.bordered)
-                            .accessibilityLabel("Show subtitles later")
-                        }
-                    }
-                }
-
                 Section {
                     if let style {
                         NavigationLink { SubtitleStyleEditor(style: style) } label: {
@@ -133,88 +131,46 @@ struct SubtitleSheet: View {
                     .buttonStyle(.plain)
                 }
 
-                // Tracks inside the file itself, which the built-in player reads (picture subtitles included).
-                if let engine, !engine.embeddedSubtitles.isEmpty {
+                ForEach(groups) { group in
                     Section {
-                        ForEach(engine.embeddedSubtitles) { track in
-                            Button {
-                                Task {
-                                    await finder.turnOff()
-                                    engine.selectEmbeddedSubtitle(id: track.id)
-                                    onPicked()
-                                    dismiss()
-                                }
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(track.name).font(.subheadline).foregroundStyle(.primary)
-                                        if track.isImage {
-                                            Text("Picture subtitles: shown as in the file").font(.caption2).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    if engine.embeddedSubtitleID == track.id {
-                                        Image(systemName: "checkmark").foregroundStyle(Theme.good).fontWeight(.semibold)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+                        ForEach(group.options) { option in
+                            Button { Task { await pick(option) } } label: { optionRow(option) }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("subtitle-row-\(group.id)")
+                                .disabled(finder.loadingPutioKey != nil || finder.downloadingID != nil)
                         }
                     } header: {
-                        Text("In the File")
-                    }
-                }
-
-                Section {
-                    ForEach(finder.putioTracks) { track in
-                        Button { Task { await pick(track) } } label: { putioRow(track) }
-                            .buttonStyle(.plain)
-                            .disabled(finder.loadingPutioKey != nil)
-                    }
-                } header: {
-                    Text("On \(finder.sourceName)")
-                } footer: {
-                    if finder.putioTracks.isEmpty {
-                        Text(finder.canSearch ? "\(finder.sourceName) has no subtitles for this video. Search OpenSubtitles below."
-                             : "\(finder.sourceName) has no subtitles for this video.")
+                        Text(group.name)
                     }
                 }
 
                 if finder.canSearch {
-                Section {
-                    Picker("Language", selection: Binding(get: { finder.language }, set: { newValue in
-                        finder.language = newValue
-                        Task { await finder.search() }
-                    })) {
-                        ForEach(SettingsView.languages, id: \.code) { language in
-                            Text(language.name).tag(SubtitleFinder.openSubtitlesCode(language.code))
+                    Section {
+                        Picker("Language", selection: Binding(get: { finder.language }, set: { newValue in
+                            finder.language = newValue
+                            Task { await finder.search() }
+                        })) {
+                            ForEach(SettingsView.languages, id: \.code) { language in
+                                Text(language.name).tag(SubtitleFinder.openSubtitlesCode(language.code))
+                            }
+                        }
+                        Button(SubtitleMenu.searchOpenSubtitles) { Task { await finder.search() } }
+                            .accessibilityIdentifier("subtitles-search")
+                        if finder.isSearching {
+                            HStack { ProgressView(); Text("Searching OpenSubtitles…").foregroundStyle(.secondary) }
+                        } else if finder.searched, finder.results.isEmpty, finder.message == nil {
+                            Text("No \(languageName(finder.language)) subtitles found for this video.").foregroundStyle(.secondary)
+                        }
+                    } header: {
+                        Text(SubtitleMenu.openSubtitles)
+                    } footer: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let message = finder.message { Text(message).foregroundStyle(Theme.poor) }
+                            if let remaining = finder.remainingDownloads {
+                                Text("\(remaining) OpenSubtitles downloads left today. Subtitles you've picked before don't count again.")
+                            }
                         }
                     }
-                } footer: {
-                    if let message = finder.message {
-                        Text(message).foregroundStyle(Theme.poor)
-                    }
-                }
-
-                Section {
-                    if finder.isSearching {
-                        HStack { ProgressView(); Text("Searching OpenSubtitles…").foregroundStyle(.secondary) }
-                    } else if finder.searched, finder.results.isEmpty, finder.message == nil {
-                        Text("No \(languageName(finder.language)) subtitles found for this video.").foregroundStyle(.secondary)
-                    }
-                    ForEach(finder.results) { result in
-                        Button { Task { await pick(result) } } label: { row(result) }
-                            .buttonStyle(.plain)
-                            .disabled(finder.downloadingID != nil)
-                    }
-                } header: {
-                    if !finder.results.isEmpty { Text("OpenSubtitles") }
-                } footer: {
-                    if let remaining = finder.remainingDownloads {
-                        Text("\(remaining) OpenSubtitles downloads left today. Subtitles you've picked before don't count again.")
-                    }
-                }
                 } else {
                     Section {
                         Text("Add an OpenSubtitles API key in Settings to search for more subtitles.")
@@ -227,65 +183,69 @@ struct SubtitleSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .task { if finder.canSearch, !finder.searched { await finder.search() } }
+            .task { if finder.canSearch, !finder.searched { await finder.searchPreferred() } }
         }
         .tint(.white)
         .preferredColorScheme(.dark)
     }
 
-    private func row(_ result: SubtitleResult) -> some View {
+    private var options: [SubtitleOption] {
+        finder.putioTracks.map { SubtitleMenu.option(track: $0, sourceName: finder.sourceName) }
+            + (engine?.embeddedSubtitles ?? []).map {
+                SubtitleOption(source: .embedded(id: $0.id), language: $0.language, title: $0.name, origin: SubtitleMenu.inTheFile)
+            }
+            + finder.results.map { SubtitleMenu.option(result: $0) }
+    }
+
+    private var groups: [SubtitleGroup] { SubtitleMenu.groups(options, preferred: preferred) }
+
+    private func isOn(_ option: SubtitleOption) -> Bool {
+        switch option.source {
+        case let .track(key): finder.isShowing && finder.choice?.putioKey == key
+        case let .openSubtitles(fileID): finder.isShowing && finder.choice?.putioKey == nil && finder.choice?.subtitleFileID == fileID
+        case let .embedded(id): engine?.embeddedSubtitleID == id
+        case .stream: false
+        }
+    }
+
+    private func optionRow(_ option: SubtitleOption) -> some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(result.release).font(.subheadline).foregroundStyle(.primary).lineLimit(2)
-                HStack(spacing: 6) {
-                    if result.hashMatch { tag("Matches this file", color: Theme.good) }
-                    if result.trusted { tag("Trusted", color: .blue) }
-                    if result.hearingImpaired { tag("SDH", color: .gray) }
-                    if result.machineTranslated { tag("Machine translated", color: Theme.okay) }
-                    Label(downloads(result.downloads), systemImage: "arrow.down.circle")
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(option.title).font(.subheadline).foregroundStyle(.primary).lineLimit(2)
+                Text(option.sourceLine).font(.caption2).foregroundStyle(option.matchesFile ? Theme.good : .secondary)
             }
             Spacer(minLength: 8)
-            if finder.downloadingID == result.fileID {
+            if case let .track(key) = option.source, finder.loadingPutioKey == key {
                 ProgressView()
-            } else if finder.isShowing, finder.choice?.putioKey == nil, finder.choice?.subtitleFileID == result.fileID {
+            } else if case let .openSubtitles(fileID) = option.source, finder.downloadingID == fileID {
+                ProgressView()
+            } else if isOn(option) {
                 Image(systemName: "checkmark").foregroundStyle(Theme.good).fontWeight(.semibold)
             }
         }
         .contentShape(Rectangle())
+    }
+
+    private func pick(_ option: SubtitleOption) async {
+        switch option.source {
+        case let .track(key):
+            if let track = finder.putioTracks.first(where: { $0.key == key }) { await pick(track) }
+        case let .openSubtitles(fileID):
+            if let result = finder.results.first(where: { $0.fileID == fileID }) { await pick(result) }
+        case let .embedded(id):
+            await finder.turnOff()
+            engine?.selectEmbeddedSubtitle(id: id)
+            onPicked()
+            dismiss()
+        case .stream:
+            break
+        }
     }
 
     static func summary(_ style: SubtitleStyle) -> String {
         let size = ["small": "Small", "medium": "Medium", "large": "Large", "extraLarge": "Extra large"][style.size.rawValue] ?? ""
         let background = ["none": "no box", "translucent": "see-through box", "solid": "solid box"][style.background.rawValue] ?? ""
         return "\(size), \(background)"
-    }
-
-    private func putioRow(_ track: PutioSubtitle) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(track.language ?? track.name ?? "Subtitle").font(.subheadline).foregroundStyle(.primary)
-                HStack(spacing: 6) {
-                    switch track.source {
-                    case "mkv": tag("In the file", color: Theme.good)
-                    case "folder": tag("Next to the file", color: .blue)
-                    case "source": tag("From \(finder.sourceName)", color: .blue)
-                    default: tag("Fetched by put.io", color: .gray)
-                    }
-                    if let name = track.name, name != track.language {
-                        Text(name).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-            }
-            Spacer(minLength: 8)
-            if finder.loadingPutioKey == track.key {
-                ProgressView()
-            } else if finder.isShowing, finder.choice?.putioKey == track.key {
-                Image(systemName: "checkmark").foregroundStyle(Theme.good).fontWeight(.semibold)
-            }
-        }
-        .contentShape(Rectangle())
     }
 
     private func pick(_ track: PutioSubtitle) async {
@@ -295,13 +255,6 @@ struct SubtitleSheet: View {
             onPicked()
             dismiss()
         }
-    }
-
-    private func tag(_ text: String, color: Color) -> some View {
-        Text(text).font(.caption2.weight(.semibold)).foregroundStyle(color)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(color.opacity(0.15), in: Capsule())
-            .lineLimit(1)
     }
 
     private func pick(_ result: SubtitleResult) async {
@@ -317,13 +270,5 @@ struct SubtitleSheet: View {
         let base = code.split(separator: "-").first.map(String.init) ?? code
         return SettingsView.languages.first { $0.code == base }?.name
             ?? Locale.current.localizedString(forLanguageCode: base) ?? code
-    }
-
-    private func timing(_ offset: Double) -> String {
-        offset == 0 ? "In sync" : String(format: "%+.1fs", offset)
-    }
-
-    private func downloads(_ count: Int) -> String {
-        count >= 1000 ? String(format: "%.1fk", Double(count) / 1000) : "\(count)"
     }
 }

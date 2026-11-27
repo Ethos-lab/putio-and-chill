@@ -61,6 +61,8 @@ struct PlayerSubtitleTrack: Identifiable, Hashable {
     let name: String
     /// A picture-based track (Blu-ray PGS, DVD): drawn as images rather than in the app's subtitle style.
     let isImage: Bool
+    /// ISO 639-1 when the file says; nil otherwise.
+    var language: String? = nil
 }
 
 /// What an embedded subtitle shows right now: text (drawn in the app's style) or an image (PGS/DVD), placed in the

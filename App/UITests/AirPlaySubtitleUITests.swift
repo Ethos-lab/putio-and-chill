@@ -9,7 +9,7 @@ final class AirPlaySubtitleUITests: XCTestCase {
 
     func testSubtitlesGoInTheStreamDuringAirPlay() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoScreen", "player", "-forceExternalPlayback"]
+        app.launchArguments = ["-demo", "-demoScreen", "player", "-demoResetSettings", "-forceExternalPlayback"]
         app.launch()
         let startOver = app.buttons["Start over"]
         XCTAssertTrue(startOver.waitForExistence(timeout: 20))
@@ -48,7 +48,7 @@ final class AirPlaySubtitleUITests: XCTestCase {
     /// AirPlay begins mid-movie with a subtitle on: the TV gets the stream with it once it plays the one it has.
     func testAirPlayBeginningMidMovieGetsTheSubtitle() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoScreen", "player", "-forceExternalPlaybackAfter", "30"]
+        app.launchArguments = ["-demo", "-demoScreen", "player", "-demoResetSettings", "-forceExternalPlaybackAfter", "30"]
         app.launch()
         let startOver = app.buttons["Start over"]
         XCTAssertTrue(startOver.waitForExistence(timeout: 20))
@@ -71,7 +71,7 @@ final class AirPlaySubtitleUITests: XCTestCase {
     /// AirPlay ends: back to the plain stream, and the app draws the subtitle over the video again.
     func testTheAppDrawsAgainWhenAirPlayEnds() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoScreen", "player", "-forceExternalPlaybackSeconds", "30"]
+        app.launchArguments = ["-demo", "-demoScreen", "player", "-demoResetSettings", "-forceExternalPlaybackSeconds", "30"]
         app.launch()
         let startOver = app.buttons["Start over"]
         XCTAssertTrue(startOver.waitForExistence(timeout: 20))
@@ -87,7 +87,7 @@ final class AirPlaySubtitleUITests: XCTestCase {
         XCTAssertFalse(line.exists, "on AirPlay the TV draws it")
         XCTAssertTrue(line.waitForExistence(timeout: 60), "after AirPlay the app draws it again")
         openMenu(app)
-        XCTAssertTrue(app.buttons["Show subtitles later"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["timing-step-0.5"].waitForExistence(timeout: 10))
         XCTAssertFalse(text(app, containing: "caption style").exists, "no AirPlay note once it's over")
         attach("3-back-on-device")
     }
@@ -107,9 +107,13 @@ final class AirPlaySubtitleUITests: XCTestCase {
     }
 
     private func scroll(_ app: XCUIApplication, to element: XCUIElement) {
-        for _ in 0..<5 where !(element.exists && element.isHittable) {
-            app.collectionViews.firstMatch.swipeUp()
-            sleep(1)
+        _ = element.waitForExistence(timeout: 8)
+        let list = app.collectionViews.firstMatch
+        for step in 0..<40 where !(element.exists && element.isHittable) {
+            let down = step >= 15
+            let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.6 : 0.8))
+            let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.8 : 0.6))
+            from.press(forDuration: 0.05, thenDragTo: to)
         }
     }
 

@@ -47,6 +47,9 @@ enum DemoMode {
     static var playCodecs: [String]? { value(after: "-demoCodecs").map { $0.split(separator: ",").map(String.init) } }
     static let playFileID: Int64 = 7777
 
+    /// `-demoSubtitleLanguages fr,en`: the preferred subtitle languages at launch.
+    static var subtitleLanguages: [String]? { value(after: "-demoSubtitleLanguages").map { $0.split(separator: ",").map(String.init) } }
+
     private static func value(after flag: String) -> String? {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: flag), index + 1 < args.count else { return nil }
@@ -164,6 +167,7 @@ enum DemoMode {
         }
         // Lengths the player would have learned, so watched bars show (Interstellar, Severance S2 E4, Heat).
         for (fileID, seconds) in [(Int64(1), 10_140), (2, 3_300), (4, 10_200)] { model.library.noteDuration(fileID: fileID, seconds: seconds) }
+        if let list = subtitleLanguages { var s = model.settings; s.subtitleLanguages = list; model.updateSettings(s) }
         return model
     }
 

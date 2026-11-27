@@ -283,6 +283,7 @@ final class PlayerCoordinator {
             chrome.failureLink = localURL == nil && !app.isKidsActive ? URL(string: "https://app.put.io/files/\(request.file.id)") : nil
         }
         chrome.subtitleStyle = app.settings.subtitleStyle
+        chrome.subtitleLanguages = app.settings.subtitleLanguages
         controller = PlayerViewController(engine: engine, chrome: chrome)
     }
 

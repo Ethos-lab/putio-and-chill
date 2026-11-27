@@ -62,14 +62,16 @@ final class SettingsRoundTripUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 20))
         XCTAssertTrue(row.label.contains("Off"), "starts Off: \(row.label)")
         row.tap()
-        let language = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Language'")).firstMatch
-        XCTAssertTrue(language.waitForExistence(timeout: 5))
-        language.tap()
+        let add = app.descendants(matching: .any)["subtitle-languages-add"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        sleep(1)
+        add.tap()
         let english = app.buttons["English"].firstMatch
+        if !english.waitForExistence(timeout: 3) { add.tap() }
         XCTAssertTrue(english.waitForExistence(timeout: 5))
         english.tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Language' AND label CONTAINS 'English'"))
-            .firstMatch.waitForExistence(timeout: 5), "the page shows English")
+        XCTAssertTrue(app.staticTexts["English"].firstMatch.waitForExistence(timeout: 5), "the page lists English")
+        shot("subs-settings-list")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         sleep(1)
