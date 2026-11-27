@@ -108,7 +108,7 @@ struct TVRootView: View {
         // Leaving the app: make sure the Top Shelf shows what you were just watching.
         .onChange(of: scenePhase) { _, phase in
             if phase != .active, app.isSignedIn {
-                TVTopShelfPublisher.publish(app.library, force: true)
+                TVTopShelfPublisher.publish(app, force: true)
                 app.appWillLeave { BackgroundSave.run($0, $1) }
             }
             // Saved to or removed from My List on another device.
@@ -138,10 +138,17 @@ struct TVRootView: View {
         }
         // Top Shelf items: play resumes, select opens the title.
         .onOpenURL { url in Task { await open(DeepLink(url: url)) } }
+        // The last check before anything plays, however it was asked for: a Kids profile plays only a title rated for
+        // the child's age (never an unmatched file). Anything else isn't put up at all, and says so.
+        .onChange(of: router.player?.id, initial: true) { _, _ in
+            guard let request = router.player, !mayPlay(request) else { return }
+            router.player = nil
+            withAnimation(.snappy) { router.notice = "Not available in this profile" }
+        }
         // The cover stays up when one episode hands over to the next; only the player inside is replaced.
-        .fullScreenCover(isPresented: Binding(get: { router.player != nil }, set: { if !$0 { router.player = nil } }),
+        .fullScreenCover(isPresented: Binding(get: { router.player.map(mayPlay) ?? false }, set: { if !$0 { router.player = nil } }),
                          onDismiss: { router.playerCoverUp = false }) {
-            if let request = router.player {
+            if let request = router.player, mayPlay(request) {
                 TVPlayerView(request: request).id(request.id).ignoresSafeArea()
                     .onAppear { router.playerCoverUp = true }
             }
@@ -162,6 +169,9 @@ struct TVRootView: View {
             listsSection
             browseSection
         }
+        // Into or out of a Kids profile the sidebar is built again: tvOS's sidebar sometimes keeps a tab that was
+        // taken out of a section while it was up (Files stayed after IMDb Watchlist and Downloading had gone).
+        .id(app.isKidsActive)
         .tabViewStyle(.sidebarAdaptable)
         .modifier(TVSidebarAccountHeader(name: accountName, profile: activeProfile,
                                          photo: activeProfile.flatMap { app.profiles.photos[$0.id] }))
@@ -173,10 +183,15 @@ struct TVRootView: View {
             if app.putio != nil { Task { await app.startProfiles() } }
             username = try? await app.putio?.accountInfo().username
         }
-        .onChange(of: app.library.entries) { _, _ in TVTopShelfPublisher.publish(app.library) }
-        // Also when only a position changed (e.g. watched further on the iPhone), or an Up Next card did.
-        .onChange(of: TVTopShelfPublisher.signature(app.library)) { _, _ in
-            TVTopShelfPublisher.publish(app.library)
+        .onChange(of: app.library.entries) { _, _ in TVTopShelfPublisher.publish(app) }
+        // Also when only a position changed (e.g. watched further on the iPhone), or an Up Next card did; and into or
+        // out of a Kids profile, or as its ratings come in.
+        .onChange(of: TVTopShelfPublisher.signature(app)) { _, _ in
+            TVTopShelfPublisher.publish(app)
+        }
+        // Into a Kids profile on a tab it doesn't have (IMDb Watchlist, Files, Downloading): Home.
+        .onChange(of: app.isKidsActive, initial: true) { _, kids in
+            if kids, [.imdb, .files, .transfers].contains(router.tab) { router.select(.home) }
         }
         // A show's episode was just watched (here or elsewhere): what comes next, from TMDB, for its Up Next card.
         .task(id: app.library.upNextToFind()) { await app.findUpNext() }
@@ -250,19 +265,25 @@ struct TVRootView: View {
             Tab("My List", systemImage: "plus.circle", value: TVTab.myList) {
                 stack($router.listsPath) { TVMyListView() }
             }
-            Tab("IMDb Watchlist", systemImage: "bookmark", value: TVTab.imdb) {
-                stack($router.listsPath) { TVIMDbWatchlistView() }
+            // A Kids profile has none of these: the IMDb account is the parent's, put.io's folders list files by name,
+            // and the downloads are the account's.
+            if !app.isKidsActive {
+                Tab("IMDb Watchlist", systemImage: "bookmark", value: TVTab.imdb) {
+                    stack($router.listsPath) { TVIMDbWatchlistView() }
+                }
             }
             // Files is put.io's: not listed for someone with only a Jellyfin server (demo mode has a sample put.io).
-            if app.putio != nil {
+            if app.putio != nil, !app.isKidsActive {
                 Tab("Files", systemImage: "folder", value: TVTab.files) {
                     stack($router.listsPath) { TVFilesView(folder: .root) }
                 }
             }
-            // How many are on their way, in the title (tvOS sidebars have no badges).
-            Tab(activeTransfers > 0 ? "Downloading · \(activeTransfers)" : "Downloading", systemImage: "arrow.down.circle",
-                value: TVTab.transfers) {
-                stack($router.listsPath) { TVTransfersView() }
+            if !app.isKidsActive {
+                // How many are on their way, in the title (tvOS sidebars have no badges).
+                Tab(activeTransfers > 0 ? "Downloading · \(activeTransfers)" : "Downloading", systemImage: "arrow.down.circle",
+                    value: TVTab.transfers) {
+                    stack($router.listsPath) { TVTransfersView() }
+                }
             }
         }
     }
@@ -289,6 +310,11 @@ struct TVRootView: View {
 
     private var activeTransfers: Int { app.transfers.tracked.filter { $0.playableFile == nil }.count }
 
+    /// Outside a Kids profile anything plays; inside, only a file whose title is rated for the child's age.
+    private func mayPlay(_ request: TVPlayRequest) -> Bool {
+        !app.isKidsActive || app.kidsAccess(TitleRef(request.entry.match)) == .allowed
+    }
+
     private func stack<Content: View>(_ path: Binding<[TVRoute]>, @ViewBuilder root: () -> Content) -> some View {
         NavigationStack(path: path) {
             // Room for the sidebar's pill at the top left; pages with full-screen art ignore it and run under it.
@@ -305,6 +331,11 @@ struct TVRootView: View {
     @ViewBuilder private func destination(_ route: TVRoute) -> some View {
                 switch route {
                 case let .title(item): TVTitleView(item: item)
+                // A Kids profile never searches releases, sees files by name or searches the catalog to fix a match,
+                // however the page was asked for.
+                case .versions where app.isKidsActive, .organize where app.isKidsActive, .files where app.isKidsActive,
+                     .trash where app.isKidsActive, .fixMatch where app.isKidsActive:
+                    TVKidsUnavailablePage()
                 case let .versions(request):
                     TVVersionsView(request: request)
                         // The next episode's versions (from the player) left without playing one: the episode
@@ -330,7 +361,8 @@ struct TVRootView: View {
 
     /// A transfer finished on put.io: a quiet card in the corner with Play.
     @ViewBuilder private var readyNotice: some View {
-        if let transfer = router.ready, transfer.playableFile != nil {
+        // Not in a Kids profile: the transfer is the account's.
+        if let transfer = router.ready, transfer.playableFile != nil, !app.isKidsActive {
             HStack(spacing: 22) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Ready to watch").font(.system(size: 19, weight: .semibold)).foregroundStyle(TVMetrics.secondaryText)
@@ -354,7 +386,8 @@ struct TVRootView: View {
 
     /// A message (what the folder merge moved): the same quiet card, without a button.
     @ViewBuilder private var messageNotice: some View {
-        if router.ready == nil, let notice = router.notice {
+        // (A Kids profile shows no ready card, so a waiting one doesn't hold this back.)
+        if router.ready == nil || app.isKidsActive, let notice = router.notice {
             Text(notice)
                 .font(.system(size: 24, weight: .semibold))
                 .multilineTextAlignment(.leading)
@@ -384,6 +417,19 @@ struct TVRootView: View {
             return
         }
         switch link {
+        case let .play(fileID) where app.isKidsActive:
+            // A Kids profile plays a link only to a file whose title it may see; one whose rating isn't known yet opens
+            // the title's page (which waits for it), and anything else says it isn't available.
+            let entry = app.library.entries.first { $0.id == fileID }
+            let ref = TitleRef(entry?.match)
+            if let entry, app.kidsAccess(ref) == .allowed {
+                router.play(entry, from: app.library.resumeSeconds(for: entry))
+            } else if let ref, app.kidsAccess(ref) == .checking, let match = entry?.match {
+                router.tab = .home
+                router.homePath = [.title(CatalogItem(tmdbID: ref.tmdbID, mediaType: ref.kind, title: match.title))]
+            } else {
+                withAnimation(.snappy) { router.notice = "Not available in this profile" }
+            }
         case let .play(fileID):
             if let entry = app.library.entries.first(where: { $0.id == fileID }) {
                 router.play(entry, from: app.library.resumeSeconds(for: entry))
@@ -458,7 +504,7 @@ struct TVRootView: View {
         default: break
         }
         await app.library.loadCached()
-        TVTopShelfPublisher.publish(app.library)
+        TVTopShelfPublisher.publish(app)
         Task {
             // The profiles first ("Who's watching?" picks one), then positions saved on other devices since last
             // time, without waiting for a library update.

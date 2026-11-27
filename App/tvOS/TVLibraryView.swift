@@ -13,7 +13,8 @@ struct TVLibraryView: View {
     @State private var notice: String?
 
     var body: some View {
-        let cards = LibraryCard.cards(from: app.library.entries, filter: filter)
+        // A Kids profile: only matched files whose title is rated for the child's age (no unmatched files).
+        let cards = LibraryCard.cards(from: app.kidsVisible(app.library.entries), filter: filter)
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 34) {
                 VStack(alignment: .leading, spacing: 28) {
@@ -24,8 +25,9 @@ struct TVLibraryView: View {
                 .padding(.horizontal, TVMetrics.edge)
                 .focusSection()
 
-                // Only what's still on its way: finished ones are in the library below (and Continue Watching).
-                if app.transfers.tracked.contains(where: { $0.playableFile == nil }) { transfers }
+                // Only what's still on its way: finished ones are in the library below (and Continue Watching). Not in a
+                // Kids profile: downloads are the account's.
+                if !app.isKidsActive, app.transfers.tracked.contains(where: { $0.playableFile == nil }) { transfers }
 
                 VStack(alignment: .leading, spacing: 30) {
                     HStack(spacing: 16) {
@@ -52,13 +54,15 @@ struct TVLibraryView: View {
         .onChange(of: app.library.entries) { _, _ in Task { await loadCare() } }
         // Free space is asked for again after every update, so it never shows an old number.
         .onChange(of: app.library.lastUpdated) { _, _ in Task { await app.storage.refresh() } }
-        .confirmationDialog(cleanTitle, isPresented: $confirmClean, titleVisibility: .visible) {
+        // Deleting from put.io is the parent's: never in a Kids profile, even when asked for before the switch.
+        .confirmationDialog(cleanTitle, isPresented: Binding(get: { confirmClean && !app.isKidsActive }, set: { confirmClean = $0 }),
+                            titleVisibility: .visible) {
             Button("Delete \(cleanable.count) from put.io", role: .destructive) { Task { await delete(cleanable) } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(cleanMessage)
         }
-        .confirmationDialog(doomedTitle, isPresented: Binding(get: { !doomed.isEmpty }, set: { if !$0 { doomed = [] } }),
+        .confirmationDialog(doomedTitle, isPresented: Binding(get: { !doomed.isEmpty && !app.isKidsActive }, set: { if !$0 { doomed = [] } }),
                             titleVisibility: .visible) {
             let entries = doomed
             Button("Delete from put.io", role: .destructive) { Task { await delete(entries) } }
@@ -95,14 +99,15 @@ struct TVLibraryView: View {
             }
             .tvPill()
             .disabled(app.library.isRefreshing)
-            if app.putio != nil {
+            // put.io's folders list files by name: not in a Kids profile.
+            if app.putio != nil, !app.isKidsActive {
                 Button { router.open(.files(.root)) } label: { Label("Files", systemImage: "folder") }
                     .tvPill()
                 Button { router.open(.organize) } label: { Label("Organize", systemImage: "folder.badge.gearshape") }
                     .tvPill()
                     .disabled(app.library.entries.isEmpty)
             }
-            if !cleanable.isEmpty {
+            if !cleanable.isEmpty, !app.isKidsActive {
                 Button { confirmClean = true } label: { Label("Clean Up \(cleanable.count)", systemImage: "trash") }
                     .tvPill()
             }
@@ -177,8 +182,11 @@ struct TVLibraryView: View {
                 }
                 .contextMenu {
                     Button("Play") { router.play(entry, from: resume) }
-                    Button("Fix Match…") { router.open(.fixMatch(.entries([entry]))) }
-                    if entry.isPutio { Button("Delete from put.io", role: .destructive) { doomed = [entry] } }
+                    // Fix Match searches the whole catalog, and deleting is the parent's: neither in a Kids profile.
+                    if !app.isKidsActive {
+                        Button("Fix Match…") { router.open(.fixMatch(.entries([entry]))) }
+                        if entry.isPutio { Button("Delete from put.io", role: .destructive) { doomed = [entry] } }
+                    }
                 }
             }
         case let .show(tmdbID, title, posterPath, episodes):
@@ -187,11 +195,13 @@ struct TVLibraryView: View {
             let watched = !episodes.isEmpty && episodes.allSatisfy(app.library.isWatched)
             TVPosterButton(item: item, badge: "\(episodes.count) ep" + (watched ? " · ✓" : "")) { router.open(item) }
                 .contextMenu {
-                    Button("Fix Match…") { router.open(.fixMatch(.entries(episodes))) }
-                    let putio = episodes.filter(\.isPutio)
-                    if !putio.isEmpty {
-                        Button(putio.count == 1 ? "Delete Episode" : "Delete All \(putio.count) Episodes", role: .destructive) {
-                            doomed = putio
+                    if !app.isKidsActive {
+                        Button("Fix Match…") { router.open(.fixMatch(.entries(episodes))) }
+                        let putio = episodes.filter(\.isPutio)
+                        if !putio.isEmpty {
+                            Button(putio.count == 1 ? "Delete Episode" : "Delete All \(putio.count) Episodes", role: .destructive) {
+                                doomed = putio
+                            }
                         }
                     }
                 }
@@ -207,8 +217,11 @@ struct TVLibraryView: View {
             }
             .buttonStyle(.card)
             .contextMenu {
-                Button("Fix Match…") { router.open(.fixMatch(.entries([entry]))) }
-                if entry.isPutio { Button("Delete from put.io", role: .destructive) { doomed = [entry] } }
+                // (Unmatched files never reach a Kids profile's grid; this is a second check.)
+                if !app.isKidsActive {
+                    Button("Fix Match…") { router.open(.fixMatch(.entries([entry]))) }
+                    if entry.isPutio { Button("Delete from put.io", role: .destructive) { doomed = [entry] } }
+                }
             }
         }
     }
@@ -224,7 +237,7 @@ struct TVLibraryView: View {
     private func delete(_ entries: [LibraryEntry]) async {
         doomed = []
         let entries = entries.filter(\.isPutio)
-        guard !entries.isEmpty else { return }
+        guard !entries.isEmpty, !app.isKidsActive else { return }
         do {
             try await app.library.delete(entries)
             notice = "Deleted \(entries.count) item\(entries.count == 1 ? "" : "s") from put.io."

@@ -97,8 +97,3 @@ struct ChartPoster: View {
             .task(id: entry.id) { await model.item(for: entry) }
     }
 }
-
-extension ChartEntry {
-    /// The title a Kids profile checks the rating of (nil without a TMDB id: hidden there).
-    var titleRef: TitleRef? { tmdbID.map { TitleRef(tmdbID: $0, kind: kind) } }
-}

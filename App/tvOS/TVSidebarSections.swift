@@ -122,7 +122,8 @@ struct TVIMDbWatchlistView: View {
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(TVMetrics.poster.width), spacing: 40), count: 6),
                           alignment: .leading, spacing: 50) {
-                    ForEach(watchlist.items) { item in TVPosterButton(item: item) { router.open(item) } }
+                    // A Kids profile: only titles rated for the child's age.
+                    ForEach(app.kidsVisible(watchlist.items)) { item in TVPosterButton(item: item) { router.open(item) } }
                 }
             }
             .padding(.horizontal, TVMetrics.edge)
@@ -136,7 +137,7 @@ struct TVIMDbWatchlistView: View {
         let watchlist = app.imdbWatchlist
         guard watchlist.isConnected else { return nil }
         if let problem = watchlist.problem { return problem }
-        return watchlist.isLoading && watchlist.items.isEmpty ? "Loading…" : "\(watchlist.items.count) titles"
+        return watchlist.isLoading && watchlist.items.isEmpty ? "Loading…" : "\(app.kidsVisible(watchlist.items).count) titles"
     }
 }
 
@@ -146,8 +147,17 @@ struct TVTransfersView: View {
     @Environment(TVRouter.self) private var router
 
     var body: some View {
+        // The account's downloads: not in a Kids profile (it gets nothing, and the tab isn't in its sidebar).
+        if app.isKidsActive {
+            TVKidsUnavailablePage(pushed: false)
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
         let transfers = app.transfers.tracked
-        ScrollView(.vertical) {
+        return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 34) {
                 TVPageHeader(title: "Downloading to put.io",
                              subtitle: transfers.isEmpty ? "Nothing on its way. Get & Watch on any title sends it here." : "Hold Select to cancel")

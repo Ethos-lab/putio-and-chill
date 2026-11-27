@@ -28,6 +28,7 @@ struct TVSearchView: View {
 private struct TVSearchContent: View {
     @Bindable var model: SearchModel
     let popular: [CatalogItem]
+    @Environment(AppModel.self) private var app
     @Environment(TVRouter.self) private var router
 
     var body: some View {
@@ -41,12 +42,17 @@ private struct TVSearchContent: View {
 
     @ViewBuilder private var suggestions: some View {
         if model.query.isEmpty {
-            ForEach(model.recent.prefix(6), id: \.self) { recent in
-                Label(recent, systemImage: "clock.arrow.circlepath").searchCompletion(recent)
+            // Recent searches are read when Search opens, not when the profile changes, so they can still be the
+            // profile's before: a Kids profile doesn't show them.
+            if !app.isKidsActive {
+                ForEach(model.recent.prefix(6), id: \.self) { recent in
+                    Label(recent, systemImage: "clock.arrow.circlepath").searchCompletion(recent)
+                }
             }
         } else {
-            // Picking one fills in its full title; the grid then leads with it.
-            ForEach(model.suggestions) { item in
+            // Picking one fills in its full title; the grid then leads with it. A Kids profile: only titles rated for
+            // the child's age.
+            ForEach(app.kidsVisible(model.suggestions)) { item in
                 Text(item.title).searchCompletion(item.title)
             }
         }
@@ -56,14 +62,18 @@ private struct TVSearchContent: View {
 
     private var results: some View {
         let searching = !model.query.trimmingCharacters(in: .whitespaces).isEmpty
-        let items = searching ? model.grid : popular
+        // A Kids profile: only titles rated for the child's age.
+        let loaded = searching ? model.grid : popular
+        let items = app.kidsVisible(loaded)
+        let checking = app.isKidsActive && loaded.contains { app.kidsAccess(TitleRef($0)) == .checking }
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 26) {
                 HStack(spacing: 24) {
                     Text(searching ? "Results" : "Popular Searches").font(.system(size: 34, weight: .bold))
-                    if model.isSearching { ProgressView() }
+                    if model.isSearching || (checking && items.isEmpty) { ProgressView() }
                     Spacer()
-                    if let releaseQuery = model.releaseQuery {
+                    // Release search is getting: never in a Kids profile.
+                    if let releaseQuery = model.releaseQuery, !app.isKidsActive {
                         Button {
                             Task { await model.commit() }
                             router.open(.versions(TVVersionsRequest(query: releaseQuery, target: nil, playNow: [])))
@@ -74,8 +84,12 @@ private struct TVSearchContent: View {
                     }
                 }
                 if searching, items.isEmpty, !model.isSearching {
-                    Text("No titles match \u{201C}\(model.query)\u{201D}. Try Search Releases for anything TMDB doesn't know.")
-                        .font(.system(size: 24)).foregroundStyle(TVMetrics.secondaryText)
+                    if !app.isKidsActive {
+                        Text("No titles match \u{201C}\(model.query)\u{201D}. Try Search Releases for anything TMDB doesn't know.")
+                            .font(.system(size: 24)).foregroundStyle(TVMetrics.secondaryText)
+                    } else if !checking {
+                        Text("No titles match.").font(.system(size: 24)).foregroundStyle(TVMetrics.secondaryText)
+                    }
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: TVMetrics.poster.width), spacing: 40, alignment: .leading)],
                           alignment: .leading, spacing: 50) {
@@ -84,6 +98,13 @@ private struct TVSearchContent: View {
                             .onAppear {
                                 if searching, index >= items.count - 6, model.canLoadMore { Task { await model.loadMore() } }
                             }
+                    }
+                    // A Kids profile: a page whose titles are all hidden adds nothing to scroll to, so the grid's end
+                    // asks for the next one (when it's in view, once the loaded titles' ratings are in, and again after
+                    // each page).
+                    if searching, app.isKidsActive, model.canLoadMore, !model.isLoadingMore, !checking {
+                        Color.clear.frame(width: 1, height: 1)
+                            .task(id: model.grid.count) { await model.loadMore() }
                     }
                 }
                 if model.isLoadingMore { ProgressView().frame(maxWidth: .infinity) }

@@ -6,26 +6,31 @@ import TVServices
 /// the top row of the Home Screen) and tells tvOS to refresh it when something changed.
 @MainActor
 enum TVTopShelfPublisher {
-    /// Changes whenever the Top Shelf's Continue Watching would: a card added or gone, or a position moved.
-    static func signature(_ library: LibraryIndex) -> [String] {
-        library.continueWatchingCards.map { card in
+    /// Changes whenever the Top Shelf's Continue Watching would: a card added or gone, or a position moved; also into or
+    /// out of a Kids profile, and (only in one) as its ratings come in. Outside Kids the version stays 0: every title
+    /// page's rating would otherwise publish again for nothing.
+    static func signature(_ app: AppModel) -> [String] {
+        let library = app.library
+        return app.kidsVisible(library.continueWatchingCards).map { card in
             switch card {
             case let .resume(entry): "\(card.id):\(library.resumeSeconds(for: entry))"
             case let .upNext(next): "\(card.id):\(next.label)"
             }
-        }
+        } + ["kids:\(app.isKidsActive):\(app.isKidsActive ? app.certifications.version : 0)"]
     }
 
-    /// `force` asks tvOS to reload the Top Shelf even when nothing changed (on leaving the app).
-    static func publish(_ library: LibraryIndex, force: Bool = false) {
-        let resumable = library.continueWatchingCards.prefix(10).map { card in
+    /// `force` asks tvOS to reload the Top Shelf even when nothing changed (on leaving the app). A Kids profile: only
+    /// titles whose rating is known and fits the child's age (no unmatched files); the rest come in as ratings do.
+    static func publish(_ app: AppModel, force: Bool = false) {
+        let library = app.library
+        let resumable = app.kidsVisible(library.continueWatchingCards).prefix(10).map { card in
             switch card {
             case let .resume(entry): item(entry, resume: true)
             case let .upNext(next): item(next)
             }
         }
         var seen: Set<Int> = []
-        let recent = library.recentlyAdded.filter { entry in
+        let recent = app.kidsVisible(library.recentlyAdded).filter { entry in
             guard let match = entry.match else { return false }
             return seen.insert(match.tmdbID).inserted
         }.prefix(10).map { item($0, resume: false) }

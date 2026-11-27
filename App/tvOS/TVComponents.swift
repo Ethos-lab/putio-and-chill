@@ -150,11 +150,14 @@ struct TVActionLabelStyle: LabelStyle {
 
 // MARK: Text lines
 
-/// "Movie · Science Fiction · 2024 · 2 hr 47 min" in quiet gray.
+/// "Movie · Science Fiction · 2024 · 2 hr 47 min" in quiet gray. On a title page (`showsAgeRating`) the age rating
+/// comes first as an outlined badge ("PG-13"); nothing when there's none, and never on Home's featured title.
 struct TVMetaLine: View {
     let item: CatalogItem
     var detail: TitleDetail?
     var extra: [String] = []
+    var ageRating: AgeRating?
+    var showsAgeRating = false
 
     var body: some View {
         let kind = item.mediaType == .tv ? "Series" : "Movie"
@@ -163,9 +166,12 @@ struct TVMetaLine: View {
         let runtime = detail?.runtimeMinutes.flatMap { minutes in
             minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min"
         }
-        Text(([kind, genre, year, runtime] + extra.map(Optional.some)).compactMap { $0 }.joined(separator: " · "))
-            .font(.system(size: 24, weight: .medium))
-            .foregroundStyle(TVMetrics.secondaryText)
+        HStack(spacing: 14) {
+            if showsAgeRating, let ageRating { AgeBadge(rating: ageRating, style: .caption) }
+            Text(([kind, genre, year, runtime] + extra.map(Optional.some)).compactMap { $0 }.joined(separator: " · "))
+        }
+        .font(.system(size: 24, weight: .medium))
+        .foregroundStyle(TVMetrics.secondaryText)
     }
 }
 
@@ -325,14 +331,18 @@ struct TVShelf<Content: View>: View {
     }
 }
 
-/// Catalog row of posters.
+/// Catalog row of posters. A Kids profile: only titles rated for the child's age, and no row at all when none is.
 struct TVCatalogShelf: View {
     let row: CatalogRow
+    @Environment(AppModel.self) private var app
     @Environment(TVRouter.self) private var router
 
     var body: some View {
-        TVShelf(title: row.title) {
-            ForEach(row.items) { item in TVPosterButton(item: item) { router.open(item) } }
+        let items = app.kidsVisible(row.items)
+        if !items.isEmpty {
+            TVShelf(title: row.title) {
+                ForEach(items) { item in TVPosterButton(item: item) { router.open(item) } }
+            }
         }
     }
 }
@@ -345,22 +355,26 @@ struct TVEntryShelf: View {
     @Environment(TVRouter.self) private var router
 
     var body: some View {
-        TVShelf(title: title) {
-            ForEach(entries) { entry in
-                let resume = app.library.startSeconds(for: entry)
-                TVWideCard(title: entry.match?.title ?? entry.displayTitle,
-                           subtitle: Self.caption(entry, resume: resume, left: app.library.remainingSeconds(for: entry)),
-                           imagePath: entry.match?.backdropPath ?? entry.match?.posterPath,
-                           progress: app.library.watchedFraction(for: entry),
-                           details: entry.titleItem.map { item in
-                               (item.mediaType == .tv ? "Go to Show" : "Go to Movie", { router.showTitle(item) })
-                           }) {
-                    router.play(entry, from: resume)
+        // A Kids profile: only matched files whose title is rated for the child's age; no row when none is.
+        let shown = app.kidsVisible(entries)
+        if !shown.isEmpty {
+            TVShelf(title: title) {
+                ForEach(shown) { entry in
+                    let resume = app.library.startSeconds(for: entry)
+                    TVWideCard(title: entry.match?.title ?? entry.displayTitle,
+                               subtitle: Self.caption(entry, resume: resume, left: app.library.remainingSeconds(for: entry)),
+                               imagePath: entry.match?.backdropPath ?? entry.match?.posterPath,
+                               progress: app.library.watchedFraction(for: entry),
+                               details: entry.titleItem.map { item in
+                                   (item.mediaType == .tv ? "Go to Show" : "Go to Movie", { router.showTitle(item) })
+                               }) {
+                        router.play(entry, from: resume)
+                    }
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("shelf.\(title)")
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("shelf.\(title)")
     }
 
     static func caption(_ entry: LibraryEntry, resume: Int, left: Int? = nil) -> String? {
@@ -384,6 +398,14 @@ struct TVContinueWatchingShelf: View {
     @Environment(TVRouter.self) private var router
 
     var body: some View {
+        // A Kids profile: only videos and Up Next cards of titles rated for the child's age; no row when none is.
+        let shown = app.kidsVisible(cards)
+        if !shown.isEmpty {
+            shelf(shown)
+        }
+    }
+
+    private func shelf(_ cards: [WatchingCard]) -> some View {
         TVShelf(title: "Continue Watching") {
             ForEach(cards) { card in
                 switch card {
@@ -446,6 +468,26 @@ struct TVCastCircle: View {
             .frame(width: 200)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Not available in this profile" as a TV page, with something to select (the remote needs somewhere to go): Back on
+/// a pushed page, Home on a tab's first page.
+struct TVKidsUnavailablePage: View {
+    var pushed = true
+    @Environment(TVRouter.self) private var router
+
+    var body: some View {
+        VStack(spacing: 40) {
+            KidsUnavailableView().fixedSize(horizontal: false, vertical: true)
+            if pushed {
+                Button { router.goBack() } label: { Label("Back", systemImage: "chevron.left") }.tvPill()
+            } else {
+                Button { router.select(.home) } label: { Label("Find Something to Watch", systemImage: "house") }.tvPill()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .tvPageBackground()
     }
 }
 

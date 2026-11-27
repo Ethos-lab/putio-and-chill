@@ -11,7 +11,8 @@ struct TVMDBChartShelf: View {
     @Environment(TVRouter.self) private var router
 
     var body: some View {
-        let titles = app.lists.titles(chart, kind)
+        // A Kids profile: only titles rated for the child's age (before the 20), and no shelf when none is.
+        let titles = app.kidsVisible(app.lists.titles(chart, kind), ref: { TitleRef($0.catalogItem) })
         if !titles.isEmpty {
             TVShelf(title: chart.title, trailing: AnyView(Text(chart.credit).font(.system(size: 20)).foregroundStyle(TVMetrics.secondaryText))) {
                 ForEach(titles.prefix(20)) { title in
@@ -160,7 +161,7 @@ struct TVMDBChartView: View {
     var body: some View {
         let titles = app.lists.titles(chart, kind)
         TVPosterGridPage(title: chart.title, subtitle: "\(kind == .tv ? "Shows" : "Movies") · \(chart.credit)", titles: titles,
-                         ranked: true, isLoading: titles.isEmpty, failed: false, loadMore: nil)
+                         ranked: true, isLoading: titles.isEmpty, failed: false, loadMore: nil, complete: !titles.isEmpty)
             .task { await app.lists.loadChart(chart, kind: kind) }
     }
 }
@@ -173,15 +174,26 @@ struct TVMDBListView: View {
 
     var body: some View {
         let owner = list.owner.isEmpty ? nil : "by \(list.owner)"
-        TVPosterGridPage(title: list.name, subtitle: ([owner, "\(list.count) titles", "From MDBList"].compactMap { $0 }).joined(separator: " · "),
-                         titles: model?.titles ?? [], ranked: false, isLoading: model?.isLoading ?? true, failed: model?.failed ?? false,
-                         loadMore: model?.hasMore == true ? { Task { await model?.loadMore() } } : nil)
+        let titles = model?.titles ?? []
+        let complete = model.map { !$0.isLoading && !$0.hasMore } ?? false
+        TVPosterGridPage(title: list.name, subtitle: ([owner, count(titles, complete: complete), "From MDBList"].compactMap { $0 }).joined(separator: " · "),
+                         titles: titles, ranked: false, isLoading: model?.isLoading ?? true, failed: model?.failed ?? false,
+                         loadMore: model?.hasMore == true ? { Task { await model?.loadMore() } } : nil, complete: complete)
             .task {
                 guard model == nil else { return }
                 let loaded = MDBListModel(list: list, lists: app.lists)
                 model = loaded
                 await loaded.loadMore()
             }
+    }
+
+    /// "N titles". A Kids profile counts only the titles it shows, once the whole list is in and every rating is known
+    /// (no count before that).
+    private func count(_ titles: [MDBListTitle], complete: Bool) -> String? {
+        guard app.isKidsActive else { return "\(list.count) titles" }
+        let ref = { (title: MDBListTitle) in TitleRef(title.catalogItem) }
+        guard complete, !titles.contains(where: { app.kidsAccess(ref($0)) == .checking }) else { return nil }
+        return "\(app.kidsVisible(titles, ref: ref).count) titles"
     }
 }
 
@@ -193,26 +205,39 @@ private struct TVPosterGridPage: View {
     let isLoading: Bool
     let failed: Bool
     let loadMore: (() -> Void)?
+    /// Every title is loaded (no more pages).
+    var complete = false
+    @Environment(AppModel.self) private var app
     @Environment(TVRouter.self) private var router
 
     var body: some View {
+        // A Kids profile: only titles rated for the child's age.
+        let shown = app.kidsVisible(titles, ref: { TitleRef($0.catalogItem) })
+        let checking = app.isKidsActive && titles.contains { app.kidsAccess(TitleRef($0.catalogItem)) == .checking }
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 30) {
                 TVPageHeader(title: title, subtitle: subtitle)
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(TVMetrics.poster.width), spacing: 40), count: 6), spacing: 50) {
-                    ForEach(titles) { title in
+                    ForEach(shown) { title in
                         TVPosterButton(item: title.catalogItem,
                                        badge: ranked ? [title.rank.map { "#\($0)" }, TVMDBRankChange.text(title.rankChange)].compactMap { $0 }.joined(separator: "  ") : nil) {
                             router.open(title.catalogItem)
                         }
-                        .onAppear { if title.id == titles.last?.id { loadMore?() } }
+                        .onAppear { if title.id == shown.last?.id { loadMore?() } }
+                    }
+                    // A Kids profile: a page whose titles are all hidden adds nothing to scroll to, so the grid's end
+                    // asks for the next one (when it's in view, once the loaded titles' ratings are in, and again after
+                    // each page).
+                    if app.isKidsActive, let loadMore, !isLoading, !failed, !checking {
+                        Color.clear.frame(width: 1, height: 1)
+                            .task(id: titles.count) { loadMore() }
                     }
                 }
-                if isLoading {
+                if isLoading || (shown.isEmpty && checking) {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 30)
                 } else if failed {
                     Button("Couldn't load more. Try Again") { loadMore?() }.tvPill()
-                } else if titles.isEmpty {
+                } else if shown.isEmpty, complete || !app.isKidsActive {
                     Text("Nothing in this list yet.").foregroundStyle(TVMetrics.secondaryText)
                 }
             }

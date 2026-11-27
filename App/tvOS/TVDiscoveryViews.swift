@@ -37,15 +37,18 @@ struct TVPersonView: View {
                     .padding(.horizontal, TVMetrics.edge)
                     .padding(.top, 40)
 
-                    if !person.knownFor.isEmpty {
+                    // A Kids profile: only titles rated for the child's age, and no shelf when none is.
+                    let knownFor = app.kidsVisible(person.knownFor)
+                    if !knownFor.isEmpty {
                         TVShelf(title: "Known For") {
-                            ForEach(person.knownFor) { item in
+                            ForEach(knownFor) { item in
                                 TVPosterButton(item: item) { router.open(item) }.focused($focusedItem, equals: item.id)
                             }
                         }
                     }
-                    let movies = person.credits.filter { $0.mediaType == .movie }
-                    let shows = person.credits.filter { $0.mediaType == .tv }
+                    let credits = app.kidsVisible(person.credits)
+                    let movies = credits.filter { $0.mediaType == .movie }
+                    let shows = credits.filter { $0.mediaType == .tv }
                     if !movies.isEmpty {
                         TVShelf(title: "Movies", trailing: AnyView(count(movies.count))) {
                             ForEach(movies) { item in
@@ -82,8 +85,8 @@ struct TVPersonView: View {
 
     private var firstTitle: String? {
         guard let person else { return nil }
-        if let first = person.knownFor.first { return first.id }
-        return person.credits.first { $0.mediaType == .movie }.map { "movies-" + $0.id }
+        if let first = app.kidsVisible(person.knownFor).first { return first.id }
+        return app.kidsVisible(person.credits).first { $0.mediaType == .movie }.map { "movies-" + $0.id }
     }
 
     private func details(_ person: PersonDetail) -> String {
@@ -106,14 +109,16 @@ struct TVCollectionView: View {
 
     var body: some View {
         ZStack {
-            TVBackdrop(path: collection?.backdropPath, seed: collection?.name ?? "collection")
+            TVBackdrop(path: collection.flatMap(art), seed: collection?.name ?? "collection")
             ScrollView(.vertical) {
                 if let collection {
+                    // A Kids profile: only the parts rated for the child's age, numbered as shown.
+                    let parts = app.kidsVisible(collection.parts)
                     VStack(alignment: .leading, spacing: 20) {
                         Spacer(minLength: 0)
                         Text(collection.name).font(.system(size: 76, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6)
                         Text(meta(collection)).font(.system(size: 24, weight: .medium)).foregroundStyle(TVMetrics.secondaryText)
-                        if !collection.overview.isEmpty {
+                        if showsOwn(collection), !collection.overview.isEmpty {
                             Text(collection.overview).font(.system(size: 26)).foregroundStyle(.white.opacity(0.86)).lineLimit(3)
                                 .frame(maxWidth: 1000, alignment: .leading)
                         }
@@ -123,17 +128,19 @@ struct TVCollectionView: View {
                     .containerRelativeFrame(.vertical, alignment: .bottomLeading) { height, _ in height * 0.52 }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    TVShelf(title: "In Order") {
-                        ForEach(Array(collection.parts.enumerated()), id: \.element.id) { index, item in
-                            VStack(alignment: .leading, spacing: 12) {
-                                TVPosterButton(item: item) { router.open(item) }
-                                Text("\(index + 1). \(item.title)").font(.system(size: 21, weight: .semibold)).lineLimit(1)
-                                if let year = item.year { Text(String(year)).font(.system(size: 19)).foregroundStyle(TVMetrics.secondaryText) }
+                    if !parts.isEmpty {
+                        TVShelf(title: "In Order") {
+                            ForEach(Array(parts.enumerated()), id: \.element.id) { index, item in
+                                VStack(alignment: .leading, spacing: 12) {
+                                    TVPosterButton(item: item) { router.open(item) }
+                                    Text("\(index + 1). \(item.title)").font(.system(size: 21, weight: .semibold)).lineLimit(1)
+                                    if let year = item.year { Text(String(year)).font(.system(size: 19)).foregroundStyle(TVMetrics.secondaryText) }
+                                }
+                                .frame(width: TVMetrics.poster.width, alignment: .leading)
                             }
-                            .frame(width: TVMetrics.poster.width, alignment: .leading)
                         }
+                        .padding(.bottom, 60)
                     }
-                    .padding(.bottom, 60)
                 } else if failed {
                     Text("Couldn't load this collection.").padding(TVMetrics.edge)
                 } else {
@@ -149,11 +156,22 @@ struct TVCollectionView: View {
     }
 
     private func meta(_ collection: CollectionDetail) -> String {
-        let years = collection.parts.compactMap(\.year)
+        let parts = app.kidsVisible(collection.parts)
+        let years = parts.compactMap(\.year)
         let span = years.min().map { first in years.max().map { $0 == first ? "\(first)" : "\(first)–\($0)" } ?? "\(first)" }
-        let owned = collection.parts.filter { !app.library.matching(tmdbID: $0.tmdbID).isEmpty }.count
-        return ["Collection", "\(collection.parts.count) movies", span, owned > 0 ? "\(owned) in your library" : nil]
+        let owned = parts.filter { !app.library.matching(tmdbID: $0.tmdbID).isEmpty }.count
+        return ["Collection", "\(parts.count) movies", span, owned > 0 ? "\(owned) in your library" : nil]
             .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// The collection's own backdrop and overview speak for every part: a Kids profile shows them only when every part
+    /// is allowed. Otherwise the backdrop is the first allowed part's, and there's no overview.
+    private func showsOwn(_ collection: CollectionDetail) -> Bool {
+        app.kidsVisible(collection.parts).count == collection.parts.count
+    }
+
+    private func art(_ collection: CollectionDetail) -> String? {
+        showsOwn(collection) ? collection.backdropPath : app.kidsVisible(collection.parts).first?.backdropPath
     }
 }
 
@@ -172,7 +190,7 @@ struct TVSurpriseView: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 36) {
                 ZStack(alignment: .top) {
-                    if let pick = model?.pick {
+                    if let pick = shownPick {
                         TVFeatured(item: pick).id(pick.id)
                     } else {
                         Color.clear.containerRelativeFrame(.vertical) { height, _ in height * 0.84 }
@@ -187,7 +205,7 @@ struct TVSurpriseView: View {
                     }
                     controls
                 }
-                if let alternatives = model?.alternatives, !alternatives.isEmpty {
+                if let alternatives = model.map({ app.kidsVisible($0.alternatives) }), !alternatives.isEmpty {
                     TVShelf(title: "Not feeling it?") {
                         ForEach(alternatives) { item in
                             TVWideCard(title: item.title, subtitle: item.year.map(String.init), imagePath: item.backdropPath) {
@@ -205,7 +223,9 @@ struct TVSurpriseView: View {
         .task {
             guard model == nil, let catalog = app.catalog else { return }
             let app = app
-            let surprise = SurpriseModel(catalog: catalog, mode: mode, watched: { app.watchedTitles() })
+            // A Kids profile: picks only from titles rated for the child's age (waiting for their ratings).
+            let surprise = SurpriseModel(catalog: catalog, mode: mode, watched: { app.watchedTitles() },
+                                         admit: { await app.kidsAllowed($0) })
             model = surprise
             await surprise.roll(kind: kind, mood: mood)
             // Opened before the IMDb history was read: once it's in, again.
@@ -219,6 +239,25 @@ struct TVSurpriseView: View {
             }
             if !app.watchedTitles().isEmpty { await surprise.roll(kind: kind, mood: mood) }
         }
+        // A roll that started before the profile changed may land after it.
+        .task(id: model?.pick?.id) { recheck() }
+        // The profile went into or out of Kids (or to another child) while open, or a rating changed: what's shown is
+        // checked again, and rolled again when the pick or an alternative isn't allowed now.
+        .onChange(of: app.kidsAge()) { recheck() }
+        .onChange(of: app.certifications.version) { recheck() }
+    }
+
+    /// The pick, when the profile may see it (a Kids profile that changed while open: nothing until `recheck` rolls).
+    private var shownPick: CatalogItem? {
+        model?.pick.flatMap { app.kidsAllows($0) ? $0 : nil }
+    }
+
+    private func recheck() {
+        guard let model else { return }
+        let shown = (model.pick.map { [$0] } ?? []) + model.alternatives
+        guard app.kidsVisible(shown).count != shown.count else { return }
+        // Rolled even while a roll is under way: that one admitted with the profile before.
+        Task { await model.roll(kind: kind, mood: mood) }
     }
 
     private var emptyText: String {
@@ -246,7 +285,7 @@ struct TVSurpriseView: View {
                         .tvChip(selected: mood == option)
                 }
             }
-            if let pick = model?.pick, let note = model?.note(for: pick) {
+            if let pick = shownPick, let note = model?.note(for: pick) {
                 Label(note, systemImage: "clock.arrow.circlepath").font(.system(size: 26, weight: .semibold))
             }
         }
@@ -280,13 +319,16 @@ struct TVChartView: View {
 
     var body: some View {
         let model = models[kind]
-        let backdrop = focused.flatMap { model?.items[$0] }?.backdropPath ?? model?.entries.first.flatMap { model?.items[$0.id] }?.backdropPath
+        // A Kids profile: only titles rated for the child's age (by the entry's own TMDB id).
+        let entries = app.kidsVisible(model?.entries ?? [], ref: \.titleRef)
+        let backdrop = focused.flatMap { id in entries.contains { $0.id == id } ? model?.items[id] : nil }?.backdropPath
+            ?? entries.first.flatMap { model?.items[$0.id] }?.backdropPath
         ZStack {
             TVBackdrop(path: backdrop, seed: "top250").animation(.easeInOut(duration: 0.4), value: backdrop)
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 26) {
-                        TVPageHeader(title: "IMDb Top 250", subtitle: model.map { "\($0.entries.count) titles, ranked by IMDb users · Lists from Trakt" })
+                        TVPageHeader(title: "IMDb Top 250", subtitle: model.map { _ in "\(entries.count) titles, ranked by IMDb users · Lists from Trakt" })
                         HStack(spacing: 16) {
                             Button("Movies") { kind = .movie }.tvChip(selected: kind == .movie)
                             Button("TV Shows") { kind = .tv }.tvChip(selected: kind == .tv)
@@ -298,9 +340,13 @@ struct TVChartView: View {
                     if !app.hasCharts {
                         Text("Top 250 needs a Trakt client ID in Config/Secrets.xcconfig.").foregroundStyle(TVMetrics.secondaryText)
                     } else if let model {
-                        if model.isLoading, model.entries.isEmpty { ProgressView().padding(.top, 40) }
+                        // Also while a Kids profile waits for the ratings of every title so far.
+                        if (model.isLoading && model.entries.isEmpty)
+                            || (entries.isEmpty && model.entries.contains { app.kidsAccess($0.titleRef) == .checking }) {
+                            ProgressView().padding(.top, 40)
+                        }
                         if model.error != nil { Text("Couldn't load the chart.").foregroundStyle(TVMetrics.secondaryText) }
-                        ForEach(model.entries) { entry in row(entry, model: model) }
+                        ForEach(entries) { entry in row(entry, model: model) }
                     }
                 }
                 .padding(TVMetrics.edge)
@@ -313,7 +359,7 @@ struct TVChartView: View {
             let model = models[kind] ?? ChartModel(chart: kind == .tv ? .top250TV : .top250Movies, app: app, catalog: catalog)
             models[kind] = model
             await model.load()
-            if let first = model.entries.first { await model.item(for: first) }
+            if let first = app.kidsVisible(model.entries, ref: \.titleRef).first { await model.item(for: first) }
         }
     }
 

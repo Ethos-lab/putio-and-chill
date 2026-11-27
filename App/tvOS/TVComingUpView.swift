@@ -43,10 +43,12 @@ struct TVComingUpView: View {
         }
     }
 
+    /// A Kids profile sees only titles rated for the child's age, in each shelf (and no shelf left empty).
     @ViewBuilder private func movies(_ model: ComingUpModel) -> some View {
-        if !model.boxOffice.isEmpty {
+        let boxOffice = app.kidsVisible(model.boxOffice, ref: { TitleRef($0.item) })
+        if !boxOffice.isEmpty {
             TVShelf(title: "Box Office This Weekend") {
-                ForEach(model.boxOffice) { entry in
+                ForEach(boxOffice) { entry in
                     VStack(alignment: .leading, spacing: 10) {
                         TVPosterButton(item: entry.item, badge: "#\(entry.entry.rank)") { router.open(entry.item) }
                         Text(entry.item.title).font(.system(size: 21, weight: .semibold)).lineLimit(1)
@@ -58,14 +60,19 @@ struct TVComingUpView: View {
                 }
             }
         }
+        // (TVCatalogShelf filters its own.)
         if !model.inCinemas.isEmpty {
             TVCatalogShelf(row: CatalogRow(id: "cinemas", title: "In Cinemas Now", items: model.inCinemas))
         }
-        if !model.comingSoon.isEmpty { datedShelf("Coming Soon to Cinemas", model.comingSoon) }
+        let comingSoon = app.kidsVisible(model.comingSoon, ref: { TitleRef($0.item) })
+        if !comingSoon.isEmpty { datedShelf("Coming Soon to Cinemas", comingSoon) }
     }
 
     @ViewBuilder private func shows(_ model: ComingUpModel) -> some View {
-        let episodes = model.yourEpisodes.flatMap { day in day.episodes.map { (day.label, $0) } }
+        // Each day's episodes of shows the profile may see.
+        let episodes = model.yourEpisodes.flatMap { day in
+            app.kidsVisible(day.episodes, ref: { TitleRef($0.show) }).map { (day.label, $0) }
+        }
         if episodes.isEmpty, !model.isLoading {
             Text("Nothing scheduled in the next 30 days for shows in your library or My List.")
                 .font(.system(size: 24)).foregroundStyle(TVMetrics.secondaryText).padding(.horizontal, TVMetrics.edge)
@@ -80,7 +87,8 @@ struct TVComingUpView: View {
                 }
             }
         }
-        if !model.premieringSoon.isEmpty { datedShelf("Premiering Soon", model.premieringSoon) }
+        let premiering = app.kidsVisible(model.premieringSoon, ref: { TitleRef($0.item) })
+        if !premiering.isEmpty { datedShelf("Premiering Soon", premiering) }
         if !model.returning.isEmpty {
             TVCatalogShelf(row: CatalogRow(id: "returning", title: "Returning This Week", items: model.returning))
         }

@@ -127,3 +127,9 @@ extension WatchingCard {
         }
     }
 }
+
+extension ChartEntry {
+    /// The title a Kids profile checks the rating of (nil without a TMDB id: hidden there). The entry's own id, so a
+    /// hidden entry never has to load its poster first.
+    public var titleRef: TitleRef? { tmdbID.map { TitleRef(tmdbID: $0, kind: kind) } }
+}

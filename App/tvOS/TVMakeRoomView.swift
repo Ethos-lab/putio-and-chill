@@ -118,7 +118,8 @@ struct TVMakeRoomView: View {
 extension View {
     /// Shows the make-room page the app asked for (Get & Watch, a retry), and its result in the corner.
     func tvMakeRoomCover(_ app: AppModel, router: TVRouter) -> some View {
-        fullScreenCover(item: Binding(get: { app.transfers.room.offer }, set: { app.transfers.room.offer = $0 })) { offer in
+        // Never over a Kids profile: it lists the account's files, and Kids gets nothing.
+        fullScreenCover(item: Binding(get: { app.isKidsActive ? nil : app.transfers.room.offer }, set: { app.transfers.room.offer = $0 })) { offer in
             TVMakeRoomView(offer: offer) { message in
                 if let message { router.notice = message }
             }

@@ -12,13 +12,15 @@ struct TVHomeView: View {
     var body: some View {
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 36) {
-                if let hero = model?.hero, !hero.isEmpty {
+                // A Kids profile: every row below shows only titles rated for the child's age, and hides when none is.
+                let hero = app.kidsVisible(model?.hero ?? [])
+                if !hero.isEmpty {
                     TVHeroCarousel(items: hero)
                 }
                 if LibraryLoadingRow.isShowing(app.library) {
                     LibraryLoadingRow(title: "Your library", cardSize: TVMetrics.wide, gutter: TVMetrics.edge,
                                       titleFont: .system(size: 30, weight: .semibold))
-                } else if !app.library.continueWatchingCards.isEmpty {
+                } else if !app.kidsVisible(app.library.continueWatchingCards).isEmpty {
                     TVContinueWatchingShelf(cards: app.library.continueWatchingCards)
                 }
                 TVShelf(title: "Can't decide?") {
@@ -27,9 +29,10 @@ struct TVHomeView: View {
                         router.open(.blast)
                     }
                 }
-                if !app.myList.items.isEmpty {
-                    TVShelf(title: "My List", trailing: AnyView(Text("\(app.myList.items.count) saved").font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText))) {
-                        ForEach(app.myList.items.map(\.catalogItem)) { item in TVPosterButton(item: item) { router.open(item) } }
+                let saved = app.kidsVisible(app.myList.items.map(\.catalogItem))
+                if !saved.isEmpty {
+                    TVShelf(title: "My List", trailing: AnyView(Text("\(saved.count) saved").font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText))) {
+                        ForEach(saved) { item in TVPosterButton(item: item) { router.open(item) } }
                         Button { router.open(.myList) } label: {
                             VStack(spacing: 14) {
                                 Image(systemName: "square.grid.2x2").font(.system(size: 44, weight: .light))
@@ -41,9 +44,10 @@ struct TVHomeView: View {
                         .buttonStyle(.card)
                     }
                 }
-                if let hero = model?.hero, hero.count > 1 {
+                let trending = app.kidsVisible(Array((model?.hero ?? []).dropFirst()))
+                if !trending.isEmpty {
                     TVShelf(title: "Trending") {
-                        ForEach(hero.dropFirst()) { item in
+                        ForEach(trending) { item in
                             TVWideCard(title: item.title, subtitle: item.year.map(String.init), imagePath: item.backdropPath) { router.open(item) }
                         }
                     }
@@ -51,9 +55,11 @@ struct TVHomeView: View {
                 if !app.library.recentlyAdded.isEmpty {
                     TVEntryShelf(title: "Recently Added to Your Library", entries: app.library.recentlyAdded)
                 }
-                if !app.imdbWatchlist.items.isEmpty {
+                // Filtered before the 40, so the 40 are ones the profile may see.
+                let watchlist = app.kidsVisible(app.imdbWatchlist.items)
+                if !watchlist.isEmpty {
                     TVShelf(title: "IMDb Watchlist") {
-                        ForEach(Array(app.imdbWatchlist.items.prefix(40))) { item in TVPosterButton(item: item) { router.open(item) } }
+                        ForEach(Array(watchlist.prefix(40))) { item in TVPosterButton(item: item) { router.open(item) } }
                     }
                 }
                 ForEach(model?.rows ?? []) { TVCatalogShelf(row: $0) }
@@ -135,7 +141,8 @@ struct TVBrowseView: View {
     @State private var model: BrowseModel?
 
     var body: some View {
-        let featured = model?.featured ?? []
+        // A Kids profile: only titles rated for the child's age (the shelves below filter their own).
+        let featured = app.kidsVisible(model?.featured ?? [])
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 30) {
                 if featured.isEmpty {
@@ -190,13 +197,15 @@ struct TVMyListView: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 30) {
                 Text("My List").font(.system(size: 64, weight: .bold))
-                if app.myList.items.isEmpty {
+                // A Kids profile: only titles rated for the child's age.
+                let saved = app.kidsVisible(app.myList.items.map(\.catalogItem))
+                if saved.isEmpty {
                     Text("Nothing saved yet. Choose ＋ on any movie or show.").foregroundStyle(TVMetrics.secondaryText)
                     // Something to select on an empty page (otherwise the remote has nowhere to go).
                     Button { router.select(.home) } label: { Label("Find Something to Watch", systemImage: "house") }.tvPill()
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(TVMetrics.poster.width), spacing: 40), count: 6), spacing: 50) {
-                    ForEach(app.myList.items.map(\.catalogItem)) { item in TVPosterButton(item: item) { router.open(item) } }
+                    ForEach(saved) { item in TVPosterButton(item: item) { router.open(item) } }
                 }
             }
             .padding(TVMetrics.edge)
@@ -216,18 +225,22 @@ struct TVHeroCarousel: View {
     private static let wrapStop = -1
 
     var body: some View {
-        if items.indices.contains(index) {
-            // Same view for every slide (no .id), so focus stays on the dots while you swipe.
-            TVFeatured(item: items[index], footer: AnyView(pager))
-                .onPreferenceChange(TVFocusInsideKey.self) { focusInside = $0 }
-                .task(id: items.map(\.id)) {
-                    while !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(9))
-                        guard !Task.isCancelled, items.count > 1, !focusInside, focusedDot == nil else { continue }
-                        withAnimation(.easeInOut(duration: 0.7)) { index = (index + 1) % items.count }
+        Group {
+            if items.indices.contains(index) {
+                // Same view for every slide (no .id), so focus stays on the dots while you swipe.
+                TVFeatured(item: items[index], footer: AnyView(pager))
+                    .onPreferenceChange(TVFocusInsideKey.self) { focusInside = $0 }
+                    .task(id: items.map(\.id)) {
+                        while !Task.isCancelled {
+                            try? await Task.sleep(for: .seconds(9))
+                            guard !Task.isCancelled, items.count > 1, !focusInside, focusedDot == nil else { continue }
+                            withAnimation(.easeInOut(duration: 0.7)) { index = (index + 1) % items.count }
+                        }
                     }
-                }
+            }
         }
+        // Fewer slides than before (a Kids profile came in): back to the first rather than none.
+        .onChange(of: items.count) { _, count in if index >= count { index = 0 } }
     }
 
     /// Every dot takes focus, so left and right are ordinary moves from dot to dot (each shows its slide). With a

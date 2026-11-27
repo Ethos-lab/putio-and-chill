@@ -11,6 +11,19 @@ struct TVTitleView: View {
     @State private var model: TitleModel?
 
     var body: some View {
+        // A Kids profile opens the page only once the title's rating is known and fits the child's age (an episode
+        // goes by its show's). Nothing of the title shows before that: no artwork, no name.
+        switch app.kidsAccess(TitleRef(item)) {
+        case .hidden:
+            TVKidsUnavailablePage().toolbar(.hidden, for: .tabBar)
+        case .checking:
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).tvPageBackground().toolbar(.hidden, for: .tabBar)
+        case .allowed:
+            page
+        }
+    }
+
+    private var page: some View {
         ZStack {
             TVBackdrop(path: model?.detail?.item.backdropPath ?? item.backdropPath ?? item.posterPath, seed: item.title)
             ScrollView(.vertical) {
@@ -22,7 +35,7 @@ struct TVTitleView: View {
                     VStack(alignment: .leading, spacing: 30) {
                         if item.mediaType == .tv, let model { TVEpisodes(model: model, item: item) }
                         castAndCrew
-                        if let recommendations = model?.detail?.recommendations, !recommendations.isEmpty {
+                        if case let recommendations = app.kidsVisible(model?.detail?.recommendations ?? []), !recommendations.isEmpty {
                             TVCatalogShelf(row: CatalogRow(id: "more", title: "More Like This", items: recommendations))
                         }
                     }
@@ -48,6 +61,8 @@ struct TVTitleView: View {
                                    episodeRatings: { [app] imdbID, season in await app.episodeRatings(seriesIMDbID: imdbID, season: season) })
             model = title
             await title.load()
+            // What the page learned of the rating keeps the Kids gate up to date.
+            if let detail = title.detail, let ref = TitleRef(item) { app.certifications.note(detail.ageRating, for: ref) }
         }
     }
 
@@ -65,7 +80,7 @@ struct TVTitleView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 22) {
             TVTitleArt(item: item, logoPath: model?.detail?.logoPath)
-            TVMetaLine(item: item, detail: model?.detail, extra: metaExtras)
+            TVMetaLine(item: item, detail: model?.detail, extra: metaExtras, ageRating: model?.detail?.ageRating, showsAgeRating: true)
             TVRatingsLine(ratings: model?.ratings, tmdb: model?.detail?.item.voteAverage ?? item.voteAverage)
             let overview = model?.detail?.item.overview.isEmpty == false ? model!.detail!.item.overview : item.overview
             if !overview.isEmpty {
@@ -251,14 +266,22 @@ struct TVTitleActions: View {
             }
         case let .downloading(transfer):
             TVTransferStatus(transfer: transfer)
-            Button("Cancel") { Task { try? await app.transfers.cancel(transfer.id) } }.tvPill()
+            // Downloads are the account's: a Kids profile doesn't cancel them.
+            if !app.isKidsActive {
+                Button("Cancel") { Task { try? await app.transfers.cancel(transfer.id) } }.tvPill()
+            }
         case let .failed(transfer):
-            if OutOfSpace.matches(transfer) { TVMakeRoomRetryButton(transfer: transfer) }
-            Button {
-                app.transfers.dismiss(transfer.id)
-                openVersions()
-            } label: { Label("Try Another Version", systemImage: "arrow.triangle.2.circlepath") }.tvPill()
-                .focused($primaryFocused)
+            // A Kids profile never gets anything (so never another version or more room for one).
+            if !app.isKidsActive {
+                if OutOfSpace.matches(transfer) { TVMakeRoomRetryButton(transfer: transfer) }
+                Button {
+                    app.transfers.dismiss(transfer.id)
+                    openVersions()
+                } label: { Label("Try Another Version", systemImage: "arrow.triangle.2.circlepath") }.tvPill()
+                    .focused($primaryFocused)
+            } else {
+                TVNotInLibraryNote()
+            }
         }
     }
 
@@ -453,11 +476,16 @@ struct TVEpisodes: View {
         // Opened before the library knew where you are: move to the season being watched once it's known.
         .task(id: "\(model.watchingSeason ?? 0)-\(model.detail != nil)") { await model.followWatchingSeason() }
         .alert(deleting.count == 1 ? "Delete this episode from put.io?" : "Delete \(deleting.count) files from put.io?",
-               isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } })) {
+               // Never in a Kids profile, even when asked for before the switch.
+               isPresented: Binding(get: { !deleting.isEmpty && !app.isKidsActive }, set: { if !$0 { deleting = [] } })) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 let doomed = deleting
-                Task { try? await app.library.delete(doomed); await app.storage.refresh() }
+                Task {
+                    guard !app.isKidsActive else { return }
+                    try? await app.library.delete(doomed)
+                    await app.storage.refresh()
+                }
             }
         } message: {
             Text("It goes to put.io's Trash.")
@@ -470,7 +498,8 @@ struct TVEpisodes: View {
         case .resume: parts.append("Resume \(Format.clock(resume))")
         case .play: parts.append(finished ? "Watched" : "In your library")
         case let .downloading(transfer): parts.append("Getting · \(transfer.statusText)")
-        case .failed: parts.append("Didn't download · choose another version")
+        // (A Kids profile can't choose another.)
+        case .failed: parts.append(app.isKidsActive ? "Didn't download" : "Didn't download · choose another version")
         case .get: if !app.canGet, app.isSignedIn { parts.append("Not in your library") }
         }
         // This profile's own rating of the episode.
@@ -507,7 +536,8 @@ struct TVEpisodes: View {
         case let .play(entry): router.play(entry, from: 0)
         case let .resume(entry, seconds): router.play(entry, from: seconds)
         case .downloading: message = "Still downloading to put.io. It plays as soon as it's ready."
-        case .failed: openVersions(season, episode)
+        // A Kids profile never gets anything: nothing to do.
+        case .failed: if !app.isKidsActive { openVersions(season, episode) }
         case .get where !app.canGet:
             if app.isSignedIn { message = "Episode \(episode) isn't in your library." } else { router.showSignIn = true }
         case .get:
@@ -524,7 +554,9 @@ struct TVEpisodes: View {
             Button("Resume \(Format.clock(seconds))") { router.play(entry, from: seconds) }
             Button("Start Over") { router.play(entry, from: 0, exactStart: true) }
         case let .downloading(transfer):
-            Button("Cancel Download", role: .destructive) { Task { try? await app.transfers.cancel(transfer.id) } }
+            if !app.isKidsActive {
+                Button("Cancel Download", role: .destructive) { Task { try? await app.transfers.cancel(transfer.id) } }
+            }
         case .get, .failed:
             if app.canGet { Button("Get & Watch") { Task { await get(season, episode) } } }
         }
@@ -539,9 +571,9 @@ struct TVEpisodes: View {
             Button(entries.isEmpty ? "Choose Version" : "Other Versions") { openVersions(season, episode) }
             Button("Get Whole Season") { openVersions(season, nil) }
         }
-        // Only put.io's files can be deleted from here.
+        // Only put.io's files can be deleted from here, and never from a Kids profile (deleting is the parent's).
         let putio = entries.filter(\.isPutio)
-        if !putio.isEmpty {
+        if !putio.isEmpty, !app.isKidsActive {
             Button(putio.count == 1 ? "Delete from put.io" : "Delete \(putio.count) Versions from put.io", role: .destructive) {
                 deleting = putio
             }
