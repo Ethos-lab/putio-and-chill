@@ -34,13 +34,29 @@ struct CollectionPage: View {
         .task {
             guard detail == nil, let catalog = app.catalog else { return }
             do {
-                let loaded = try await catalog.collection(id: collectionID)
-                detail = loaded
-                ambient.focus(path: loaded.backdropPath, seed: loaded.name)
+                detail = try await catalog.collection(id: collectionID)
             } catch {
                 failed = true
             }
         }
+        // Follows the ratings in a Kids profile (`art`).
+        .onChange(of: detail.map(art), initial: true) { _, path in
+            if let detail { ambient.focus(path: path ?? nil, seed: detail.name) }
+        }
+    }
+
+    /// The collection's own backdrop and overview speak for every part: a Kids profile shows them only when every part
+    /// is allowed. Otherwise the backdrop is the first allowed part's, and there's no overview.
+    private func showsOwn(_ detail: CollectionDetail) -> Bool {
+        app.kidsVisible(detail.parts).count == detail.parts.count
+    }
+
+    private func art(_ detail: CollectionDetail) -> String? {
+        showsOwn(detail) ? detail.backdropPath : app.kidsVisible(detail.parts).first?.backdropPath
+    }
+
+    private func shownOverview(_ detail: CollectionDetail) -> String {
+        showsOwn(detail) ? detail.overview : ""
     }
 
     /// One column. `sides`: iPhone Duo's side insets, which the words and rows stay inside while the backdrop runs
@@ -52,7 +68,7 @@ struct CollectionPage: View {
             VStack(alignment: .leading, spacing: 18) {
                 if let detail {
                     ZStack(alignment: .bottomLeading) {
-                        RemoteImage(path: detail.backdropPath, size: "w1280", seed: detail.name)
+                        RemoteImage(path: art(detail), size: "w1280", seed: detail.name)
                             .frame(height: split?.artHeight ?? (regular ? 440 : 300))
                             .frame(maxWidth: .infinity)
                             .clipped()
@@ -65,7 +81,7 @@ struct CollectionPage: View {
                     }
                     // Past the fold's strip (the stack adds 18 itself).
                     .padding(.bottom, split.map { max($0.gap - 18, 0) } ?? 0)
-                    if !detail.overview.isEmpty {
+                    if !shownOverview(detail).isEmpty {
                         overview(detail)
                             .frame(maxWidth: 760, alignment: .leading)
                             .padding(.horizontal, Metrics.gutter(sizeClass))
@@ -93,12 +109,12 @@ struct CollectionPage: View {
         let screen = FoldStrips.screen(size: size, safe: proxy.safeAreaInsets)
         let trailing = max(size.width - strip.maxX, 0)
         return ZStack(alignment: .topLeading) {
-            PaneBackdrop(path: detail.backdropPath, seed: detail.name, crease: (strip.midX - screen.minX) / max(screen.width, 1))
+            PaneBackdrop(path: art(detail), seed: detail.name, crease: (strip.midX - screen.minX) / max(screen.width, 1))
             HStack(spacing: 0) {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 18) {
                         heading(detail)
-                        if !detail.overview.isEmpty { overview(detail) }
+                        if !shownOverview(detail).isEmpty { overview(detail) }
                     }
                     .padding(.horizontal, Metrics.gutter(sizeClass))
                     // Clear of the back button above; at the bottom of the pane when it's shorter.
@@ -136,7 +152,7 @@ struct CollectionPage: View {
     }
 
     private func overview(_ detail: CollectionDetail) -> some View {
-        Text(detail.overview).font(.callout).foregroundStyle(.white.opacity(0.8))
+        Text(shownOverview(detail)).font(.callout).foregroundStyle(.white.opacity(0.8))
     }
 
     private func rows(_ detail: CollectionDetail) -> some View {

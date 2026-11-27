@@ -22,9 +22,17 @@ enum WidgetPublisher {
         } + ["kids:\(app.isKidsActive):\(app.isKidsActive ? app.certifications.version : 0)"]
     }
 
-    /// A Kids profile: only titles rated for the child's age (a title whose rating isn't known yet stays out).
+    /// Bumped by each publish: only the newest one writes the snapshot.
+    private static var generation = 0
+
+    /// A Kids profile: only titles rated for the child's age (a title whose rating isn't known yet stays out). The
+    /// artwork downloads take a while: a publish overtaken by a newer one, or whose profile changed into or out of Kids
+    /// meanwhile, writes nothing (it would put the other profile's titles back on the Home Screen).
     static func publish(_ app: AppModel) async {
         guard let container = AppGroup.container else { return }
+        generation += 1
+        let mine = generation
+        let kidsAge = app.kidsAge()
         let library = app.library
         var items: [WidgetItem] = []
         var keep: Set<String> = []
@@ -49,6 +57,7 @@ enum WidgetPublisher {
                                         link: link.url))
             }
         }
+        guard mine == generation, app.kidsAge() == kidsAge else { return }
         WidgetSnapshot(continueWatching: items, updatedAt: .now).save()
         removeStaleArtwork(in: container, keeping: keep)
         WidgetCenter.shared.reloadTimelines(ofKind: "ContinueWatching")
@@ -76,16 +85,6 @@ enum WidgetPublisher {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? []
         for name in files where (name.hasPrefix("poster-") || name.hasPrefix("backdrop-")) && !keep.contains(name) {
             try? FileManager.default.removeItem(at: container.appending(path: name))
-        }
-    }
-}
-
-extension WatchingCard {
-    /// The title a Kids profile checks the rating of: the file's movie or show, or the Up Next card's show.
-    var titleRef: TitleRef? {
-        switch self {
-        case let .resume(entry): TitleRef(entry.match)
-        case let .upNext(next): TitleRef(tmdbID: next.tmdbID, kind: .tv)
         }
     }
 }

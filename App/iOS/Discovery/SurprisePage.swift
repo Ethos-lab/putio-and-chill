@@ -28,7 +28,7 @@ struct SurprisePage: View {
             let portrait = proxy.size.height > proxy.size.width
             ZStack(alignment: .bottomLeading) {
                 Theme.background.ignoresSafeArea()
-                if let pick = model?.pick {
+                if let pick = shownPick {
                     backdrop(pick, portrait: portrait)
                         .id(pick.id)
                         .transition(.opacity)
@@ -70,9 +70,30 @@ struct SurprisePage: View {
             }
             if !app.watchedTitles().isEmpty { await picker.roll(kind: kind, mood: mood) }
         }
-        .task(id: model?.pick?.id) { await loadDetail() }
+        .task(id: model?.pick?.id) {
+            // A roll that started before the profile changed may land after it.
+            recheck()
+            await loadDetail()
+        }
         .onChange(of: kind) { shuffle() }
         .onChange(of: mood) { shuffle() }
+        // The profile went into or out of Kids (or to another child) while open, or a rating changed: what's shown is
+        // checked again, and rolled again when the pick or an alternative isn't allowed now.
+        .onChange(of: app.kidsAge()) { recheck() }
+        .onChange(of: app.certifications.version) { recheck() }
+    }
+
+    /// The pick, when the profile may see it (a Kids profile that changed while open: nothing until `recheck` rolls).
+    private var shownPick: CatalogItem? {
+        model?.pick.flatMap { app.kidsAllows($0) ? $0 : nil }
+    }
+
+    private func recheck() {
+        guard let model else { return }
+        let shown = (model.pick.map { [$0] } ?? []) + model.alternatives
+        guard app.kidsVisible(shown).count != shown.count else { return }
+        // Rolled even while a roll is under way: that one admitted with the profile before.
+        Task { await model.roll(kind: kind, mood: mood) }
     }
 
     // MARK: Layers
@@ -169,7 +190,7 @@ struct SurprisePage: View {
     // MARK: Pick
 
     @ViewBuilder private var content: some View {
-        if let model, let pick = model.pick {
+        if let model, let pick = shownPick {
             VStack(alignment: .leading, spacing: regular ? 14 : 10) {
                 Text("\(blast ? "FROM YOUR PAST" : "TONIGHT'S PICK") · \(mood.emoji) \(mood.title.uppercased())")
                     .font(.caption.weight(.semibold)).tracking(2).foregroundStyle(.white.opacity(0.7))
@@ -259,13 +280,13 @@ struct SurprisePage: View {
     }
 
     @ViewBuilder private var alternativesStrip: some View {
-        if let model, !model.alternatives.isEmpty {
+        if let model, case let alternatives = app.kidsVisible(model.alternatives), !alternatives.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Not feeling it?").font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
                     .padding(.horizontal, Metrics.gutter(sizeClass))
                 Shelf {
                     HStack(spacing: 12) {
-                        ForEach(model.alternatives) { item in
+                        ForEach(alternatives) { item in
                             Button { withAnimation(.smooth(duration: 0.45)) { model.choose(item) } } label: {
                                 ZStack(alignment: .bottomLeading) {
                                     RemoteImage(path: item.backdropPath, size: "w300", seed: item.title)

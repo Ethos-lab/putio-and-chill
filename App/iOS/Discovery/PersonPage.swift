@@ -48,23 +48,27 @@ struct PersonPage: View {
                         CatalogRowView(row: CatalogRow(id: "known-\(person.id)", title: "Known For", items: knownFor))
                     }
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Filmography").font(.title3.weight(.semibold))
-                        let width = Metrics.poster(sizeClass)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width + 30), spacing: 12, alignment: .top)],
-                                  alignment: .leading, spacing: 18) {
-                            ForEach(app.kidsVisible(person.credits)) { item in
-                                Button { router.open(item) } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        PosterCard(item: item, width: width)
-                                        Text(item.year.map(String.init) ?? "Upcoming").font(.caption2).foregroundStyle(.white.opacity(0.5))
+                    // A Kids profile: no "Filmography" when every credit is hidden.
+                    let credits = app.kidsVisible(person.credits)
+                    if !credits.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Filmography").font(.title3.weight(.semibold))
+                            let width = Metrics.poster(sizeClass)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width + 30), spacing: 12, alignment: .top)],
+                                      alignment: .leading, spacing: 18) {
+                                ForEach(credits) { item in
+                                    Button { router.open(item) } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            PosterCard(item: item, width: width)
+                                            Text(item.year.map(String.init) ?? "Upcoming").font(.caption2).foregroundStyle(.white.opacity(0.5))
+                                        }
                                     }
+                                    .buttonStyle(.lift)
                                 }
-                                .buttonStyle(.lift)
                             }
                         }
+                        .padding(.horizontal, Metrics.gutter(sizeClass))
                     }
-                    .padding(.horizontal, Metrics.gutter(sizeClass))
                 } else if failed {
                     Text("Couldn't load this person.").foregroundStyle(.secondary).padding(.top, 100).frame(maxWidth: .infinity)
                 } else {

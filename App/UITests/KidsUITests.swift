@@ -39,13 +39,19 @@ final class KidsUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
+    /// The search has settled with nothing to show: "No titles match." shows only once the search is done and every
+    /// result's rating is in (typing hides it again until then).
+    private func waitForNoMatch(in app: XCUIApplication, _ message: String) {
+        XCTAssertTrue(app.staticTexts["No titles match."].waitForExistence(timeout: 20), message)
+    }
+
     func testOnlyAgeAppropriateTitlesShow() {
         let app = launchAsKids()
         _ = search("Heat", in: app)
-        sleep(4)
+        waitForNoMatch(in: app, "the search for Heat settled")
         XCTAssertFalse(result("Heat", in: app).exists, "R is hidden at 13")
         _ = search("Everything", in: app)
-        sleep(4)
+        waitForNoMatch(in: app, "the search for Everything settled")
         XCTAssertFalse(result("Everything Everywhere", in: app).exists, "unrated is hidden")
         _ = search("Dune", in: app)
         let dune = result("Dune: Part Two", in: app)

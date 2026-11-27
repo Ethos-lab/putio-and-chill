@@ -68,8 +68,9 @@ struct HomeView: View {
                 if railEdge == nil { SurpriseCard(maxWidth: fit.textMaxWidth) }
                 continueWatching
                 if railEdge != nil { SurpriseCard(maxWidth: fit.textMaxWidth) }
+                // CatalogRowView filters for a Kids profile (and draws nothing when none is left).
                 if !app.myList.items.isEmpty {
-                    CatalogRowView(row: CatalogRow(id: "mylist", title: "My List", items: app.kidsVisible(app.myList.items.map(\.catalogItem)))) {
+                    CatalogRowView(row: CatalogRow(id: "mylist", title: "My List", items: app.myList.items.map(\.catalogItem))) {
                         router.openMyList()
                     }
                 }

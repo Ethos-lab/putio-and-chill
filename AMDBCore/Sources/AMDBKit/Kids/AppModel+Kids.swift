@@ -9,10 +9,15 @@ public enum PinCheck: Sendable, Equatable { case correct, wrong(triesLeft: Int),
 /// outside a Kids profile.
 extension AppModel {
     /// The Kids profile the app holds (nil: an ordinary one, or profiles are off). One whose Kids entry can't be read
-    /// still counts (aged 0).
+    /// still counts (aged 0). Fails closed: when the applied profile's copy isn't here (not read yet) and it was a Kids
+    /// profile when it was applied, it counts as a Kids profile aged 0 until its copy is read.
     public var activeKids: Profile? {
         guard profiles.isEnabled, let id = profiles.activeID ?? appliedProfileID else { return nil }
-        return profiles.all.first { $0.id == id && $0.isKids }
+        if let profile = profiles.all.first(where: { $0.id == id }) { return profile.isKids ? profile : nil }
+        guard id == appliedProfileID, appliedIsKids else { return nil }
+        var missing = Profile(id: id, name: "", icon: .paw, isMain: false, settings: settings.personal, now: .distantPast)
+        missing.unreadKids = Data()
+        return missing
     }
 
     public var isKidsActive: Bool { activeKids != nil }
@@ -51,20 +56,21 @@ extension AppModel {
     /// Library files: matched ones only, by their movie's or show's rating.
     public func kidsVisible(_ entries: [LibraryEntry]) -> [LibraryEntry] { kidsVisible(entries) { TitleRef($0.match) } }
 
-    public func kidsVisible(_ cards: [WatchingCard]) -> [WatchingCard] {
-        kidsVisible(cards) { card in
-            switch card {
-            case let .resume(entry): TitleRef(entry.match)
-            case let .upNext(next): TitleRef(tmdbID: next.tmdbID, kind: .tv)
-            }
-        }
-    }
+    public func kidsVisible(_ cards: [WatchingCard]) -> [WatchingCard] { kidsVisible(cards, ref: \.titleRef) }
 
     /// `kidsVisible` once every rating is known (Surprise Me, Top Shelf, Siri): waits for the lookups.
     public func kidsAllowed(_ items: [CatalogItem]) async -> [CatalogItem] {
         guard activeKids != nil else { return items }
         await certifications.ensure(items.compactMap(TitleRef.init))
         return kidsVisible(items)
+    }
+
+    /// `kidsVisible(_:ref:)` once every rating is known (Siri, Continue Watching, episode alerts): waits for the
+    /// lookups. Outside a Kids profile, `values` unchanged and nothing looked up.
+    public func kidsAllowed<T>(_ values: [T], ref: (T) -> TitleRef?) async -> [T] {
+        guard activeKids != nil else { return values }
+        await certifications.ensure(values.compactMap(ref))
+        return kidsVisible(values, ref: ref)
     }
 
     // MARK: PIN
@@ -109,5 +115,15 @@ extension AppModel {
         guard let putio, let mine = try? await putio.accountInfo(),
               let theirs = try? await factory.makePutio(token).accountInfo() else { return false }
         return WatchLog.account(for: mine) == WatchLog.account(for: theirs)
+    }
+}
+
+extension WatchingCard {
+    /// The title a Kids profile checks the rating of: the file's movie or show, or the Up Next card's show.
+    public var titleRef: TitleRef? {
+        switch self {
+        case let .resume(entry): TitleRef(entry.match)
+        case let .upNext(next): TitleRef(tmdbID: next.tmdbID, kind: .tv)
+        }
     }
 }

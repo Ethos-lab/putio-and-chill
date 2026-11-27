@@ -256,7 +256,10 @@ private struct TitleHeader: View {
                     .environment(\.widePills, true)
             }
         }
-        .fullScreenCover(item: $youtubeFallback) { YouTubeFallback(youtubeKey: $0.key) { youtubeFallback = nil }.ignoresSafeArea() }
+        // YouTube's page is a web browser: never in a Kids profile.
+        .fullScreenCover(item: Binding(get: { app.isKidsActive ? nil : youtubeFallback }, set: { youtubeFallback = $0 })) {
+            YouTubeFallback(youtubeKey: $0.key) { youtubeFallback = nil }.ignoresSafeArea()
+        }
     }
 
     /// The logo, or the name when there's none.
@@ -368,7 +371,8 @@ private struct TitleHeader: View {
 
     @ViewBuilder private func trailerButton(iconOnly: Bool) -> some View {
         let detail = model?.detail
-        if detail?.imdbID != nil || detail?.trailerYouTubeKey != nil {
+        // A Kids profile: IMDb's trailer only (it plays in the app's player); YouTube's fallback is a web page.
+        if detail?.imdbID != nil || (detail?.trailerYouTubeKey != nil && !app.isKidsActive) {
             Button { Task { await playTrailer() } } label: {
                 if loadingTrailer {
                     ProgressView().controlSize(.small).frame(minWidth: 60).widePill()
@@ -391,7 +395,7 @@ private struct TitleHeader: View {
         defer { loadingTrailer = false }
         if let imdbID = detail.imdbID, let video = await app.trailer(imdbID: imdbID) {
             TrailerPlayer.present(video.url, title: item.title)
-        } else if let key = detail.trailerYouTubeKey {
+        } else if let key = detail.trailerYouTubeKey, !app.isKidsActive {
             youtubeFallback = TrailerKey(key: key)
         }
     }
@@ -444,6 +448,7 @@ private struct DropBelowBar: ViewModifier {
 /// "Part of the Star Wars Collection — Watch in order".
 private struct CollectionCard: View {
     let collection: CollectionRef
+    @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.narrowPane) private var narrowPane
@@ -472,7 +477,8 @@ private struct CollectionCard: View {
 
     private func card(watchInOrder: Bool) -> some View {
         HStack(spacing: 14) {
-            RemoteImage(path: collection.posterPath, size: "w185", seed: collection.name)
+            // A Kids profile: no collection poster (it can show a part that isn't allowed; the parts aren't known here).
+            RemoteImage(path: app.isKidsActive ? nil : collection.posterPath, size: "w185", seed: collection.name)
                 .frame(width: 46, height: 69)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 3) {

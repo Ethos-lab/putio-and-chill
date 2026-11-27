@@ -62,25 +62,18 @@ struct TitleEntityQuery: EntityStringQuery {
         Array(await Self.knownAllowed(app).prefix(300))
     }
 
+    /// Everything in put.io (matched) and on My List, each title once, whatever the profile.
     @MainActor
-    static func known(_ app: AppModel) -> [TitleEntity] {
+    private static func all(_ app: AppModel) -> [TitleEntity] {
         var seen: Set<String> = []
         let library = app.library.entries.compactMap { entry in entry.match.map { TitleEntity(TVEntryItem.item($0)) } }
         let saved = app.myList.items.map { TitleEntity($0.catalogItem) }
-        let all = (library + saved).filter { seen.insert($0.id).inserted }
-        // A Kids profile: only titles whose rating is known and allowed.
-        return app.kidsVisible(all) { $0.ref }
+        return (library + saved).filter { seen.insert($0.id).inserted }
     }
 
-    /// `known`, once the Kids profile's ratings are in.
+    /// The titles to offer. A Kids profile: only those whose rating is known and allowed, once the lookups are in.
     @MainActor
-    static func knownAllowed(_ app: AppModel) async -> [TitleEntity] {
-        if app.isKidsActive {
-            await app.certifications.ensure(app.library.entries.compactMap { TitleRef($0.match) }
-                + app.myList.items.compactMap { TitleRef($0.catalogItem) })
-        }
-        return known(app)
-    }
+    static func knownAllowed(_ app: AppModel) async -> [TitleEntity] { await app.kidsAllowed(all(app), ref: \.ref) }
 }
 
 extension TitleEntity {
@@ -126,10 +119,7 @@ struct PlayTitleIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         if app.library.entries.isEmpty { await app.library.loadCached() }
         // A Kids profile plays only what it may see (a title Siri remembers from another profile included).
-        if app.isKidsActive {
-            if let ref = target.ref { await app.certifications.ensure([ref]) }
-            guard app.kidsAccess(target.ref) == .allowed else { return .result(dialog: "Not available in this profile.") }
-        }
+        if await app.kidsAllowed([target], ref: \.ref).isEmpty { return .result(dialog: "Not available in this profile.") }
         let entries = app.library.matching(tmdbID: target.tmdbID)
         // Where you are in it: the episode to resume, or the one up next after a watched one.
         let card = app.library.watchingCard(tmdbID: target.tmdbID)

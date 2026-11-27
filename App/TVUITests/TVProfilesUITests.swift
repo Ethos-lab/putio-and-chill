@@ -32,7 +32,7 @@ final class TVProfilesUITests: XCTestCase {
     /// in use focused; picking another goes Home.
     func testPickAtLaunchAndSwitchFromSidebar() {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoProfiles", "-demoScreen", "library"]
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoScreen", "library", "-demoResetSettings"]
         app.launch()
         let title = app.staticTexts["Who's watching?"]
         XCTAssertTrue(title.waitForExistence(timeout: 20), "asks at launch")
@@ -101,7 +101,7 @@ final class TVProfilesUITests: XCTestCase {
     /// Add Profile; picking it goes in.
     func testAsksWithOneProfile() {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoWhoIsWatching", "-demoScreen", "library"]
+        app.launchArguments = ["-demo", "-demoWhoIsWatching", "-demoScreen", "library", "-demoResetSettings"]
         app.launch()
         let title = app.staticTexts["Who's watching?"]
         XCTAssertTrue(title.waitForExistence(timeout: 20), "asks at launch with one profile")
@@ -119,7 +119,7 @@ final class TVProfilesUITests: XCTestCase {
     /// The editor of a profile other than main: the name, the twelve icons, Save, Cancel and Delete.
     func testEditor() {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoProfiles", "-demoScreen", "profile-edit"]
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoScreen", "profile-edit", "-demoResetSettings"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Edit Profile"].waitForExistence(timeout: 15), "the editor opens")
         sleep(2)

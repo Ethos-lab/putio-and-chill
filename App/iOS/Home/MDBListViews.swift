@@ -260,7 +260,7 @@ struct MDBListPage: View {
     var body: some View {
         let owner = list.owner.isEmpty ? nil : "by \(list.owner)"
         PosterGridPage(eyebrow: "MDBLIST", title: list.name,
-                       subtitle: ([owner, "\(list.count) titles"].compactMap { $0 }).joined(separator: " · "),
+                       subtitle: ([owner, countText].compactMap { $0 }).joined(separator: " · "),
                        summary: list.summary, titles: model?.titles ?? [], ranked: false,
                        isLoading: model?.isLoading ?? true, failed: model?.failed ?? false,
                        loadMore: model?.hasMore == true ? { Task { await model?.loadMore() } } : nil)
@@ -271,6 +271,18 @@ struct MDBListPage: View {
                 await loaded.loadMore()
                 if let first = app.kidsVisible(loaded.titles, ref: { TitleRef($0.catalogItem) }).first { ambient.focus(first.catalogItem) }
             }
+    }
+}
+
+extension MDBListPage {
+    /// "N titles". A Kids profile counts only the titles it shows, so only once the whole list is loaded and every
+    /// rating is in (until then, no count).
+    private var countText: String? {
+        guard app.isKidsActive else { return "\(list.count) titles" }
+        guard let model, !model.hasMore, !model.isLoading,
+              !model.titles.contains(where: { app.kidsAccess(TitleRef($0.catalogItem)) == .checking }) else { return nil }
+        let shown = app.kidsVisible(model.titles, ref: { TitleRef($0.catalogItem) }).count
+        return "\(shown) title\(shown == 1 ? "" : "s")"
     }
 }
 
@@ -293,6 +305,8 @@ private struct PosterGridPage: View {
         let width = Metrics.poster(sizeClass)
         // A Kids profile: only titles rated for the child's age.
         let shown = app.kidsVisible(titles, ref: { TitleRef($0.catalogItem) })
+        // Titles whose rating is still being looked up: no paging on, and no "Nothing in this list" yet.
+        let checking = app.isKidsActive && titles.contains { app.kidsAccess(TitleRef($0.catalogItem)) == .checking }
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -321,12 +335,14 @@ private struct PosterGridPage: View {
                         .buttonStyle(.lift)
                         .onAppear { if title.id == shown.last?.id { loadMore?() } }
                     }
+                    // A Kids profile: a page whose titles are all hidden adds nothing to scroll to, so the grid's end
+                    // asks for the next one (when it's in view, once the loaded titles' ratings are in, and again after
+                    // each page).
+                    if app.isKidsActive, !titles.isEmpty, !isLoading, !failed, !checking, let loadMore {
+                        Color.clear.frame(width: 1, height: 1).task(id: titles.count) { loadMore() }
+                    }
                 }
-                // A Kids profile that hides every title loaded so far: the next page is asked for all the same.
-                if shown.isEmpty, !titles.isEmpty, !isLoading, !failed, let loadMore {
-                    Color.clear.frame(height: 1).onAppear { loadMore() }
-                }
-                if isLoading {
+                if isLoading || (checking && shown.isEmpty) {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 30)
                 } else if failed {
                     Button("Couldn't load more. Try Again") { loadMore?() }.frame(maxWidth: .infinity).padding(.vertical, 20)

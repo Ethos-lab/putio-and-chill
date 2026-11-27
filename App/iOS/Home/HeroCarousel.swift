@@ -219,16 +219,24 @@ struct MetaLine: View {
 
     var body: some View {
         let tmdb = detail?.item.voteAverage ?? item.voteAverage
+        // The parts there are, joined by " · " ("PG-13 · 2024 · 2h 10m", "PG-13 · In your library").
+        let badge = showsAgeRating ? detail?.ageRating : nil
+        let year = item.year.map { String($0) }
+        let runtime = Format.runtime(detail?.runtimeMinutes)
+        let inLibrary = app.library.matching(tmdbID: item.tmdbID).isEmpty == false
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                if showsAgeRating, let rating = detail?.ageRating {
-                    AgeBadge(rating: rating)
-                    if item.year != nil || detail?.runtimeMinutes != nil { Text("·") }
+                if let badge { AgeBadge(rating: badge) }
+                if let year {
+                    if badge != nil { Text("·") }
+                    Text(year)
                 }
-                if let year = item.year { Text(String(year)) }
-                if let runtime = Format.runtime(detail?.runtimeMinutes) { Text("·"); Text(runtime) }
-                if app.library.matching(tmdbID: item.tmdbID).isEmpty == false {
-                    if item.year != nil || detail?.runtimeMinutes != nil { Text("·") }
+                if let runtime {
+                    if badge != nil || year != nil { Text("·") }
+                    Text(runtime)
+                }
+                if inLibrary {
+                    if badge != nil || year != nil || runtime != nil { Text("·") }
                     Label("In your library", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good)
                 }
             }

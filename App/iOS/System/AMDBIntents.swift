@@ -57,8 +57,7 @@ struct ContinueWatchingIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         if app.library.entries.isEmpty { await app.library.refresh() }
         // A Kids profile: the most recent title rated for the child's age, once the ratings are in.
-        if app.isKidsActive { await app.certifications.ensure(app.library.continueWatchingCards.compactMap(\.titleRef)) }
-        switch app.kidsVisible(app.library.continueWatchingCards).first {
+        switch await app.kidsAllowed(app.library.continueWatchingCards, ref: \.titleRef).first {
         case let .resume(entry)?: router.play(entry, resumeFrom: app.library.resumeSeconds(for: entry))
         case let .upNext(card)?: router.open(card)
         case nil: break

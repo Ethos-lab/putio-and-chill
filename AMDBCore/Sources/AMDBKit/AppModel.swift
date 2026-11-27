@@ -212,6 +212,9 @@ public final class AppModel {
     /// across launches with `appliedIsMain`, so the app starts as that profile before put.io is read.
     @ObservationIgnored var appliedProfileID: String?
     @ObservationIgnored var appliedIsMain = true
+    /// The applied profile was a Kids profile when it was applied (kept across launches with `appliedProfileID`): while
+    /// its copy isn't here, the app stays a Kids profile aged 0 (`activeKids`), never an unrestricted one.
+    @ObservationIgnored var appliedIsKids = false
     /// The applied profile as last applied or saved to put.io: the 30-second check saves when the app differs.
     @ObservationIgnored var lastSavedProfile: Profile?
     /// What the app showed when its state last went into the profile's local copy (`ProfileBaseline`).
@@ -315,6 +318,7 @@ public final class AppModel {
         profilesAccountKey = account
         appliedProfileID = applied?.id
         appliedIsMain = applied?.isMain ?? true
+        appliedIsKids = applied != nil && Self.appliedRecordIsKids(in: defaults)
         if !appliedIsMain { library.adoptWatchState(ProfileWatchState(), followsShared: false) }
         // The ratings kept here are the held profile's of this account only (a launch as another one, or as another
         // account's, starts without them); signed out, this device's own.

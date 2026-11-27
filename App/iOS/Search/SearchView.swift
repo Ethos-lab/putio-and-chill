@@ -82,7 +82,7 @@ private struct SearchContent: View {
                     }
                     // A Kids profile: only titles rated for the child's age.
                     let shown = app.kidsVisible(askResults)
-                    if askResults.isEmpty {
+                    if shown.isEmpty, !askResults.contains(where: { app.kidsAccess(TitleRef($0)) == .checking }) {
                         Text("Nothing matched all of that. Try saying it a little differently.").font(.footnote).foregroundStyle(.secondary)
                     }
                     grid(shown)
@@ -114,12 +114,12 @@ private struct SearchContent: View {
                             grid(shownGrid, paged: true)
                         }
                     }
+                    let checking = app.isKidsActive && model.grid.contains(where: { app.kidsAccess(TitleRef($0)) == .checking })
                     if model.isLoadingMore {
                         ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
                     }
                     if app.isKidsActive {
-                        if shownGrid.isEmpty && !model.isSearching
-                            && !model.grid.contains(where: { app.kidsAccess(TitleRef($0)) == .checking }) {
+                        if shownGrid.isEmpty && !model.isSearching && !checking {
                             Text("No titles match.").font(.footnote).foregroundStyle(.secondary)
                         }
                     } else if model.results.isEmpty && !model.isSearching {
@@ -127,7 +127,8 @@ private struct SearchContent: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 } else {
-                    // Recent searches are the device's, not the profile's: a Kids profile doesn't see them.
+                    // Recent searches are the profile's (kept in its file), but this list is read when Search opens,
+                    // not when the profile changes, so it can still be the one before: a Kids profile doesn't show it.
                     if !model.recent.isEmpty, !app.isKidsActive {
                         Text("Recent").font(.headline)
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -202,6 +203,13 @@ private struct SearchContent: View {
                         // Infinite scroll: fetch the next TMDB page as the last row comes into view.
                         if paged, index >= items.count - 6 { Task { await model.loadMore() } }
                     }
+            }
+            // A Kids profile: a page whose titles are all hidden adds nothing to scroll to, so the grid's end asks for
+            // the next one (when it's in view, once the loaded titles' ratings are in, and again after each page).
+            if paged, app.isKidsActive, model.canLoadMore, !model.isLoadingMore,
+               !model.grid.contains(where: { app.kidsAccess(TitleRef($0)) == .checking }) {
+                Color.clear.frame(width: 1, height: 1)
+                    .task(id: model.grid.count) { await model.loadMore() }
             }
         }
         .animation(.snappy(duration: 0.25), value: items.map(\.id))

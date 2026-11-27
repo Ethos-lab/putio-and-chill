@@ -11,12 +11,9 @@ enum EpisodeAlertScheduler {
         let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("episode-") }
         center.removePendingNotificationRequests(withIdentifiers: old)
         guard app.settings.episodeAlerts, !app.episodeAlerts.followed.isEmpty else { return }
-        var episodes = await app.episodeAlerts.upcoming()
+        let upcoming = await app.episodeAlerts.upcoming()
         // A Kids profile: alerts only for shows rated for the child's age (planned again when the profile changes).
-        if app.isKidsActive {
-            await app.certifications.ensure(episodes.compactMap { TitleRef($0.show) })
-            episodes = app.kidsVisible(episodes) { TitleRef($0.show) }
-        }
+        let episodes = await app.kidsAllowed(upcoming) { TitleRef($0.show) }
         for alert in EpisodeAlerts.alerts(for: episodes, hour: app.settings.episodeAlertHour, now: Date()) {
             let content = UNMutableNotificationContent()
             content.title = alert.title

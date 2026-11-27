@@ -279,7 +279,8 @@ final class PlayerCoordinator {
             airPlaySubtitles = AirPlaySubtitleSwitcher(engine: engine, finder: chrome.subtitles, putio: putio, fileID: request.file.id,
                                                        plainStream: localURL == nil ? session.streamURL : nil,
                                                        fromDevice: localURL != nil)
-            chrome.failureLink = localURL == nil ? URL(string: "https://app.put.io/files/\(request.file.id)") : nil
+            // "Open in put.io" goes out to the web: not from a Kids profile.
+            chrome.failureLink = localURL == nil && !app.isKidsActive ? URL(string: "https://app.put.io/files/\(request.file.id)") : nil
         }
         chrome.subtitleStyle = app.settings.subtitleStyle
         controller = PlayerViewController(engine: engine, chrome: chrome)

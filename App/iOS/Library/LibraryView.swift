@@ -173,15 +173,21 @@ private struct LibraryCardView: View {
                         Label("Fix Match…", systemImage: "wand.and.stars")
                     }
                 }
-                if !putioEntries.isEmpty {
+                // Deleting from put.io is the parent's: not in a Kids profile ("Remove download" above stays, it's
+                // this device's copy only).
+                if !putioEntries.isEmpty, !app.isKidsActive {
                     Button(role: .destructive) { confirmDelete = true } label: {
                         Label(putioEntries.count > 1 ? "Delete \(putioEntries.count) episodes from put.io" : "Delete from put.io", systemImage: "trash")
                     }
                 }
             }
-            .confirmationDialog("Delete from put.io?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            // Never in a Kids profile, even when asked for before the switch.
+            .confirmationDialog("Delete from put.io?", isPresented: Binding(get: { confirmDelete && !app.isKidsActive },
+                                                                         set: { confirmDelete = $0 }),
+                                titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
                     Task {
+                        guard !app.isKidsActive else { return }
                         do {
                             try await app.library.delete(putioEntries)
                             await app.storage.refresh()

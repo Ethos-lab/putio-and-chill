@@ -108,6 +108,58 @@ import Testing
         #expect(app.kidsAccess(TitleRef(tmdbID: 1, kind: .movie)) == .hidden)
     }
 
+    @Test func kidsAllowedWithARefWaitsForTheLookupsAndFilters() async {
+        let (app, kids) = await kidsApp()
+        let refs = [TitleRef(tmdbID: 1, kind: .movie), TitleRef(tmdbID: 2, kind: .movie), nil]
+        #expect(await app.kidsAllowed(refs) { $0 } == refs, "an ordinary profile: unchanged")
+        #expect(app.kidsAccess(TitleRef(tmdbID: 2, kind: .movie)) == .allowed)
+
+        app.certifications.note(AgeRating(certification: "G", country: "US"), for: TitleRef(tmdbID: 1, kind: .movie))
+        await app.switchProfile(to: kids.id)
+        #expect(app.kidsAccess(TitleRef(tmdbID: 2, kind: .movie)) == .checking, "not looked up yet")
+        // 2 is looked up (FakeCatalog: no rating, so hidden); nil has no title to check.
+        #expect(await app.kidsAllowed(refs) { $0 } == [TitleRef(tmdbID: 1, kind: .movie)])
+        #expect(app.kidsAccess(TitleRef(tmdbID: 2, kind: .movie)) == .hidden, "the lookup answered")
+    }
+
+    @Test func aKidsProfileWhoseCopyIsntReadYetStaysRestricted() async {
+        let defaults = testDefaults()
+        let putio = FakePutio()
+        let (app, kids) = await kidsApp(putio, defaults: defaults)
+        await app.switchProfile(to: kids.id)
+        #expect(app.isKidsActive)
+
+        // Launched again with no copies on the device (none kept in tests), before put.io's profiles are read.
+        let relaunched = AppProfilesTests().makeApp(putio, defaults: defaults)
+        #expect(!relaunched.profiles.all.contains { $0.id == kids.id }, "its copy isn't here")
+        #expect(relaunched.isKidsActive, "fails closed: still a Kids profile")
+        #expect(relaunched.kidsAge() == 0, "the most restrictive age until it's read")
+        relaunched.certifications.note(AgeRating(certification: "G", country: "US"), for: TitleRef(tmdbID: 1, kind: .movie))
+        relaunched.certifications.note(AgeRating(certification: "PG", country: "US"), for: TitleRef(tmdbID: 2, kind: .movie))
+        #expect(relaunched.kidsVisible([Self.movie(1), Self.movie(2), Self.movie(3)]).map(\.tmdbID) == [1])
+        #expect(!relaunched.canGet)
+        #expect(relaunched.imdbLink == nil)
+
+        await relaunched.startProfiles(now: Self.now.addingTimeInterval(10))
+        #expect(relaunched.isKidsActive)
+        #expect(relaunched.kidsAge() == 10, "the profile's own age once it's read")
+    }
+
+    @Test func anOrdinaryProfileWhoseCopyIsntReadYetIsntRestricted() async {
+        let defaults = testDefaults()
+        let putio = FakePutio()
+        let (app, _) = await kidsApp(putio, defaults: defaults)
+        let other = Profile(name: "Other", icon: .paw, isMain: false, settings: app.settings.personal, now: Self.now)
+        await app.profiles.add(other)
+        await app.switchProfile(to: other.id)
+        #expect(!app.isKidsActive)
+
+        let relaunched = AppProfilesTests().makeApp(putio, defaults: defaults)
+        #expect(!relaunched.profiles.all.contains { $0.id == other.id })
+        #expect(!relaunched.isKidsActive)
+        #expect(relaunched.kidsVisible([Self.movie(3)]).map(\.tmdbID) == [3])
+    }
+
     @Test func pinChecksAndLocksAfterFiveWrongTries() async {
         let defaults = testDefaults()
         let (app, _) = await kidsApp(defaults: defaults)

@@ -708,6 +708,7 @@ extension AppModel {
         let linkBefore = imdbLink
         appliedProfileID = profile.id
         appliedIsMain = profile.isMain
+        appliedIsKids = profile.isKids
         recordApplied()
         ratings = newRatings
         ratingsChanged()
@@ -809,13 +810,19 @@ extension AppModel {
         return (account, id, record["isMain"] as? Bool ?? true)
     }
 
+    /// Whether the profile the app held when it was last open was a Kids profile ("isKids"; older records: no).
+    static func appliedRecordIsKids(in defaults: UserDefaults) -> Bool {
+        defaults.dictionary(forKey: appliedRecordKey)?["isKids"] as? Bool ?? false
+    }
+
     /// Keeps which profile the app holds, for the next launch.
     func recordApplied() {
         guard let account = profilesAccountKey, let id = appliedProfileID else {
             userDefaults.removeObject(forKey: Self.appliedRecordKey)
             return
         }
-        userDefaults.set(["account": account, "id": id, "isMain": appliedIsMain], forKey: Self.appliedRecordKey)
+        userDefaults.set(["account": account, "id": id, "isMain": appliedIsMain, "isKids": appliedIsKids],
+                         forKey: Self.appliedRecordKey)
     }
 
     /// The account a put.io token's profiles are kept under: put.io's account once it was learned with that token,
@@ -1024,6 +1031,7 @@ extension AppModel {
             appliedProfileID = Self.appliedRecord(in: userDefaults).flatMap { record in
                 record.account == profilesAccountKey && record.isMain == appliedIsMain ? record.id : nil
             }
+            appliedIsKids = appliedProfileID != nil && Self.appliedRecordIsKids(in: userDefaults)
             // Unlike the watch state (the device's own becomes main's), ratings never go from one account to another.
             useAccountsRatings()
         }
@@ -1050,6 +1058,7 @@ extension AppModel {
         } else if appliedProfileID == nil, let record, record.account == learned, record.isMain == appliedIsMain {
             // Signed in again to the account the app held a profile of (with a new token): its ratings too.
             appliedProfileID = record.id
+            appliedIsKids = Self.appliedRecordIsKids(in: userDefaults)
             if let local = profiles.all.first(where: { $0.id == record.id }) {
                 ratings = TitleRatings.merged(local.ratings, ratings)
                 ratingsVersion += 1
