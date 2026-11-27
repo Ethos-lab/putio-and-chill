@@ -142,6 +142,13 @@ public enum SubtitleTiming {
     }
 
     /// "−5 s", "+0.5 s".
+    /// What VoiceOver says for a step: "Show subtitles 1 second earlier", "… 0.5 seconds later".
+    public static func spokenStep(_ step: Double) -> String {
+        let amount = abs(step)
+        let unit = amount == 1 ? "second" : "seconds"
+        return "Show subtitles \(String(format: "%g", amount)) \(unit) \(step < 0 ? "earlier" : "later")"
+    }
+
     public static func stepTitle(_ step: Double) -> String {
         "\(step < 0 ? "−" : "+")\(String(format: "%g", abs(step))) s"
     }

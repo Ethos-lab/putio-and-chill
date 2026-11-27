@@ -67,3 +67,9 @@ import Testing
         #expect(finder.choice?.putioKey == "mkv-en", "the same subtitle stays on")
     }
 }
+
+@Test func spokenStepsSayOneSecond() {
+    #expect(SubtitleTiming.spokenStep(-1) == "Show subtitles 1 second earlier")
+    #expect(SubtitleTiming.spokenStep(0.5) == "Show subtitles 0.5 seconds later")
+    #expect(SubtitleTiming.spokenStep(-5) == "Show subtitles 5 seconds earlier")
+}

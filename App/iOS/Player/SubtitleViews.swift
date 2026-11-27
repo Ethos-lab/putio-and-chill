@@ -78,8 +78,7 @@ struct SubtitleSheet: View {
                                     .font(.caption.monospacedDigit())
                                     .frame(maxWidth: .infinity)
                                     .accessibilityIdentifier("timing-step-\(String(format: "%g", step))")
-                                    .accessibilityLabel(step < 0 ? "Show subtitles \(String(format: "%g", -step)) seconds earlier"
-                                                                 : "Show subtitles \(String(format: "%g", step)) seconds later")
+                                    .accessibilityLabel(SubtitleTiming.spokenStep(step))
                             }
                         }
                         Text("\(languageName(choice.language)) · \(choice.putioKey == nil ? SubtitleMenu.openSubtitles : finder.sourceName)")

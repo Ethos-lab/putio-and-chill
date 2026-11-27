@@ -34,8 +34,7 @@ struct TVTimingPanel: View {
                         .font(.system(size: 26, weight: .semibold).monospacedDigit())
                         .focused($focused, equals: Self.id(step))
                         .accessibilityIdentifier("timing-step-\(String(format: "%g", step))")
-                        .accessibilityLabel(step < 0 ? "Show subtitles \(String(format: "%g", -step)) seconds earlier"
-                                                     : "Show subtitles \(String(format: "%g", step)) seconds later")
+                        .accessibilityLabel(SubtitleTiming.spokenStep(step))
                 }
                 Button { Task { await finder.resetTiming() } } label: {
                     Label("Reset", systemImage: "arrow.uturn.backward")
@@ -51,13 +50,15 @@ struct TVTimingPanel: View {
         .padding(40)
         .frame(maxWidth: 1300, alignment: .leading)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 40, style: .continuous))
-        .padding(.top, 50)
+        .padding(.top, 60)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
         .foregroundStyle(.white)
         .defaultFocus($focused, Self.id(SubtitleTiming.steps[0]))
         .onPlayPauseCommand { onPlayPause() }
         .onExitCommand { onClose() }
+        // Subtitles went off while open (a load failure): nothing left to time.
+        .onChange(of: finder.isShowing) { _, showing in if !showing { onClose() } }
     }
 
     private static func id(_ step: Double) -> String { "step\(step)" }
