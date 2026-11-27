@@ -120,7 +120,10 @@ public enum SubtitleMenu {
         var seen: Set<String> = []
         let first = preferred.map(LanguageMatcher.normalize).filter { byLanguage[$0] != nil && seen.insert($0).inserted }
         let rest = byLanguage.keys.filter { !seen.contains($0) }
-            .sorted { name($0).localizedCaseInsensitiveCompare(name($1)) == .orderedAscending }
+            .sorted { a, b in
+                let order = name(a).localizedCaseInsensitiveCompare(name(b))
+                return order == .orderedSame ? a < b : order == .orderedAscending
+            }
         var groups = (first + rest).map { SubtitleGroup(language: $0, name: name($0), options: byLanguage[$0] ?? []) }
         if !unknown.isEmpty { groups.append(SubtitleGroup(language: nil, name: other, options: unknown)) }
         return groups
