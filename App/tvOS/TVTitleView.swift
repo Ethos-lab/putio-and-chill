@@ -129,6 +129,8 @@ struct TVTitleActions: View {
     let model: TitleModel
     let item: CatalogItem
     var showsDetails = false
+    /// Right after the main button (Play, Resume, Get & Watch…): Surprise Me's Shuffle and Seen it.
+    var afterPrimary: AnyView?
     @Environment(AppModel.self) private var app
     @Environment(TVRouter.self) private var router
     @State private var working = false
@@ -148,6 +150,8 @@ struct TVTitleActions: View {
                     if showsDetails {
                         Button { router.open(item) } label: { Label("Episodes", systemImage: "list.bullet") }.tvPill()
                             .focused($primaryFocused)
+                        // Nothing to play or get: Episodes is the main button.
+                        if !showHasPrimary { afterMain }
                     }
                 }
                 TVMyListCircle(item: item)
@@ -179,6 +183,7 @@ struct TVTitleActions: View {
                 Label("Resume \(Self.episodeLabel(entry))", systemImage: "play.fill")
             }
             .tvPill().focused($primaryFocused)
+            afterMain
             TVPlayFromButton(choices: model.playChoices(season: entry.match?.season, episode: entry.match?.episode), current: entry)
         } else if let next = card?.upNext {
             if let entry = next.entry {
@@ -186,12 +191,15 @@ struct TVTitleActions: View {
                     Label("Play \(next.episodeLabel)", systemImage: "play.fill")
                 }
                 .tvPill().focused($primaryFocused)
+                afterMain
                 TVPlayFromButton(choices: model.playChoices(season: entry.match?.season, episode: entry.match?.episode), current: entry)
             } else if case let .downloading(transfer) = model.action(season: next.season, episode: next.episode) {
                 TVTransferStatus(transfer: transfer)
+                afterMain
             } else if !app.canGet {
                 // Getting it needs put.io and its search-sources.json: just say what's next.
                 Text(next.label).font(.system(size: 24, weight: .semibold)).foregroundStyle(TVMetrics.secondaryText)
+                afterMain
             } else {
                 Button { Task { await get(season: next.season, episode: next.episode) } } label: {
                     if working { Label("Matching…", systemImage: "hourglass") } else {
@@ -199,15 +207,29 @@ struct TVTitleActions: View {
                     }
                 }
                 .tvPill().disabled(working).focused($primaryFocused)
+                afterMain
                 getSeasonButton(next.season)
             }
         } else if let first = app.library.matching(tmdbID: item.tmdbID).min(by: Self.episodeOrder) {
             Button { router.play(first, from: 0) } label: { Label("Play \(Self.episodeLabel(first))", systemImage: "play.fill") }
                 .tvPill().focused($primaryFocused)
+            afterMain
         } else if !showsDetails, !app.canGet {
             // Nothing to get episodes with: say so (or offer sign-in) where Play would be.
             notInLibrary
+            afterMain
         }
+    }
+
+    /// `showPrimary` shows a main button (or what stands for one); otherwise `afterPrimary` follows Episodes.
+    private var showHasPrimary: Bool {
+        let card = app.library.watchingCard(tmdbID: item.tmdbID)
+        return card?.resumeEntry != nil || card?.upNext != nil || !app.library.matching(tmdbID: item.tmdbID).isEmpty
+            || (!showsDetails && !app.canGet)
+    }
+
+    @ViewBuilder private var afterMain: some View {
+        if let afterPrimary { afterPrimary }
     }
 
     /// Beside "Get S1 E2": the whole season as one download (Versions, to pick the pack). Not on Home's hero, not
@@ -243,14 +265,17 @@ struct TVTitleActions: View {
             } else {
                 notInLibrary
             }
+            afterMain
         case .get:
             Button { Task { await get() } } label: {
                 if working { Label("Matching…", systemImage: "hourglass") } else { Label("Get & Watch", systemImage: "play.fill") }
             }
             .tvPill().disabled(working).focused($primaryFocused)
+            afterMain
             Button { openVersions() } label: { Label("Versions", systemImage: "square.stack.3d.up") }.tvPill()
         case let .play(entry):
             Button { router.play(entry, from: 0) } label: { Label("Play", systemImage: "play.fill") }.tvPill().focused($primaryFocused)
+            afterMain
             TVPlayFromButton(choices: model.playChoices(), current: entry)
             if app.canGet {
                 Button { openVersions() } label: { Label("Versions", systemImage: "square.stack.3d.up") }.tvPill()
@@ -258,6 +283,7 @@ struct TVTitleActions: View {
         case let .resume(entry, seconds):
             Button { router.play(entry, from: seconds) } label: { Label("Resume \(Format.clock(seconds))", systemImage: "play.fill") }.tvPill()
                 .focused($primaryFocused)
+            afterMain
             Button { router.play(entry, from: 0, exactStart: true) } label: { Image(systemName: "arrow.counterclockwise") }
                 .tvCircle().accessibilityLabel("Start over")
             TVPlayFromButton(choices: model.playChoices(), current: entry)
@@ -267,6 +293,7 @@ struct TVTitleActions: View {
             }
         case let .downloading(transfer):
             TVTransferStatus(transfer: transfer)
+            afterMain
             // Downloads are the account's: a Kids profile doesn't cancel them.
             if !app.isKidsActive {
                 Button("Cancel") { Task { try? await app.transfers.cancel(transfer.id) } }.tvPill()
@@ -283,6 +310,7 @@ struct TVTitleActions: View {
             } else {
                 TVNotInLibraryNote()
             }
+            afterMain
         }
     }
 

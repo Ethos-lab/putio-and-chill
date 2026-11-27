@@ -175,8 +175,9 @@ struct TVCollectionView: View {
     }
 }
 
-/// Surprise Me: pick Movies or Series and a mood; one big pick with its actions, Shuffle, and alternatives. Something
-/// not watched yet; with `mode` Blast from the Past, something watched before.
+/// Surprise Me: pick Movies or Series and a mood; one big pick with its actions (Shuffle and Seen it right after the
+/// main one), and alternatives. Something not watched, rated or marked seen yet; with `mode` Blast from the Past,
+/// something watched before.
 struct TVSurpriseView: View {
     let mode: SurpriseModel.Mode
     @Environment(AppModel.self) private var app
@@ -191,7 +192,7 @@ struct TVSurpriseView: View {
             VStack(alignment: .leading, spacing: 36) {
                 ZStack(alignment: .top) {
                     if let pick = shownPick {
-                        TVFeatured(item: pick).id(pick.id)
+                        TVFeatured(item: pick, afterPrimary: AnyView(pickButtons(pick))).id(pick.id)
                     } else {
                         Color.clear.containerRelativeFrame(.vertical) { height, _ in height * 0.84 }
                             .overlay {
@@ -208,7 +209,8 @@ struct TVSurpriseView: View {
                 if let alternatives = model.map({ app.kidsVisible($0.alternatives) }), !alternatives.isEmpty {
                     TVShelf(title: "Not feeling it?") {
                         ForEach(alternatives) { item in
-                            TVWideCard(title: item.title, subtitle: item.year.map(String.init), imagePath: item.backdropPath) {
+                            TVWideCard(title: item.title, subtitle: item.year.map(String.init), imagePath: item.backdropPath,
+                                       seen: mode == .surprise ? { seenIt(item) } : nil) {
                                 withAnimation(.easeInOut(duration: 0.35)) { model?.choose(item) }
                             }
                         }
@@ -224,13 +226,19 @@ struct TVSurpriseView: View {
             guard model == nil, let catalog = app.catalog else { return }
             let app = app
             // A Kids profile: picks only from titles rated for the child's age (waiting for their ratings).
+            // Surprise Me skips what was watched, rated or marked seen (`surpriseSeen`), not only what was watched.
             let surprise = SurpriseModel(catalog: catalog, mode: mode, watched: { app.watchedTitles() },
-                                         admit: { await app.kidsAllowed($0) })
+                                         seen: { app.surpriseSeen() }, admit: { await app.kidsAllowed($0) })
             model = surprise
+            // The IMDb history is read again when it's stale; Surprise Me's first roll waits for it (3 s at most).
+            // What arrives later takes seen titles out (`refilter`).
+            let load = Task { await app.loadWatchHistory() }
+            await Task.yield()
+            if mode == .surprise { await app.waitForWatchHistory() }
             await surprise.roll(kind: kind, mood: mood)
             // Opened before the IMDb history was read: once it's in, again.
             guard mode == .blast, surprise.knowsNothing else { return }
-            await app.loadWatchHistory()
+            await load.value
             // Already being read (Home started it): wait for it.
             var waited = 0
             while app.watchHistory.isLoading, waited < 240 {
@@ -245,11 +253,42 @@ struct TVSurpriseView: View {
         // checked again, and rolled again when the pick or an alternative isn't allowed now.
         .onChange(of: app.kidsAge()) { recheck() }
         .onChange(of: app.certifications.version) { recheck() }
+        // What's seen changed (the watch history came in, a title marked or rated): seen titles go.
+        .onChange(of: mode == .blast ? Set<String>() : app.surpriseSeen()) { refilter() }
+        // A read that ends adds titles only known once looked up; a roll that started before it may show them.
+        .onChange(of: app.watchHistory.isLoading) { _, loading in if !loading { refilter() } }
+        .onChange(of: model?.isRolling == true) { _, rolling in if !rolling { refilter() } }
     }
 
     /// The pick, when the profile may see it (a Kids profile that changed while open: nothing until `recheck` rolls).
     private var shownPick: CatalogItem? {
         model?.pick.flatMap { app.kidsAllows($0) ? $0 : nil }
+    }
+
+    /// Surprise Me: a pick or an alternative seen meanwhile is replaced; when nothing is left, rolled again.
+    private func refilter() {
+        guard mode == .surprise, let model, !model.isRolling, model.pick != nil else { return }
+        model.refilter(seen: app.surpriseSeen())
+        if model.pick == nil { Task { await model.roll(kind: kind, mood: mood) } }
+    }
+
+    private func seenIt(_ item: CatalogItem) {
+        app.markSeen(item)
+        withAnimation(.easeInOut(duration: 0.35)) { refilter() }
+    }
+
+    /// Right after the pick's main button: Shuffle, then (Surprise Me) Seen it.
+    @ViewBuilder private func pickButtons(_ pick: CatalogItem) -> some View {
+        Button { roll() } label: {
+            Label(model?.isRolling == true ? "Shuffling…" : "Shuffle", systemImage: "shuffle").fixedSize()
+        }
+        .tvPill()
+        .accessibilityLabel("Shuffle")
+        if mode == .surprise {
+            Button { seenIt(pick) } label: { Label("Seen it", systemImage: "eye").fixedSize() }
+                .tvPill()
+                .accessibilityLabel("Seen it")
+        }
     }
 
     private func recheck() {
@@ -276,16 +315,16 @@ struct TVSurpriseView: View {
                 kindChip("Movies", .movie)
                 kindChip("Series", .tv)
                 Spacer()
-                Button { roll() } label: {
-                    Label(model?.isRolling == true ? "Shuffling…" : "Shuffle", systemImage: "shuffle").fixedSize()
-                }
-                .tvPill()
             }
             HStack(spacing: 14) {
                 ForEach(Mood.allCases) { option in
                     Button { mood = option; roll() } label: { Text(option.title).lineLimit(1).fixedSize() }
                         .tvChip(selected: mood == option)
                 }
+            }
+            // Why Surprise Me may offer something already seen (IMDb ratings that are private, a list link).
+            if mode == .surprise, let problem = app.watchHistory.problem {
+                Text(problem).font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText).lineLimit(1)
             }
             if let pick = shownPick, let note = model?.note(for: pick) {
                 Label(note, systemImage: "clock.arrow.circlepath").font(.system(size: 26, weight: .semibold))

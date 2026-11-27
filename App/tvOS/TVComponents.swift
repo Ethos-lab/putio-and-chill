@@ -270,6 +270,8 @@ struct TVWideCard: View {
     var details: (title: String, open: () -> Void)?
     /// Hold Select: "Remove from Continue Watching".
     var remove: (() -> Void)?
+    /// Hold Select: "Seen it" (Surprise Me's alternatives).
+    var seen: (() -> Void)?
     let action: () -> Void
 
     var body: some View {
@@ -295,6 +297,7 @@ struct TVWideCard: View {
                 if let remove {
                     Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive, action: remove)
                 }
+                if let seen { Button("Seen it", systemImage: "eye", action: seen) }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.system(size: 23, weight: .semibold)).lineLimit(1)

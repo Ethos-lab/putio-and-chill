@@ -93,6 +93,8 @@ struct TVFeatured: View {
     let item: CatalogItem
     /// Shown under the buttons (the slider's dots).
     var footer: AnyView?
+    /// Right after the main button (Surprise Me's Shuffle and Seen it).
+    var afterPrimary: AnyView?
     @Environment(AppModel.self) private var app
     @State private var model: TitleModel?
 
@@ -105,7 +107,7 @@ struct TVFeatured: View {
                 Text(item.overview).font(.system(size: 26)).foregroundStyle(.white.opacity(0.86)).lineLimit(2)
                     .frame(maxWidth: 900, alignment: .leading)
             }
-            if let model { TVTitleActions(model: model, item: item, showsDetails: true).padding(.top, 14) }
+            if let model { TVTitleActions(model: model, item: item, showsDetails: true, afterPrimary: afterPrimary).padding(.top, 14) }
             if let footer { footer.padding(.top, 6) }
         }
         .padding(.horizontal, TVMetrics.edge)

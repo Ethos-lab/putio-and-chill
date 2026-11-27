@@ -801,14 +801,18 @@ struct DemoLatest: LatestTitlesSource {
 }
 
 /// A demo IMDb watch history: the first demo movies and a show, rated years ago (Blast from the Past).
+/// `-demoSlowHistory`: it takes 6 seconds to read (longer than Surprise Me waits for it), so it arrives after the first
+/// pick. `-demoPrivateRatings`: IMDb says the ratings are private (Surprise Me's note).
 struct DemoIMDbHistory: IMDbHistoryService {
     func watchHistory(_ ref: IMDbListRef, limit: Int) async throws -> IMDbWatchHistory {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-demoSlowHistory") { try await Task.sleep(for: .seconds(6)) }
         let rated = Date(timeIntervalSinceNow: -3 * 365 * 24 * 3600)
         let picks = Array(DemoCatalog.movies.prefix(4)) + Array(DemoCatalog.shows.prefix(1))
         return IMDbWatchHistory(titles: picks.enumerated().map { index, item in
             IMDbWatchedTitle(imdbID: "tt\(item.tmdbID)", title: item.title, kind: item.mediaType == .tv ? "tvSeries" : "movie",
                              year: item.year, rating: 9 - index % 2, date: rated)
-        }, ratingsArePrivate: false)
+        }, ratingsArePrivate: args.contains("-demoPrivateRatings"))
     }
 }
 

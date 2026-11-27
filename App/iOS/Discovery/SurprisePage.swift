@@ -2,9 +2,10 @@ import AMDBCore
 import AMDBKit
 import SwiftUI
 
-/// "Can't decide?" — a full-screen, cinematic random pick for a mood. Shuffle with the dice or a swipe;
-/// "Not feeling it?" offers other matches for the same mood. Surprise me picks something not watched yet; Blast from
-/// the past (`mode`) something watched before.
+/// "Can't decide?" — a full-screen, cinematic random pick for a mood. Shuffle with the dice (in a fixed corner) or a
+/// swipe; "Not feeling it?" offers other matches for the same mood. Surprise me picks something not watched, rated or
+/// marked seen yet ("Seen it" on the pick and each alternative takes one out); Blast from the past (`mode`) something
+/// watched before.
 struct SurprisePage: View {
     let mode: SurpriseModel.Mode
     @Environment(AppModel.self) private var app
@@ -37,9 +38,17 @@ struct SurprisePage: View {
                 VStack(alignment: .leading, spacing: 0) {
                     topBar
                     moodChips.padding(.top, 14)
+                    historyNote
                     Spacer(minLength: 20)
                     content
                     alternativesStrip.padding(.top, regular ? 28 : 20)
+                    // Outside `content` (which moves and fades with each pick): always in the same corner.
+                    HStack {
+                        Spacer()
+                        shuffleButton
+                    }
+                    .padding(.horizontal, Metrics.gutter(sizeClass))
+                    .padding(.top, 10)
                 }
                 .padding(.bottom, regular ? 28 : 12)
             }
@@ -55,13 +64,19 @@ struct SurprisePage: View {
             guard model == nil, let catalog = app.catalog else { return }
             let app = app
             // A Kids profile: picks only from titles rated for the child's age (waiting for their ratings).
+            // Surprise Me skips what was watched, rated or marked seen (`surpriseSeen`), not only what was watched.
             let picker = SurpriseModel(catalog: catalog, mode: mode, watched: { app.watchedTitles() },
-                                       admit: { await app.kidsAllowed($0) })
+                                       seen: { app.surpriseSeen() }, admit: { await app.kidsAllowed($0) })
             model = picker
+            // The IMDb history is read again when it's stale; Surprise Me's first roll waits for it (3 s at most).
+            // What arrives later takes seen titles out (`refilter`).
+            let load = Task { await app.loadWatchHistory() }
+            await Task.yield()
+            if !blast { await app.waitForWatchHistory() }
             await picker.roll(kind: kind, mood: mood)
             // Opened before the IMDb history was read: once it's in, again.
             guard blast, picker.knowsNothing else { return }
-            await app.loadWatchHistory()
+            await load.value
             // Already being read (Home started it): wait for it.
             var waited = 0
             while app.watchHistory.isLoading, waited < 240 {
@@ -77,6 +92,11 @@ struct SurprisePage: View {
         }
         .onChange(of: kind) { shuffle() }
         .onChange(of: mood) { shuffle() }
+        // What's seen changed (the watch history came in, a title marked or rated): seen titles go.
+        .onChange(of: blast ? Set<String>() : app.surpriseSeen()) { refilter() }
+        // A read that ends adds titles only known once looked up; a roll that started before it may show them.
+        .onChange(of: app.watchHistory.isLoading) { _, loading in if !loading { refilter() } }
+        .onChange(of: model?.isRolling == true) { _, rolling in if !rolling { refilter() } }
         // The profile went into or out of Kids (or to another child) while open, or a rating changed: what's shown is
         // checked again, and rolled again when the pick or an alternative isn't allowed now.
         .onChange(of: app.kidsAge()) { recheck() }
@@ -86,6 +106,18 @@ struct SurprisePage: View {
     /// The pick, when the profile may see it (a Kids profile that changed while open: nothing until `recheck` rolls).
     private var shownPick: CatalogItem? {
         model?.pick.flatMap { app.kidsAllows($0) ? $0 : nil }
+    }
+
+    /// Surprise Me: a pick or an alternative seen meanwhile is replaced; when nothing is left, rolled again.
+    private func refilter() {
+        guard !blast, let model, !model.isRolling, model.pick != nil else { return }
+        model.refilter(seen: app.surpriseSeen())
+        if model.pick == nil { Task { await model.roll(kind: kind, mood: mood) } }
+    }
+
+    private func seenIt(_ item: CatalogItem) {
+        app.markSeen(item)
+        withAnimation(.smooth(duration: 0.45)) { refilter() }
     }
 
     private func recheck() {
@@ -187,6 +219,14 @@ struct SurprisePage: View {
         }
     }
 
+    /// Why Surprise Me may offer something already seen (IMDb ratings that are private, a list link).
+    @ViewBuilder private var historyNote: some View {
+        if !blast, let problem = app.watchHistory.problem {
+            Text(problem).font(.footnote).foregroundStyle(.white.opacity(0.7)).lineLimit(2)
+                .padding(.horizontal, Metrics.gutter(sizeClass)).padding(.top, 8)
+        }
+    }
+
     // MARK: Pick
 
     @ViewBuilder private var content: some View {
@@ -195,6 +235,9 @@ struct SurprisePage: View {
                 Text("\(blast ? "FROM YOUR PAST" : "TONIGHT'S PICK") · \(mood.emoji) \(mood.title.uppercased())")
                     .font(.caption.weight(.semibold)).tracking(2).foregroundStyle(.white.opacity(0.7))
                 titleBlock(pick)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(pick.title)
+                    .accessibilityIdentifier("surprise-pick")
                 if let note = model.note(for: pick) {
                     Label(note, systemImage: "clock.arrow.circlepath")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
@@ -255,8 +298,14 @@ struct SurprisePage: View {
             Button { open(pick) } label: { Label(blast ? "Watch Again" : "Watch This", systemImage: "play.fill") }
                 .buttonStyle(.primaryPill)
             MyListButton(item: pick, iconOnly: !regular)
+            if !blast {
+                Button { seenIt(pick) } label: {
+                    if regular { Label("Seen it", systemImage: "eye") } else { Image(systemName: "eye").font(.headline).frame(width: 22, height: 22) }
+                }
+                .buttonStyle(.glassPill)
+                .accessibilityLabel("Seen it")
+            }
             Spacer(minLength: 0)
-            shuffleButton
         }
         .padding(.top, 6)
     }
@@ -299,11 +348,16 @@ struct SurprisePage: View {
                             }
                             .buttonStyle(.lift)
                             .accessibilityLabel(item.title)
+                            .contextMenu {
+                                if !blast { Button("Seen it", systemImage: "eye") { seenIt(item) } }
+                            }
                         }
                     }
                     .padding(.horizontal, Metrics.gutter(sizeClass))
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("surprise-alternatives")
         }
     }
 
