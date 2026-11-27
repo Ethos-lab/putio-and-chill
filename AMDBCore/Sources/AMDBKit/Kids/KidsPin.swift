@@ -74,16 +74,17 @@ public struct PinAttempts: Codable, Sendable, Equatable {
 
     /// Seconds left of the lock; nil when the pad takes a PIN.
     public func lockedFor(now: Date) -> TimeInterval? {
-        guard let lockedUntil, lockedUntil > now else { return nil }
-        // Capped, so a clock moved back can't lock the pad for longer than the lockout.
-        return min(lockedUntil.timeIntervalSince(now), Self.lockout)
+        guard let lockedUntil else { return nil }
+        let left = lockedUntil.timeIntervalSince(now)
+        // Further ahead than the lockout: the clock moved back, so it isn't a lock (never longer than a minute).
+        return left > 0 && left <= Self.lockout ? left : nil
     }
 
     public mutating func record(correct: Bool, now: Date) {
         if correct { self = PinAttempts(); return }
         // A try during the lock doesn't count.
         guard lockedFor(now: now) == nil else { return }
-        if let lockedUntil, lockedUntil <= now { self.lockedUntil = nil }
+        if lockedUntil != nil { lockedUntil = nil }
         wrongInARow += 1
         if wrongInARow >= Self.maxWrong {
             lockedUntil = now.addingTimeInterval(Self.lockout)

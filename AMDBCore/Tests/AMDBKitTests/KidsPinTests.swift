@@ -94,10 +94,16 @@ import Testing
         #expect(attempts.lockedFor(now: later) == 60)
     }
 
-    @Test func theLockNeverExceedsSixtySecondsWhenTheClockMovesBack() {
+    @Test func theLockNeverOutlastsSixtySecondsWhenTheClockMovesBack() {
         var attempts = PinAttempts()
         for _ in 0..<5 { attempts.record(correct: false, now: Self.t0) }
-        #expect(attempts.lockedFor(now: Self.t0.addingTimeInterval(-86_400)) == 60)
+        // A lock further ahead than the lockout is from a clock that moved back: no lock, and tries count again.
+        let dayBefore = Self.t0.addingTimeInterval(-86_400)
+        #expect(attempts.lockedFor(now: dayBefore) == nil)
+        for _ in 0..<4 { attempts.record(correct: false, now: dayBefore) }
+        #expect(attempts.lockedFor(now: dayBefore) == nil)
+        attempts.record(correct: false, now: dayBefore)
+        #expect(attempts.lockedFor(now: dayBefore) == 60)
     }
 
     @Test func wrongTriesDuringTheLockDoNotCount() {
