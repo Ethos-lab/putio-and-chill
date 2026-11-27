@@ -47,13 +47,11 @@ struct ProfilesTests {
         #expect(profiles.nameProblem("me", excluding: nil) == "There's already a profile called Me.")
         #expect(profiles.nameProblem("me", excluding: profiles.all[0].id) == nil)
         #expect(profiles.nameProblem(String(repeating: "a", count: 21), excluding: nil) == "Names can be up to 20 characters.")
-        for i in 1..<Profiles.maxCount {
+        for i in 1...9 {
             await profiles.add(Self.profile("P\(i)"))
         }
-        #expect(!profiles.canAdd)
-        await profiles.add(Self.profile("One too many"))
-        #expect(profiles.all.count == Profiles.maxCount)
-        #expect(profiles.problem == "You can have up to 6 profiles.")
+        #expect(profiles.all.count == 10, "no limit on profiles")
+        #expect(profiles.problem == nil)
         let main = profiles.all[0].id
         await profiles.delete(main)
         #expect(profiles.all.contains { $0.id == main })

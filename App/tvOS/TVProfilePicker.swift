@@ -37,7 +37,7 @@ struct TVProfilePicker: View {
                     .accessibilityAddTraits(.isHeader)
                 HStack(alignment: .top, spacing: 56) {
                     ForEach(app.profiles.all) { tile($0) }
-                    if app.profiles.canAdd { addTile }
+                    addTile
                 }
                 // Built afresh in and out of Manage Profiles: changed in place, a focused avatar stopped taking presses.
                 .id(managing)

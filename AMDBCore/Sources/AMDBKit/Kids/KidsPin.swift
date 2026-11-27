@@ -1,0 +1,97 @@
+import CommonCrypto
+import Foundation
+
+/// The parent PIN that guards leaving a Kids profile, Settings and Manage Profiles. Only a salted PBKDF2 hash is kept,
+/// in the main profile's file (`Profile.kidsPin`); the digits are never stored or logged. Four digits are a parental
+/// lock, not security against an adult.
+public struct KidsPin: Codable, Sendable, Equatable {
+    public static let rounds = 100_000
+    public static let saltLength = 16
+    public static let hashLength = 32
+    public static let digits = 4
+
+    public var salt: Data
+    public var hash: Data
+    /// When it was set; the newest wins when two copies merge.
+    public var at: Date
+
+    enum CodingKeys: String, CodingKey { case salt, hash, at }
+
+    public static func isValid(_ pin: String) -> Bool {
+        pin.count == digits && pin.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    /// A new PIN with a fresh random salt (tests pass their own). Nil for anything but 4 digits.
+    public static func make(_ pin: String, now: Date, salt: Data? = nil) -> KidsPin? {
+        guard isValid(pin) else { return nil }
+        let salt = salt ?? Data((0..<saltLength).map { _ in UInt8.random(in: .min ... .max) })
+        guard let hash = derive(pin, salt: salt, rounds: rounds, length: hashLength) else { return nil }
+        return KidsPin(salt: salt, hash: hash, at: now)
+    }
+
+    public func matches(_ pin: String) -> Bool {
+        guard Self.isValid(pin), !salt.isEmpty, !hash.isEmpty,
+              let candidate = Self.derive(pin, salt: salt, rounds: Self.rounds, length: hash.count) else { return false }
+        // Every byte compared, so the time taken doesn't tell how much matched.
+        return zip(candidate, hash).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
+    }
+
+    /// The one set last (none never wins over one).
+    public static func newest(_ a: KidsPin?, _ b: KidsPin?) -> KidsPin? {
+        guard let a else { return b }
+        guard let b else { return a }
+        return b.at > a.at ? b : a
+    }
+
+    /// PBKDF2-HMAC-SHA256.
+    static func derive(_ password: String, salt: Data, rounds: Int, length: Int) -> Data? {
+        let password = Array(password.utf8).map { CChar(bitPattern: $0) }
+        var derived = Data(count: length)
+        let status = derived.withUnsafeMutableBytes { out in
+            salt.withUnsafeBytes { saltBytes in
+                CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), password, password.count,
+                                     saltBytes.bindMemory(to: UInt8.self).baseAddress, salt.count,
+                                     CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(rounds),
+                                     out.bindMemory(to: UInt8.self).baseAddress, length)
+            }
+        }
+        return status == kCCSuccess ? derived : nil
+    }
+}
+
+/// Wrong PINs on this device: five in a row and the PIN pad refuses for a minute. Kept in UserDefaults, so a relaunch
+/// doesn't reset it.
+public struct PinAttempts: Codable, Sendable, Equatable {
+    public static let maxWrong = 5
+    public static let lockout: TimeInterval = 60
+    static let key = "amdb.kids.pinAttempts"
+
+    public var wrongInARow = 0
+    public var lockedUntil: Date?
+
+    public init() {}
+
+    /// Seconds left of the lock; nil when the pad takes a PIN.
+    public func lockedFor(now: Date) -> TimeInterval? {
+        guard let lockedUntil, lockedUntil > now else { return nil }
+        return lockedUntil.timeIntervalSince(now)
+    }
+
+    public mutating func record(correct: Bool, now: Date) {
+        if correct { self = PinAttempts(); return }
+        if let lockedUntil, lockedUntil <= now { self.lockedUntil = nil }
+        wrongInARow += 1
+        if wrongInARow >= Self.maxWrong {
+            lockedUntil = now.addingTimeInterval(Self.lockout)
+            wrongInARow = 0
+        }
+    }
+
+    public static func load(from defaults: UserDefaults) -> PinAttempts {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(PinAttempts.self, from: $0) } ?? PinAttempts()
+    }
+
+    public func save(to defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }
+    }
+}

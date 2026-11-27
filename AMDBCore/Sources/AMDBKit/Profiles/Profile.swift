@@ -169,6 +169,10 @@ public struct Profile: Codable, Sendable, Equatable, Identifiable {
     /// The profile's own ratings, 1–10, by `TitleMarks.key` (`TitleRatings`). At the top level of the file
     /// (`ratings`), like `seen`: an older build keeps unknown top-level fields. Only ever in the profile file.
     public var ratings: [String: TitleRating]
+    /// The child's birth month and year: a Kids profile (nil: an ordinary one). Never on the main profile. At the top level of the file ("kids"), so an older build keeps it.
+    public var kids: KidsInfo?
+    /// The parent PIN (main profile only), "kidsPin" in its file.
+    public var kidsPin: KidsPin?
     /// Top-level fields this build doesn't know, as JSON, written back unchanged (not part of Codable).
     public var extra: Data?
     /// Marks of the file's `seen` this build can't read (a newer build's), as a JSON object by title key, written back
@@ -182,7 +186,7 @@ public struct Profile: Codable, Sendable, Equatable, Identifiable {
         version = Self.version; self.id = id; self.name = name; picture = ProfilePicture(icon: icon); self.isMain = isMain
         createdAt = now; identityAt = now; updatedAt = now; self.settings = settings; settingsAt = now
         watch = ProfileWatchState(); myList = []; followed = []; imdbLink = nil; imdbLinkAt = now; recentSearches = []
-        subtitleChoices = [:]; ratings = [:]; extra = nil; unreadSeen = nil; unreadRatings = nil
+        subtitleChoices = [:]; ratings = [:]; kids = nil; kidsPin = nil; extra = nil; unreadSeen = nil; unreadRatings = nil
     }
 
     /// The same content ignoring `updatedAt` (to tell whether anything changed since the last save).

@@ -55,7 +55,7 @@ struct ProfilePicker: View {
                 .accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: columns(width: width), spacing: compact ? 26 : 36) {
                 ForEach(app.profiles.all) { tile($0) }
-                if app.profiles.canAdd { addTile }
+                addTile
             }
             .frame(maxWidth: 760)
             Button(managing ? "Done" : "Manage Profiles") { managing.toggle() }
@@ -73,7 +73,7 @@ struct ProfilePicker: View {
         if compact { return Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: 2) }
         let tile = avatarSize + 30, spacing: CGFloat = 28
         let fits = Int((min(width, 760 + 80) - 80 + spacing) / (tile + spacing))
-        let count = app.profiles.all.count + (app.profiles.canAdd ? 1 : 0)
+        let count = app.profiles.all.count + 1
         return Array(repeating: GridItem(.fixed(tile), spacing: spacing, alignment: .top), count: max(1, min(count, 4, max(2, fits))))
     }
 

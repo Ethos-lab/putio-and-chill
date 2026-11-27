@@ -186,6 +186,8 @@ extension Profile {
         case seen
         /// `ratings` (`TitleRatings`), added in build 55.
         case ratings
+        /// Build 56.
+        case kids, kidsPin
     }
 
     public init(from decoder: any Decoder) throws {
@@ -208,6 +210,9 @@ extension Profile {
         // Likewise per rating (`unreadRatings`); a `ratings` that isn't an object at all reads as none.
         let ratings = (try? c.decodeIfPresent([String: LenientRating].self, forKey: .ratings)).flatMap { $0 } ?? [:]
         self.ratings = ratings.compactMapValues(\.rating)
+        // Added in build 56. Unreadable reads as none; the main profile is never a Kids profile.
+        kids = isMain ? nil : (try? c.decodeIfPresent(KidsInfo.self, forKey: .kids)).flatMap { $0 }
+        kidsPin = (try? c.decodeIfPresent(KidsPin.self, forKey: .kidsPin)).flatMap { $0 }
         myList = try c.decodeIfPresent([MyListChange].self, forKey: .myList) ?? []
         followed = try c.decodeIfPresent([MyListChange].self, forKey: .followed) ?? []
         imdbLink = try c.decodeIfPresent(String.self, forKey: .imdbLink)
@@ -236,6 +241,8 @@ extension Profile {
         if !watch.titles.isEmpty { try c.encode(watch.titles, forKey: .seen) }
         // (Likewise ratings this build couldn't read.)
         if !ratings.isEmpty { try c.encode(ratings, forKey: .ratings) }
+        try c.encodeIfPresent(isMain ? nil : kids, forKey: .kids)
+        try c.encodeIfPresent(kidsPin, forKey: .kidsPin)
         try c.encode(myList, forKey: .myList)
         try c.encode(followed, forKey: .followed)
         try c.encodeIfPresent(imdbLink, forKey: .imdbLink)
@@ -257,7 +264,9 @@ extension Profile {
         m.updatedAt = newer.updatedAt
         // (Two main profiles are settled after merging: `Profiles.demotedMains`.)
         m.isMain = a.isMain || b.isMain
-        if b.identityAt > a.identityAt { m.name = b.name; m.picture = b.picture; m.identityAt = b.identityAt }
+        if b.identityAt > a.identityAt { m.name = b.name; m.picture = b.picture; m.kids = b.kids; m.identityAt = b.identityAt }
+        if m.isMain { m.kids = nil }
+        m.kidsPin = KidsPin.newest(a.kidsPin, b.kidsPin)
         if b.settingsAt > a.settingsAt { m.settings = b.settings; m.settingsAt = b.settingsAt }
         if b.imdbLinkAt > a.imdbLinkAt { m.imdbLink = b.imdbLink; m.imdbLinkAt = b.imdbLinkAt }
         m.watch.positions = mergedPositions(a.watch.positions, b.watch.positions)

@@ -3,10 +3,9 @@ import Observation
 
 /// The profiles of the signed-in put.io account. put.io holds them (`ProfileStore`); each device keeps a local copy
 /// so they work while put.io is slow or down, and merges with put.io's on `refresh`. Also knows which one is active
-/// on this device and enforces the rules (how many, which names).
+/// on this device and enforces the rules (which names).
 @Observable @MainActor
 public final class Profiles {
-    public static let maxCount = 6
     public static let maxNameLength = 20
 
     /// Main first, then by creation.
@@ -21,8 +20,6 @@ public final class Profiles {
     public private(set) var problem: String?
     /// Profiles put.io has files of that the last read couldn't take (`ProfileStore.Listing.unreadable`).
     public private(set) var unreadableInPutio: Set<String> = []
-
-    public var canAdd: Bool { all.count < Self.maxCount }
 
     static let activeKey = "amdb.profile.active"
     static let saveProblem = "Couldn't reach put.io to save profiles."
@@ -337,12 +334,8 @@ public final class Profiles {
         return nil
     }
 
-    /// Keeps and saves a new profile; refused past `maxCount`.
+    /// Keeps and saves a new profile. There is no limit on how many.
     public func add(_ profile: Profile) async {
-        guard canAdd || all.contains(where: { $0.id == profile.id }) else {
-            problem = "You can have up to \(Self.maxCount) profiles."
-            return
-        }
         keep(profile)
         await save(profile)
     }
