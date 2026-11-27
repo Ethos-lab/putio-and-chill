@@ -116,4 +116,44 @@ final class CertClock: @unchecked Sendable {
         await store.idle()
         #expect(store.lookups == 0)
     }
+
+    @Test func aFailedLookupBumpsVersionOnceTheRetryTimePasses() async {
+        let clock = CertClock()
+        let store = CertificationStore(fileURL: nil, now: { clock.now }, sleep: { _ in })
+        store.configure { _ in throw AppError.transport("offline") }
+        #expect(store.answer(for: Self.up) == .unknown)
+        let before = store.version
+        await store.idle()
+        for _ in 0..<100 where store.version == before { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(store.version == before + 1, "views asking again see a change")
+        #expect(store.answer(for: Self.up) == .unknown)
+        #expect(store.lookups == 1, "not before retryAfter")
+        clock.now.addTimeInterval(CertificationStore.retryAfter + 1)
+        #expect(store.answer(for: Self.up) == .unknown)
+        await store.idle()
+        #expect(store.lookups == 2, "after retryAfter the lookup is tried again")
+    }
+
+    @Test func removingTheLookupEndsEveryWaiter() async {
+        let store = store(delay: .seconds(30))
+        let refs = (1...6).map { TitleRef(tmdbID: $0, kind: .movie) }
+        let waiting = Task { await store.ensure(refs) }
+        try? await Task.sleep(for: .milliseconds(50))
+        store.configure(lookup: nil)
+        let started = ContinuousClock.now
+        await waiting.value
+        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(store.answer(for: refs[5]) == .unknown)
+        #expect(store.lookups == 4, "the two queued ones were dropped, and nothing new starts")
+    }
+
+    @Test func aCancelledEnsureDoesNotWaitForTheNetwork() async {
+        let store = store(delay: .seconds(30))
+        let waiting = Task { await store.ensure([Self.up]) }
+        try? await Task.sleep(for: .milliseconds(50))
+        waiting.cancel()
+        let started = ContinuousClock.now
+        await waiting.value
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
 }

@@ -51,17 +51,20 @@ public final class CertificationStore {
     @ObservationIgnored private var pending: Set<String> = []
     @ObservationIgnored private var running = 0
     @ObservationIgnored private var failedAt: [String: Date] = [:]
-    @ObservationIgnored private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    @ObservationIgnored private var waiters: [String: [UUID: CheckedContinuation<Void, Never>]] = [:]
     @ObservationIgnored private var lookup: (@Sendable (TitleRef) async throws -> AgeRating?)?
     @ObservationIgnored private let fileURL: URL?
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let sleep: @Sendable (TimeInterval) async -> Void
     @ObservationIgnored private var saving: Task<Void, Never>?
     /// Lookups started (tests).
     @ObservationIgnored private(set) var lookups = 0
 
-    public init(fileURL: URL?, now: @escaping () -> Date = Date.init) {
+    public init(fileURL: URL?, now: @escaping () -> Date = Date.init,
+                sleep: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) {
         self.fileURL = fileURL
         self.now = now
+        self.sleep = sleep
         entries = fileURL.flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:]
     }
@@ -71,6 +74,13 @@ public final class CertificationStore {
     /// The lookup to use (TMDB), or nil without one (nothing is looked up; unknown stays unknown).
     public func configure(lookup: (@Sendable (TitleRef) async throws -> AgeRating?)?) {
         self.lookup = lookup
+        if lookup == nil {
+            queue.removeAll()
+            pending.removeAll()
+            let all = waiters.values.flatMap(\.values)
+            waiters.removeAll()
+            for waiter in all { waiter.resume() }
+        }
         startLookups()
     }
 
@@ -100,8 +110,21 @@ public final class CertificationStore {
         guard lookup != nil, !missing.isEmpty else { return }
         for ref in missing { request(ref, force: true) }
         for ref in missing where entries[ref.key] == nil && pending.contains(ref.key) {
-            await withCheckedContinuation { waiters[ref.key, default: []].append($0) }
+            if Task.isCancelled { return }
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    if Task.isCancelled { continuation.resume() } else { waiters[ref.key, default: [:]][id] = continuation }
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.cancelWaiter(id, key: ref.key) }
+            }
         }
+    }
+
+    private func cancelWaiter(_ id: UUID, key: String) {
+        waiters[key]?.removeValue(forKey: id)?.resume()
+        if waiters[key]?.isEmpty == true { waiters[key] = nil }
     }
 
     // MARK: Lookups
@@ -143,8 +166,14 @@ public final class CertificationStore {
             scheduleSave()
         case .failure:
             failedAt[ref.key] = now()
+            // Views that drew the title as unknown ask again once the retry time has passed.
+            let sleep = sleep
+            Task { [weak self] in
+                await sleep(Self.retryAfter)
+                self?.version += 1
+            }
         }
-        for waiter in waiters.removeValue(forKey: ref.key) ?? [] { waiter.resume() }
+        for waiter in (waiters.removeValue(forKey: ref.key) ?? [:]).values { waiter.resume() }
         startLookups()
     }
 

@@ -69,8 +69,6 @@ extension AppModel {
 
     // MARK: PIN
 
-    /// The parent PIN, in the main profile's file.
-    public var kidsPin: KidsPin? { profiles.all.first(where: \.isMain)?.kidsPin }
     /// A PIN exists, readable or not.
     public var hasKidsPin: Bool { profiles.all.first(where: \.isMain)?.hasKidsPin ?? false }
 

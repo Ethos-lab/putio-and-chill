@@ -86,9 +86,6 @@ extension AppModel {
     /// app's (`mainUnsent`).
     static let mainUnsentKey = "amdb.profile.mainUnsent"
 
-    /// "Who's watching?" should show: on Apple TV until a profile is picked this launch; on iPhone, iPad and Mac until
-    /// one was ever picked on this device. Also with one profile (a second person is invited to add theirs), and when
-    /// the active profile went away. Before put.io's profiles are read, this device's copies tell.
     /// The profile last used on this device when it's a Kids profile: Apple TV opens straight into it instead of
     /// asking Who's watching? (leaving it needs the PIN).
     var rememberedKidsID: String? {
@@ -96,6 +93,9 @@ extension AppModel {
         return id
     }
 
+    /// "Who's watching?" should show: on Apple TV until a profile is picked this launch (it opens straight into a Kids profile used last); on iPhone, iPad and Mac until
+    /// one was ever picked on this device. Also with one profile (a second person is invited to add theirs), and when
+    /// the active profile went away. Before put.io's profiles are read, this device's copies tell.
     public var needsPicker: Bool {
         guard profiles.isEnabled, !profiles.all.isEmpty, profiles.all.count > 1 || asksWithOneProfile else { return false }
         guard profilesStarted else {

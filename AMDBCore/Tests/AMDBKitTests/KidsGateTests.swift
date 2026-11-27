@@ -60,11 +60,44 @@ import Testing
 
     @Test func aKidsProfileHasNoGetAndNoIMDb() async {
         let (app, kids) = await kidsApp()
+        var other = Profile(name: "Other", icon: .paw, isMain: false, settings: app.settings.personal, now: Self.now)
+        other.imdbLink = "https://www.imdb.com/user/ur2345678/watchlist"
+        await app.profiles.add(other)
         app.overrideReleaseSearcher(ReleaseAggregator(providers: []))
+        await app.switchProfile(to: other.id)
         #expect(app.canGet)
+        #expect(app.imdbLink == other.imdbLink)
+        #expect(app.imdbWatchlist.isConnected)
+        #expect(app.watchHistory.isLinked)
+
         await app.switchProfile(to: kids.id)
         #expect(!app.canGet)
         #expect(app.imdbLink == nil)
+        #expect(!app.imdbWatchlist.isConnected, "the watchlist is configured with no link")
+        #expect(!app.watchHistory.isLinked, "so is the history")
+        if case .failed = await app.smartGet(.movie(imdbID: "tt1", title: "Up", year: nil), target: TransferTarget(tmdbID: 1, kind: .movie, title: "Up", posterPath: nil, backdropPath: nil, season: nil, episode: nil)) {} else {
+            Issue.record("Smart Get must refuse in a Kids profile")
+        }
+
+        await app.switchProfile(to: other.id)
+        #expect(app.canGet, "an ordinary profile gets Get back")
+        #expect(app.imdbLink == other.imdbLink)
+        #expect(app.imdbWatchlist.isConnected)
+        #expect(app.watchHistory.isLinked)
+    }
+
+    @Test func aProfileWithOnlyUnreadableKidsDataStaysRestricted() async {
+        let (app, _) = await kidsApp()
+        var odd = Profile(name: "Odd", icon: .paw, isMain: false, settings: app.settings.personal, now: Self.now)
+        odd.unreadKids = Data("{\"from\":\"a newer build\"}".utf8)
+        await app.profiles.add(odd)
+        app.certifications.note(AgeRating(certification: "G", country: "US"), for: TitleRef(tmdbID: 1, kind: .movie))
+        await app.switchProfile(to: odd.id)
+        #expect(app.isKidsActive)
+        #expect(app.kidsAge() == 0)
+        #expect(app.kidsVisible([Self.movie(1), Self.movie(2)]).map(\.tmdbID) == [1], "age 0: G only")
+        #expect(app.kidsVisible([Self.movie(2)]).isEmpty, "unknown rating: hidden")
+        #expect(!app.canGet)
     }
 
     @Test func kidsAllowedWaitsForTheLookups() async {

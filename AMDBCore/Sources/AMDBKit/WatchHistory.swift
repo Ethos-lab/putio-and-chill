@@ -62,6 +62,8 @@ public final class WatchHistory {
 
     @ObservationIgnored private let fileURL: URL?
     @ObservationIgnored private var ref: IMDbListRef?
+    /// An IMDb link is set (tests).
+    var isLinked: Bool { ref != nil }
     @ObservationIgnored private var service: (any IMDbHistoryService)?
     @ObservationIgnored private var catalog: (any CatalogService)?
     @ObservationIgnored private var readDisk = false

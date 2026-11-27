@@ -679,6 +679,7 @@ public final class AppModel {
     /// missing or weak (`SeasonFallback`), its season is searched too: when the pack is better, nothing is sent and
     /// the caller asks (`.seasonOffer`). `seasonEpisodes` (TMDB's count) sets the pack's size limit.
     public func smartGet(_ query: MediaQuery, target: TransferTarget, seasonEpisodes: Int? = nil) async -> SmartGetResult {
+        guard activeKids == nil else { return .failed(.transport("Not available in this profile")) }
         let found = await smartPick(query, rule: settings.smartGet)
         if case let .episode(imdbID, title, season, episode) = query, SeasonFallback.isWeak(found.release) {
             let pack = await smartPick(.season(imdbID: imdbID, title: title, season: season),
@@ -719,6 +720,7 @@ public final class AppModel {
 
     /// Sends a release Smart Get found (or offered) to put.io.
     public func send(_ release: Release, target: TransferTarget) async -> SmartGetResult {
+        guard activeKids == nil else { return .failed(.transport("Not available in this profile")) }
         do {
             try await transfers.send(release, target: target)
             return .sent(release)
