@@ -17,6 +17,26 @@ final class ProfilesUITests: XCTestCase {
         }
     }
 
+    /// No limit: a seventh profile can be added, and Who's watching? scrolls.
+    func testMoreThanSixProfiles() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoResetSettings"]
+        app.launch()
+        XCTAssertTrue(button(app, "profile-Alex").waitForExistence(timeout: 20))
+        for name in ["P4", "P5", "P6", "P7"] {
+            let add = button(app, "profile-add")
+            for _ in 0..<4 where !add.isHittable { app.swipeUp() }
+            add.tap()
+            let field = app.textFields["profile-name"]
+            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            field.tap()
+            field.typeText(name)
+            app.buttons["profile-save"].tap()
+            XCTAssertTrue(button(app, "profile-\(name)").waitForExistence(timeout: 15))
+        }
+        XCTAssertTrue(button(app, "profile-add").exists, "still offered after seven")
+    }
+
     func testPickASwitchAndEdit() {
         let app = XCUIApplication()
         // The demo profiles have stable ids, so the pick of an earlier run would be remembered: start over.

@@ -91,6 +91,7 @@ struct SettingsView: View {
 
     @State private var confirmSignOut = false
     @State private var showProfiles = false
+    @State private var changingPin = false
     @State private var imdbLink = ""
     @State private var imdbProblem: String?
     @State private var connectingIMDb = false
@@ -111,6 +112,12 @@ struct SettingsView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("settings-profiles")
+                        // The parent PIN that guards Kids profiles (from an ordinary profile only).
+                        if app.hasKidsPin, !app.isKidsActive {
+                            Button("Change PIN") { changingPin = true }
+                                .foregroundStyle(.white)
+                                .accessibilityIdentifier("settings-change-pin")
+                        }
                     }
                 }
                 Section {
@@ -178,8 +185,11 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $organizing) { OrganizeSheet(layout: FolderLayout(settings: draft)) }
             .fullScreenCover(isPresented: $showProfiles) {
+                // Settings only shows behind the PIN in a Kids profile (`KidsPinGate`): it isn't asked again here.
                 ProfilePicker(finish: { showProfiles = false }, close: { showProfiles = false })
+                    .environment(\.kidsPinUnlocked, true)
             }
+            .sheet(isPresented: $changingPin) { PinSheet(purpose: .change) {} }
         }
         // On the stack, not the list: the list disappears and appears again with every page pushed and popped, and
         // reading the app's settings then threw away what the page just changed.

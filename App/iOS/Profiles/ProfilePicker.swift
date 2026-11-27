@@ -15,6 +15,12 @@ struct ProfilePicker: View {
     @State private var editing: ProfileEditing?
     /// The profile being switched to: its tile shows progress and nothing else takes a tap meanwhile.
     @State private var switchingTo: String?
+    /// Opened behind the PIN (`KidsPinGate`), or the PIN was entered here.
+    @Environment(\.kidsPinUnlocked) private var pinUnlocked
+    @State private var unlockedHere = false
+    /// What waits for the PIN (asked here when Who's watching? shows over a Kids profile without the gate: at launch).
+    @State private var askingPin: PinAction?
+    @State private var afterPin: PinAction?
 
     private var compact: Bool { sizeClass == .compact }
     private var avatarSize: CGFloat { compact ? 110 : 140 }
@@ -35,6 +41,17 @@ struct ProfilePicker: View {
         }
         // A new profile that took this device's history is the one watching: picked as it's saved.
         .sheet(item: $editing) { ProfileEditor(profile: $0.profile, tookHistory: { pick($0) }) }
+        .sheet(item: $askingPin, onDismiss: {
+            // Once the PIN sheet has gone: what it was asked for may present the editor.
+            guard unlockedHere, let action = afterPin else { return }
+            afterPin = nil
+            perform(action)
+        }) { action in
+            PinSheet(purpose: .check) {
+                unlockedHere = true
+                afterPin = action
+            }
+        }
         .animation(.snappy, value: managing)
         .animation(.snappy, value: app.profiles.all.map(\.id))
         .task {
@@ -58,7 +75,7 @@ struct ProfilePicker: View {
                 addTile
             }
             .frame(maxWidth: 760)
-            Button(managing ? "Done" : "Manage Profiles") { managing.toggle() }
+            Button(managing ? "Done" : "Manage Profiles") { guarded(.manage) }
                 .buttonStyle(.glassPill)
                 .disabled(switchingTo != nil)
                 .accessibilityIdentifier("profiles-manage")
@@ -130,7 +147,7 @@ struct ProfilePicker: View {
     }
 
     private var addTile: some View {
-        Button { editing = .new } label: {
+        Button { guarded(.add) } label: {
             VStack(spacing: 12) {
                 Circle()
                     .fill(.white.opacity(0.06))
@@ -180,7 +197,25 @@ struct ProfilePicker: View {
             editing = .edit(profile)
             return
         }
-        pick(profile.id)
+        // Staying in the Kids profile in use needs no PIN; anything else does.
+        if profile.id == app.activeKids?.id { pick(profile.id) } else { guarded(.pick(profile.id)) }
+    }
+
+    /// Inside a Kids profile (and not opened behind the PIN): leaving it, Manage Profiles and Add Profile ask for the
+    /// PIN first.
+    private var needsPin: Bool { app.isKidsActive && !pinUnlocked && !unlockedHere }
+
+    private func guarded(_ action: PinAction) {
+        guard switchingTo == nil else { return }
+        if needsPin { askingPin = action } else { perform(action) }
+    }
+
+    private func perform(_ action: PinAction) {
+        switch action {
+        case let .pick(id): pick(id)
+        case .manage: managing.toggle()
+        case .add: editing = .new
+        }
     }
 
     private func pick(_ id: String) {
@@ -200,6 +235,21 @@ struct ProfilePicker: View {
             finish()
             // Each profile follows its own shows: their alerts replace the last profile's.
             if switches { await EpisodeAlertScheduler.reschedule(app) }
+        }
+    }
+}
+
+/// Who's watching?'s actions that wait for the PIN inside a Kids profile.
+private enum PinAction: Identifiable {
+    case pick(String)
+    case manage
+    case add
+
+    var id: String {
+        switch self {
+        case let .pick(id): "pick-\(id)"
+        case .manage: "manage"
+        case .add: "add"
         }
     }
 }

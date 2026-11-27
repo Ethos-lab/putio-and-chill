@@ -26,10 +26,7 @@ struct PutioSignInButton<Content: View>: View {
         busy = true
         defer { busy = false }
         do {
-            let callback = try await webAuthenticationSession.authenticate(
-                using: PutioClient.authorizeURL(clientID: PutioConfig.clientID, redirectURI: PutioConfig.redirectURI),
-                callbackURLScheme: PutioConfig.callbackScheme)
-            guard let token = PutioClient.token(fromCallback: callback) else {
+            guard let token = try await PutioSignInButton<Label<Text, Image>>.requestToken(webAuthenticationSession) else {
                 problem = "put.io didn't return a sign-in. Try again."
                 return
             }
@@ -45,6 +42,14 @@ struct PutioSignInButton<Content: View>: View {
 extension PutioSignInButton where Content == Label<Text, Image> {
     init(_ title: String = "Sign in with put.io") {
         self.init { Label(title, systemImage: "person.crop.circle.badge.checkmark") }
+    }
+
+    /// put.io's own sign-in page in a web sheet; the token it returns (nil when it returned none). Also "Forgot PIN?".
+    static func requestToken(_ session: WebAuthenticationSession) async throws -> String? {
+        let callback = try await session.authenticate(
+            using: PutioClient.authorizeURL(clientID: PutioConfig.clientID, redirectURI: PutioConfig.redirectURI),
+            callbackURLScheme: PutioConfig.callbackScheme)
+        return PutioClient.token(fromCallback: callback)
     }
 }
 

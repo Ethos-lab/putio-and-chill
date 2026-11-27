@@ -100,19 +100,26 @@ struct MainView: View {
         }
         .sheet(item: $router.ratingPrompt) { RatingCard(prompt: $0) }
         .task(id: router.ratingWaiting?.id) { await showWaitingRating() }
-        .sheet(isPresented: $router.showSettings) { SettingsView() }
+        // In a Kids profile Settings (and sign-out, the media servers, Profiles in it) is behind the parent PIN.
+        .sheet(isPresented: $router.showSettings) { KidsPinGate(closesWhenKidsStarts: true) { SettingsView() } }
         .sheet(item: $router.addSource) { sheet in
-            switch sheet {
-            case .jellyfin: AddJellyfinView()
-            case .plex: AddPlexView()
-            case .webdav: AddWebDAVView()
+            // Adding a server (Plex opens plex.tv) changes the whole account: the PIN too.
+            KidsPinGate(closesWhenKidsStarts: true) {
+                switch sheet {
+                case .jellyfin: AddJellyfinView()
+                case .plex: AddPlexView()
+                case .webdav: AddWebDAVView()
+                }
             }
         }
         .addFolderFlow(isPresented: $router.addingFolder)
         .fullScreenCover(isPresented: $router.showSurprise) { SurprisePage() }
         .fullScreenCover(isPresented: $router.showBlast) { SurprisePage(mode: .blast) }
+        // Leaving a Kids profile, and managing profiles from inside one, is behind the parent PIN.
         .fullScreenCover(isPresented: $router.showProfiles) {
-            ProfilePicker(finish: { router.showProfiles = false }, close: { router.showProfiles = false })
+            KidsPinGate {
+                ProfilePicker(finish: { router.showProfiles = false }, close: { router.showProfiles = false })
+            }
         }
         .task {
             KeyNav.shared.router = router

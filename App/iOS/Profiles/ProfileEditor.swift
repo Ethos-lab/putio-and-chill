@@ -3,8 +3,9 @@ import ImageIO
 import PhotosUI
 import SwiftUI
 
-/// Adds a profile (`profile` nil) or edits one: its name, and its picture (a photo, or one of the icons). Save writes
-/// it to put.io at once. A new profile can start with this device's watch history while no profile has it yet.
+/// Adds a profile (`profile` nil) or edits one: its name, its picture (a photo, or one of the icons) and whether it's a
+/// Kids profile (the child's birth month and year). Save writes it to put.io at once; the first Kids profile makes the
+/// parent PIN first. A new profile can start with this device's watch history while no profile has it yet.
 struct ProfileEditor: View {
     let profile: Profile?
     /// A new profile took this device's history (`AppModel.claimHistory`): whoever added it is the one watching.
@@ -31,12 +32,46 @@ struct ProfileEditor: View {
     @State private var addedID: String?
     @State private var historyProblem: String?
     @FocusState private var nameFocused: Bool
+    /// "Kids profile" and the child's birth month and year. One whose Kids entry this build can't read shows as a Kids
+    /// profile and is kept as it is unless something here is changed (`kidsChanged`).
+    @State private var isKids: Bool
+    @State private var birthMonth: Int
+    @State private var birthYear: Int
+    /// Save waits for the parent PIN to be made (the first Kids profile).
+    @State private var askingForPin = false
 
     init(profile: Profile?, tookHistory: ((String) -> Void)? = nil) {
         self.profile = profile
         self.tookHistory = tookHistory
         _name = State(initialValue: profile?.name ?? "")
         _icon = State(initialValue: profile.map { ProfileIcon.named($0.picture.icon) } ?? .popcorn)
+        let birth = Self.birth(of: profile)
+        _isKids = State(initialValue: profile?.isKids ?? false)
+        _birthMonth = State(initialValue: birth.month)
+        _birthYear = State(initialValue: birth.year)
+    }
+
+    /// The birth month and year the pickers start on: the profile's, else this month eight years ago (within the years
+    /// offered).
+    private static func birth(of profile: Profile?) -> (month: Int, year: Int) {
+        let calendar = Calendar(identifier: .gregorian)
+        let now = Date()
+        let years = KidsInfo.birthYears(now: now)
+        if let kids = profile?.kids, years.contains(kids.birthYear) { return (kids.birthMonth, kids.birthYear) }
+        return (calendar.component(.month, from: now), calendar.component(.year, from: now) - 8)
+    }
+
+    /// The Kids entry as the editor would save it (nil: an ordinary profile). The main profile is never a Kids one.
+    private var kidsChoice: KidsInfo? {
+        isKids && profile?.isMain != true ? KidsInfo(birthYear: birthYear, birthMonth: birthMonth) : nil
+    }
+
+    /// Anything in the Kids section differs from the profile's.
+    private var kidsChanged: Bool {
+        guard let profile else { return kidsChoice != nil }
+        if isKids != profile.isKids { return true }
+        let start = Self.birth(of: profile)
+        return isKids && (birthMonth != start.month || birthYear != start.year)
     }
 
     private var nameProblem: String? { app.profiles.nameProblem(name, excluding: profile?.id ?? addedID) }
@@ -53,6 +88,8 @@ struct ProfileEditor: View {
                 VStack(spacing: 30) {
                     pictureHeader
                     nameField
+                    // Only an ordinary profile makes or changes a Kids profile; never the main profile.
+                    if profile?.isMain != true, !app.isKidsActive { kidsSection }
                     if profile == nil, app.hasUnclaimedHistory { historySwitch }
                     iconGrid
                     if let profile, !profile.isMain { deleteButton }
@@ -86,6 +123,7 @@ struct ProfileEditor: View {
                 }
             }
             .interactiveDismissDisabled(saving)
+            .sheet(isPresented: $askingForPin) { PinSheet(purpose: .create) { Task { await save() } } }
             .confirmationDialog("Delete \(profile?.name ?? name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete Profile", role: .destructive) { Task { await delete() } }
                 Button("Cancel", role: .cancel) {}
@@ -170,6 +208,49 @@ struct ProfileEditor: View {
             }
         }
         .onChange(of: name) { _, _ in nameEdited = true }
+    }
+
+    private var kidsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("Kids profile", isOn: $isKids)
+                .font(.subheadline.weight(.semibold))
+                .tint(Theme.good)
+                .accessibilityIdentifier("profile-kids")
+            if isKids {
+                // Outside a List a Picker shows only its value, so each one sits in a labelled row.
+                birthRow("Birth month") {
+                    Picker("Birth month", selection: $birthMonth) {
+                        ForEach(1...12, id: \.self) { Text(Calendar.current.monthSymbols[$0 - 1]).tag($0) }
+                    }
+                    .labelsHidden()
+                    .accessibilityIdentifier("profile-birth-month")
+                }
+                birthRow("Birth year") {
+                    Picker("Birth year", selection: $birthYear) {
+                        ForEach(KidsInfo.birthYears(now: Date()), id: \.self) { Text(String($0)).tag($0) }
+                    }
+                    .labelsHidden()
+                    .accessibilityIdentifier("profile-birth-year")
+                }
+                Text("Shows only movies and series rated for their age. Everything else is hidden.")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .glassRounded(16)
+        .animation(.snappy, value: isKids)
+        // The keyboard goes, so the birth month and year show.
+        .onChange(of: isKids) { _, kids in if kids { nameFocused = false } }
+    }
+
+    private func birthRow(_ title: String, @ViewBuilder picker: () -> some View) -> some View {
+        HStack {
+            Text(title).font(.subheadline).foregroundStyle(.white)
+            Spacer(minLength: 12)
+            picker()
+        }
     }
 
     private var historySwitch: some View {
@@ -302,6 +383,12 @@ struct ProfileEditor: View {
 
     private func save() async {
         guard nameProblem == nil else { return }
+        let kids = kidsChoice
+        // The first Kids profile makes the PIN first (asked twice); Save goes on once it's set.
+        if kids != nil, kidsChanged, !app.hasKidsPin {
+            askingForPin = true
+            return
+        }
         saving = true
         defer { saving = false }
         let profiles = app.profiles
@@ -312,9 +399,14 @@ struct ProfileEditor: View {
             id = profile.id
             // The latest local copy: the app may have saved this profile's watch state into it since the editor opened.
             guard var updated = profiles.all.first(where: { $0.id == id }) else { return dismiss() }
-            if updated.name != trimmed || updated.picture.icon != icon.rawValue {
+            if updated.name != trimmed || updated.picture.icon != icon.rawValue || kidsChanged {
                 updated.name = trimmed
                 updated.picture.icon = icon.rawValue
+                // Left as it was (a Kids entry this build can't read included) unless the Kids section was changed.
+                if kidsChanged {
+                    updated.kids = kids
+                    updated.unreadKids = nil
+                }
                 updated.identityAt = now
                 profiles.keep(updated)
                 await profiles.save(updated, now: now)
@@ -322,10 +414,11 @@ struct ProfileEditor: View {
         } else if let addedID {
             id = addedID
         } else {
-            let new = Profile(name: trimmed, icon: icon, isMain: false, settings: app.settings.personal, now: now)
+            var new = Profile(name: trimmed, icon: icon, isMain: false, settings: app.settings.personal, now: now)
+            new.kids = kids
             id = new.id
             await profiles.add(new)
-            // Refused (six already, added on another device meanwhile): the problem shows here.
+            // Not kept (deleted on another device meanwhile): the problem shows here.
             guard profiles.all.contains(where: { $0.id == id }) else { return }
         }
         if photoChanged, addedID == nil { await profiles.setPhoto(newPhoto, for: id, now: now) }
