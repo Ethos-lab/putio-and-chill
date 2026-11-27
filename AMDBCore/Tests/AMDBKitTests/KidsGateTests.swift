@@ -203,9 +203,42 @@ import Testing
         mine.accountUserID = 1
         let other = FakePutio()
         other.accountUserID = 2
-        let (app, _) = await kidsApp(mine, accounts: ["other": other])
-        #expect(await app.isSamePutioAccount(token: "p"))
-        #expect(!(await app.isSamePutioAccount(token: "other")))
+        let offline = FakePutio()
+        offline.accountFails = true
+        let (app, _) = await kidsApp(mine, accounts: ["other": other, "offline": offline])
+        #expect(await app.checkPutioAccount(token: "p") == .same)
+        #expect(await app.checkPutioAccount(token: "other") == .different)
+        #expect(await app.checkPutioAccount(token: "offline") == .couldNotCheck, "their account didn't answer")
+        mine.accountFails = true
+        #expect(await app.checkPutioAccount(token: "p") == .couldNotCheck, "this app's account didn't answer")
+    }
+
+    /// No PIN read yet, none set, one set: only a set PIN lets digits through; Forgot PIN? needs the main profile.
+    @Test func withNoPinNoDigitsOpenAGate() async {
+        let signedOut = AppProfilesTests().makeApp()
+        #expect(signedOut.kidsPinState == .notRead, "profiles not read yet")
+        #expect(!signedOut.kidsPinState.digitsCanPass)
+        #expect(!signedOut.kidsPinState.canReset, "nowhere to keep a new PIN yet")
+        #expect(signedOut.checkKidsPin("1234", now: Self.now) == .noPin)
+
+        let defaults = testDefaults()
+        let (app, kids) = await kidsApp(defaults: defaults)
+        await app.switchProfile(to: kids.id)
+        #expect(app.isKidsActive)
+        #expect(app.kidsPinState == .notSet, "a Kids profile made where no PIN was set")
+        #expect(!app.hasKidsPin)
+        #expect(!app.kidsPinState.digitsCanPass)
+        #expect(app.kidsPinState.canReset, "Forgot PIN? is the way through")
+        for pin in ["0000", "1234", "9999", "5555", "1111", "2222"] {
+            #expect(app.checkKidsPin(pin, now: Self.now) == .noPin, "no digits pass")
+        }
+        #expect(app.kidsPinLockedSeconds(now: Self.now) == nil, "and they aren't counted as wrong tries")
+
+        #expect(await app.setKidsPin("4321", now: Self.now))
+        #expect(app.kidsPinState == .set)
+        #expect(app.kidsPinState.digitsCanPass)
+        #expect(app.kidsPinState.canReset)
+        #expect(app.checkKidsPin("4321", now: Self.now) == .correct)
     }
 
     @Test func appleTVOpensStraightIntoAKidsProfileUsedLast() async {

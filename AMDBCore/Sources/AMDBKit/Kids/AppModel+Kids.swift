@@ -3,7 +3,30 @@ import Foundation
 
 public enum KidsAccess: Sendable, Equatable { case allowed, checking, hidden }
 
+/// A PIN typed on the pad. `noPin`: there's nothing to check it against (`kidsPinState` isn't `set`), which never
+/// lets anyone through.
 public enum PinCheck: Sendable, Equatable { case correct, wrong(triesLeft: Int), locked(seconds: Int), noPin }
+
+/// Where the parent PIN stands, for the PIN pad on every platform.
+public enum KidsPinState: Sendable, Equatable {
+    /// The main profile isn't here yet (profiles not read): nothing can be checked or set.
+    case notRead
+    /// The main profile has no PIN (a Kids profile made on another device, or by an older build).
+    case notSet
+    /// A PIN exists, readable or not.
+    case set
+
+    /// Typed digits can open a gate only against a PIN that exists. Without one, no four digits are a way out.
+    public var digitsCanPass: Bool { self == .set }
+
+    /// "Forgot PIN?" (put.io's sign-in with the account this app uses, then a new PIN): once the main profile is here
+    /// to keep the new PIN. With no PIN set it's the only way through.
+    public var canReset: Bool { self != .notRead }
+}
+
+/// "Forgot PIN?": whose put.io account the sign-in was. `couldNotCheck`: put.io didn't answer (offline, an error), so
+/// it says nothing about the account.
+public enum PutioAccountCheck: Sendable, Equatable { case same, different, couldNotCheck }
 
 /// Kids profiles: what they may see (`kidsVisible`, `kidsAccess`), and the parent PIN. Everything here is a no-op
 /// outside a Kids profile.
@@ -85,10 +108,16 @@ extension AppModel {
     // MARK: PIN
 
     /// A PIN exists, readable or not.
-    public var hasKidsPin: Bool { profiles.all.first(where: \.isMain)?.hasKidsPin ?? false }
+    public var hasKidsPin: Bool { kidsPinState == .set }
 
+    public var kidsPinState: KidsPinState {
+        guard let main = profiles.all.first(where: \.isMain) else { return .notRead }
+        return main.hasKidsPin ? .set : .notSet
+    }
+
+    /// `noPin` (nothing to check against) never counts as a try and is never a way through.
     public func checkKidsPin(_ pin: String, now: Date = Date()) -> PinCheck {
-        guard let main = profiles.all.first(where: \.isMain), main.hasKidsPin else { return .noPin }
+        guard kidsPinState.digitsCanPass, let main = profiles.all.first(where: \.isMain) else { return .noPin }
         var attempts = PinAttempts.load(from: userDefaults)
         if let wait = attempts.lockedFor(now: now) { return .locked(seconds: Int(wait.rounded(.up))) }
         let correct = main.kidsPinMatches(pin)
@@ -118,12 +147,13 @@ extension AppModel {
         return true
     }
 
-    /// "Forgot PIN?": the token put.io's own sign-in gave belongs to the account this app uses. The token is only
-    /// asked who it is, then dropped.
-    public func isSamePutioAccount(token: String) async -> Bool {
-        guard let putio, let mine = try? await putio.accountInfo(),
-              let theirs = try? await factory.makePutio(token).accountInfo() else { return false }
-        return WatchLog.account(for: mine) == WatchLog.account(for: theirs)
+    /// "Forgot PIN?": whether the token put.io's own sign-in gave belongs to the account this app uses. The token is
+    /// only asked who it is, then dropped. Either account not answering is `couldNotCheck`, never `different`.
+    public func checkPutioAccount(token: String) async -> PutioAccountCheck {
+        guard let putio else { return .couldNotCheck }
+        guard let mine = try? await putio.accountInfo(),
+              let theirs = try? await factory.makePutio(token).accountInfo() else { return .couldNotCheck }
+        return WatchLog.account(for: mine) == WatchLog.account(for: theirs) ? .same : .different
     }
 }
 

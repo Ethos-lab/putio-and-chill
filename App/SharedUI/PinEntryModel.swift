@@ -38,11 +38,24 @@ final class PinEntryModel {
 
     var lockedText: String? { lockedSeconds.map { "Too many tries. Try again in \($0) seconds." } }
 
-    /// "Forgot PIN?" is offered while the current PIN is asked (even during the wait after too many tries).
-    var canForget: Bool { stage == .current }
+    /// The current PIN is asked but none is set (a Kids profile made on another device, or by an older build): no
+    /// digits are a way through, only "Forgot PIN?".
+    var needsPinFirst: Bool { stage == .current && app.kidsPinState == .notSet }
+
+    /// What shows under the dots: the wait, then what went wrong, then why the keys are off.
+    var notice: String? {
+        lockedText ?? message ?? (needsPinFirst ? "No PIN is set yet. Use Forgot PIN? to sign in to put.io and make one." : nil)
+    }
+
+    /// The digit keys take a PIN (not while waiting, saving, or with no PIN to check against).
+    var keysEnabled: Bool { lockedSeconds == nil && !busy && !needsPinFirst }
+
+    /// "Forgot PIN?" is offered while the current PIN is asked (even during the wait after too many tries), once the
+    /// main profile is here to keep a new one.
+    var canForget: Bool { stage == .current && app.kidsPinState.canReset }
 
     func type(_ digit: Int) {
-        guard !busy, lockedSeconds == nil, digits.count < KidsPin.digits, (0...9).contains(digit) else { return }
+        guard keysEnabled, digits.count < KidsPin.digits, (0...9).contains(digit) else { return }
         digits.append(String(digit))
         message = nil
         if digits.count == KidsPin.digits { submit() }
@@ -53,14 +66,22 @@ final class PinEntryModel {
         digits.removeLast()
     }
 
-    /// put.io said it's the account this app uses: a new PIN, asked twice.
-    func forgotConfirmed() {
+    /// What put.io said about the account "Forgot PIN?" signed in with. The same one: a new PIN, asked twice.
+    func forgot(_ check: PutioAccountCheck) {
         digits = ""
-        message = nil
-        stage = .new
+        switch check {
+        case .same:
+            message = nil
+            stage = .new
+        case .different:
+            message = "That's a different put.io account. Sign in with the one this app uses."
+        case .couldNotCheck:
+            forgotFailed()
+        }
     }
 
-    func note(_ text: String) { message = text }
+    /// put.io's sign-in failed (not cancelled) or sent no token back.
+    func forgotFailed() { message = "Couldn't reach put.io. Try again." }
 
     private func submit() {
         let pin = digits
@@ -71,9 +92,9 @@ final class PinEntryModel {
             case .correct:
                 passed()
             case .noPin:
-                // No PIN was ever made: nothing to check. Profiles not read yet (no main profile here) can't tell,
-                // so that's never a way through.
-                if app.profiles.all.contains(where: \.isMain) { passed() } else { message = "Wrong PIN. Try again." }
+                // Nothing to check against is never a way through (`KidsPinState`). Profiles not read yet: the
+                // main profile may still come; with no PIN set the keys are off and only Forgot PIN? goes on.
+                message = "Wrong PIN. Try again."
             case .wrong:
                 message = "Wrong PIN. Try again."
             case .locked:
@@ -91,10 +112,11 @@ final class PinEntryModel {
             Task {
                 let saved = await app.setKidsPin(pin)
                 busy = false
+                // Either way the first entry isn't kept.
+                stage = .new
                 guard saved else {
                     // No main profile to keep it in yet (profiles not read): asked again.
                     message = app.profiles.problem ?? "Couldn't save the PIN. Try again."
-                    stage = .new
                     return
                 }
                 done()

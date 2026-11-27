@@ -8,7 +8,8 @@ import Foundation
 /// Who's watching? at launch). `-demoWhoIsWatching`: Who's watching? with the demo's one profile too (without it the
 /// demo opens straight into the app). `-demoUnclaimedHistory`: this device's history waits for a profile, so Add
 /// Profile offers "Start with this device's watch history". `-demoKids`: the demo's Kids profile is a Kids profile
-/// (13), the parent PIN is 1234, and it implies `-demoProfiles`.
+/// (13), the parent PIN is 1234, and it implies `-demoProfiles`. `-demoKidsNoPin`: the same, but no PIN was ever set
+/// (a Kids profile made on another device or by an older build).
 enum DemoMode {
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }
 
@@ -61,7 +62,10 @@ enum DemoMode {
     }
 
     /// -demoKids: the demo's "Kids" profile is a Kids profile, 13 this month, and the parent PIN is 1234 (implies -demoProfiles).
-    static var hasKids: Bool { ProcessInfo.processInfo.arguments.contains("-demoKids") }
+    static var hasKids: Bool { ProcessInfo.processInfo.arguments.contains("-demoKids") || hasKidsWithoutPin }
+
+    /// -demoKidsNoPin: -demoKids with no parent PIN set.
+    static var hasKidsWithoutPin: Bool { ProcessInfo.processInfo.arguments.contains("-demoKidsNoPin") }
 
     static var hasProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoProfiles") || hasKids }
 
@@ -101,7 +105,7 @@ enum DemoMode {
                 let calendar = Calendar(identifier: .gregorian)
                 kids.kids = KidsInfo(birthYear: calendar.component(.year, from: Date()) - 13,
                                      birthMonth: calendar.component(.month, from: Date()))
-                alex.kidsPin = KidsPin.make("1234", now: now)
+                if !hasKidsWithoutPin { alex.kidsPin = KidsPin.make("1234", now: now) }
             }
             putio.seedProfiles([alex, sam, kids])
         }

@@ -26,12 +26,11 @@ struct PutioSignInButton<Content: View>: View {
         busy = true
         defer { busy = false }
         do {
-            guard let token = try await PutioSignInButton<Label<Text, Image>>.requestToken(webAuthenticationSession) else {
-                problem = "put.io didn't return a sign-in. Try again."
-                return
-            }
+            let token = try await PutioWebSignIn.requestToken(webAuthenticationSession, ephemeral: false)
             await app.signInToPutio(token: token)
-        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+        } catch PutioWebSignIn.Problem.noToken {
+            problem = "put.io didn't return a sign-in. Try again."
+        } catch where PutioWebSignIn.isCancelled(error) {
             return
         } catch {
             problem = error.localizedDescription
@@ -43,13 +42,27 @@ extension PutioSignInButton where Content == Label<Text, Image> {
     init(_ title: String = "Sign in with put.io") {
         self.init { Label(title, systemImage: "person.crop.circle.badge.checkmark") }
     }
+}
 
-    /// put.io's own sign-in page in a web sheet; the token it returns (nil when it returned none). Also "Forgot PIN?".
-    static func requestToken(_ session: WebAuthenticationSession) async throws -> String? {
-        let callback = try await session.authenticate(
-            using: PutioClient.authorizeURL(clientID: PutioConfig.clientID, redirectURI: PutioConfig.redirectURI),
-            callbackURLScheme: PutioConfig.callbackScheme)
-        return PutioClient.token(fromCallback: callback)
+/// put.io's own sign-in page in a web sheet, for signing in (`PutioSignInButton`) and for "Forgot PIN?".
+enum PutioWebSignIn {
+    enum Problem: Error { case noToken }
+
+    /// The token put.io sends back (`Problem.noToken` when it sent none). `ephemeral`: a private browser session with
+    /// none of the browser's put.io cookies, so put.io asks for the account's password every time ("Forgot PIN?": a
+    /// child can't get through with a tap on Allow). Otherwise the shared session, as signing in always did.
+    static func requestToken(_ session: WebAuthenticationSession, ephemeral: Bool) async throws -> String {
+        let url = PutioClient.authorizeURL(clientID: PutioConfig.clientID, redirectURI: PutioConfig.redirectURI)
+        // nil: the system's default (shared) session, unchanged for signing in.
+        let callback = try await session.authenticate(using: url, callbackURLScheme: PutioConfig.callbackScheme,
+                                                      preferredBrowserSession: ephemeral ? .ephemeral : nil)
+        guard let token = PutioClient.token(fromCallback: callback) else { throw Problem.noToken }
+        return token
+    }
+
+    /// The person closed the web sheet: nothing to say.
+    static func isCancelled(_ error: any Error) -> Bool {
+        (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
     }
 }
 

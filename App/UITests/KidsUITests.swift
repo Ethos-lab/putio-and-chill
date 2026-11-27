@@ -11,9 +11,9 @@ final class KidsUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
-    func launchAsKids(reset: Bool = true) -> XCUIApplication {
+    func launchAsKids(reset: Bool = true, pin: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoKids"] + (reset ? ["-demoResetSettings"] : [])
+        app.launchArguments = ["-demo", pin ? "-demoKids" : "-demoKidsNoPin"] + (reset ? ["-demoResetSettings"] : [])
         app.launch()
         let kids = element(app, "profile-Kids")
         XCTAssertTrue(kids.waitForExistence(timeout: 20), "Who's watching?")
@@ -109,6 +109,66 @@ final class KidsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 10), "Settings asks too")
         XCTAssertTrue(app.buttons["Forgot PIN?"].exists)
         shot("kids-6-settings-gate")
+        enter("1234", in: app)
+        XCTAssertTrue(element(app, "settings-profiles").waitForExistence(timeout: 10), "Settings, after the PIN")
+        XCTAssertFalse(element(app, "settings-change-pin").exists, "no Change PIN inside a Kids profile")
+    }
+
+    /// A Kids profile with no PIN set anywhere (made on another device or by an older build): no digits open the gate;
+    /// it says a PIN must be set, and only Forgot PIN? (put.io's sign-in, not tested: it's put.io's own page) goes on.
+    func testWithNoPinSetNoDigitsOpenTheGate() {
+        let app = launchAsKids(pin: false)
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["No PIN is set yet. Use Forgot PIN? to sign in to put.io and make one."].exists)
+        XCTAssertTrue(app.buttons["Forgot PIN?"].exists, "the way through")
+        XCTAssertFalse(app.buttons["pin-key-1"].isEnabled, "the keys are off")
+        shot("kids-9-no-pin")
+        for pin in ["1234", "0000"] {
+            for digit in pin { app.buttons["pin-key-\(digit)"].tap() }
+        }
+        sleep(1)
+        XCTAssertTrue(app.staticTexts["Enter PIN"].exists, "still asking")
+        XCTAssertFalse(element(app, "settings-profiles").exists, "Settings stays shut")
+        XCTAssertFalse(app.staticTexts["Wrong PIN. Try again."].exists, "nothing was checked")
+        element(app, "pin-cancel").tap()
+
+        element(app, "profile-switch").tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 10), "leaving asks the same")
+        for digit in "1234" { app.buttons["pin-key-\(digit)"].tap() }
+        sleep(1)
+        XCTAssertFalse(app.staticTexts["Who's watching?"].exists, "the Kids profile stays")
+    }
+
+    /// The main profile is never a Kids profile: its editor has no Kids switch (another profile's has).
+    func testTheMainProfileHasNoKidsSwitch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoResetSettings"]
+        app.launch()
+        XCTAssertTrue(element(app, "profile-Alex").waitForExistence(timeout: 20))
+        openEditor("Sam", in: app)
+        XCTAssertTrue(app.switches["profile-kids"].firstMatch.exists, "an ordinary profile has the switch")
+        app.buttons["Cancel"].firstMatch.tap()
+        openEditor("Alex", in: app)
+        XCTAssertFalse(app.switches["profile-kids"].firstMatch.exists, "the main profile doesn't")
+        XCTAssertFalse(element(app, "profile-kids").exists)
+    }
+
+    /// Manage Profiles, then the profile's avatar: its editor.
+    private func openEditor(_ name: String, in app: XCUIApplication) {
+        let manage = element(app, "profiles-manage")
+        if manage.label == "Manage Profiles" {
+            manage.tap()
+            XCTAssertTrue(app.staticTexts["Manage Profiles"].waitForExistence(timeout: 5))
+        }
+        let tile = element(app, "profile-\(name)")
+        let field = app.textFields["profile-name"]
+        for _ in 0..<3 where !field.exists {
+            sleep(1)
+            if tile.isHittable { tile.tap() }
+            _ = field.waitForExistence(timeout: 4)
+        }
+        XCTAssertTrue(field.exists, "\(name)'s editor")
     }
 
     func testFiveWrongTriesWaitAMinute() {
@@ -141,6 +201,12 @@ final class KidsUITests: XCTestCase {
         enter("4321", in: app)
         XCTAssertTrue(element(app, "profile-Mia").waitForExistence(timeout: 15), "saved")
         shot("kids-5-new-kids-profile")
+        // Opened again: Mia is a Kids profile.
+        openEditor("Mia", in: app)
+        let kids = app.switches["profile-kids"].firstMatch
+        XCTAssertTrue(kids.waitForExistence(timeout: 5))
+        XCTAssertEqual(kids.value as? String, "1", "saved as a Kids profile")
+        XCTAssertTrue(app.staticTexts["Birth year"].exists)
     }
 
     /// Settings → Change PIN (an ordinary profile): the current PIN, then a new one twice; the new one is the PIN then.

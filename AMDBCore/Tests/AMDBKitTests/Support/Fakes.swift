@@ -29,7 +29,10 @@ final class FakePutio: PutioService, @unchecked Sendable {
     private(set) var accountCalls = 0
     /// Answers account info slowly (to race two refreshes).
     var accountDelays: [Duration] = []
+    /// put.io doesn't answer account info (offline).
+    var accountFails = false
     func accountInfo() async throws -> PutioAccount {
+        if lock.withLock({ accountFails }) { throw AppError.transport("offline") }
         let (delay, disk, trash) = lock.withLock { () -> (Duration, PutioAccount.Disk, Int64) in
             accountCalls += 1
             let delay = accountDelays.isEmpty ? .zero : accountDelays.removeFirst()

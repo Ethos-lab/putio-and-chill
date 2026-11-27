@@ -25,7 +25,7 @@ struct PinPadView: View {
             }
             .accessibilityElement()
             .accessibilityLabel("\(model.digits.count) of \(KidsPin.digits) digits")
-            Text(model.lockedText ?? model.message ?? " ")
+            Text(model.notice ?? " ")
                 .font(.footnote).foregroundStyle(Theme.poor).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(80), spacing: 18), count: 3), spacing: 14) {
@@ -40,8 +40,8 @@ struct PinPadView: View {
                 .accessibilityLabel("Delete")
                 .accessibilityIdentifier("pin-delete")
             }
-            .disabled(model.lockedText != nil || model.busy || forgetting)
-            if model.canForget, app.hasKidsPin {
+            .disabled(!model.keysEnabled || forgetting)
+            if model.canForget {
                 Button("Forgot PIN?") { Task { await forgot() } }
                     .font(.subheadline.weight(.semibold))
                     .tint(Theme.good)
@@ -80,17 +80,21 @@ struct PinPadView: View {
         .accessibilityIdentifier("pin-key-\(digit)")
     }
 
-    /// put.io's sign-in page; the token is only asked whose account it is, then dropped.
+    /// put.io's sign-in page in a private browser session (the password, not the browser's saved sign-in); the token
+    /// is only asked whose account it is, then dropped.
     private func forgot() async {
         forgetting = true
         defer { forgetting = false }
-        // Cancelled, or put.io returned nothing: the pad stays as it was.
-        guard let token = try? await PutioSignInButton.requestToken(webAuthenticationSession) else { return }
-        if await app.isSamePutioAccount(token: token) {
-            model.forgotConfirmed()
-        } else {
-            model.note("That's a different put.io account. Sign in with the one this app uses.")
+        let token: String
+        do {
+            token = try await PutioWebSignIn.requestToken(webAuthenticationSession, ephemeral: true)
+        } catch where PutioWebSignIn.isCancelled(error) {
+            return   // closed: the pad stays as it was
+        } catch {
+            model.forgotFailed()
+            return
         }
+        model.forgot(await app.checkPutioAccount(token: token))
     }
 }
 
@@ -130,7 +134,10 @@ struct KidsPinGate<Content: View>: View {
                     if let pin { PinPadView(model: pin, cancel: { dismiss() }) }
                 }
                 .preferredColorScheme(.dark)
-                .onAppear { if pin == nil { pin = PinEntryModel(.check, app: app) { open = true } } }
+                .onAppear {
+                    // Once it opens the pad's model (and anything typed) goes.
+                    if pin == nil { pin = PinEntryModel(.check, app: app) { open = true; pin = nil } }
+                }
             }
         }
         .onAppear { if open == nil { open = !app.isKidsActive } }
