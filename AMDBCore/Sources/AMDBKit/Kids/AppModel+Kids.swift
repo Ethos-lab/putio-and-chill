@@ -1,0 +1,115 @@
+import AMDBCore
+import Foundation
+
+public enum KidsAccess: Sendable, Equatable { case allowed, checking, hidden }
+
+public enum PinCheck: Sendable, Equatable { case correct, wrong(triesLeft: Int), locked(seconds: Int), noPin }
+
+/// Kids profiles: what they may see (`kidsVisible`, `kidsAccess`), and the parent PIN. Everything here is a no-op
+/// outside a Kids profile.
+extension AppModel {
+    /// The Kids profile the app holds (nil: an ordinary one, or profiles are off). One whose Kids entry can't be read
+    /// still counts (aged 0).
+    public var activeKids: Profile? {
+        guard profiles.isEnabled, let id = profiles.activeID ?? appliedProfileID else { return nil }
+        return profiles.all.first { $0.id == id && $0.isKids }
+    }
+
+    public var isKidsActive: Bool { activeKids != nil }
+
+    public func kidsAge(now: Date = Date()) -> Int? { activeKids?.kidsAge(on: now) }
+
+    /// Outside a Kids profile always allowed; inside, allowed only once the rating is known and fits the age.
+    public func kidsAccess(_ ref: TitleRef?) -> KidsAccess {
+        guard let age = kidsAge() else { return .allowed }
+        return access(ref, age: age)
+    }
+
+    private func access(_ ref: TitleRef?, age: Int) -> KidsAccess {
+        guard let ref else { return .hidden }
+        switch certifications.answer(for: ref) {
+        case .unknown: return .checking
+        case let .known(rating): return KidsFilter.allows(rating: rating, age: age) ? .allowed : .hidden
+        }
+    }
+
+    /// People are always shown (their credits are filtered on their page).
+    public func kidsAllows(_ item: CatalogItem) -> Bool {
+        item.mediaType == .person || kidsAccess(TitleRef(item)) == .allowed
+    }
+
+    public func kidsVisible<T>(_ values: [T], ref: (T) -> TitleRef?) -> [T] {
+        guard let age = kidsAge() else { return values }
+        return values.filter { access(ref($0), age: age) == .allowed }
+    }
+
+    public func kidsVisible(_ items: [CatalogItem]) -> [CatalogItem] {
+        guard let age = kidsAge() else { return items }
+        return items.filter { $0.mediaType == .person || access(TitleRef($0), age: age) == .allowed }
+    }
+
+    /// Library files: matched ones only, by their movie's or show's rating.
+    public func kidsVisible(_ entries: [LibraryEntry]) -> [LibraryEntry] { kidsVisible(entries) { TitleRef($0.match) } }
+
+    public func kidsVisible(_ cards: [WatchingCard]) -> [WatchingCard] {
+        kidsVisible(cards) { card in
+            switch card {
+            case let .resume(entry): TitleRef(entry.match)
+            case let .upNext(next): TitleRef(tmdbID: next.tmdbID, kind: .tv)
+            }
+        }
+    }
+
+    /// `kidsVisible` once every rating is known (Surprise Me, Top Shelf, Siri): waits for the lookups.
+    public func kidsAllowed(_ items: [CatalogItem]) async -> [CatalogItem] {
+        guard activeKids != nil else { return items }
+        await certifications.ensure(items.compactMap(TitleRef.init))
+        return kidsVisible(items)
+    }
+
+    // MARK: PIN
+
+    /// The parent PIN, in the main profile's file.
+    public var kidsPin: KidsPin? { profiles.all.first(where: \.isMain)?.kidsPin }
+    /// A PIN exists, readable or not.
+    public var hasKidsPin: Bool { profiles.all.first(where: \.isMain)?.hasKidsPin ?? false }
+
+    public func checkKidsPin(_ pin: String, now: Date = Date()) -> PinCheck {
+        guard let main = profiles.all.first(where: \.isMain), main.hasKidsPin else { return .noPin }
+        var attempts = PinAttempts.load(from: userDefaults)
+        if let wait = attempts.lockedFor(now: now) { return .locked(seconds: Int(wait.rounded(.up))) }
+        let correct = main.kidsPinMatches(pin)
+        attempts.record(correct: correct, now: now)
+        attempts.save(to: userDefaults)
+        if correct { return .correct }
+        if let wait = attempts.lockedFor(now: now) { return .locked(seconds: Int(wait.rounded(.up))) }
+        return .wrong(triesLeft: PinAttempts.maxWrong - attempts.wrongInARow)
+    }
+
+    public func kidsPinLockedSeconds(now: Date = Date()) -> Int? {
+        PinAttempts.load(from: userDefaults).lockedFor(now: now).map { Int($0.rounded(.up)) }
+    }
+
+    /// Sets (or replaces) the PIN in the main profile and saves it; wrong tries start over. False: not 4 digits, or
+    /// no main profile yet.
+    @discardableResult
+    public func setKidsPin(_ pin: String, now: Date = Date()) async -> Bool {
+        guard var main = profiles.all.first(where: \.isMain), let new = KidsPin.make(pin, now: ProfileFile.rounded(now)) else {
+            return false
+        }
+        main.kidsPin = new
+        main.unreadKidsPin = nil
+        profiles.keep(main)
+        PinAttempts().save(to: userDefaults)
+        await profiles.save(main, now: now)
+        return true
+    }
+
+    /// "Forgot PIN?": the token put.io's own sign-in gave belongs to the account this app uses. The token is only
+    /// asked who it is, then dropped.
+    public func isSamePutioAccount(token: String) async -> Bool {
+        guard let putio, let mine = try? await putio.accountInfo(),
+              let theirs = try? await factory.makePutio(token).accountInfo() else { return false }
+        return WatchLog.account(for: mine) == WatchLog.account(for: theirs)
+    }
+}

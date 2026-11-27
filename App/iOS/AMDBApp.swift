@@ -30,6 +30,7 @@ struct AMDBApp: App {
                        subtitleCache: SubtitleFileCache(directory: SubtitleFileCache.defaultDirectory()),
                        libraryCache: LibraryCache(fileURL: LibraryCache.defaultURL()), latestFeedURL: LatestFeed.defaultURL(),
                        watchHistoryURL: WatchHistory.defaultURL(),
+                       certificationsURL: CertificationStore.defaultURL(),
                        watchLogStore: KeychainWatchLogStore(), deviceName: UIDevice.current.name)
         _model = State(initialValue: model)
         _downloader = State(initialValue: OfflineDownloader(app: model))

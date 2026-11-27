@@ -89,14 +89,25 @@ extension AppModel {
     /// "Who's watching?" should show: on Apple TV until a profile is picked this launch; on iPhone, iPad and Mac until
     /// one was ever picked on this device. Also with one profile (a second person is invited to add theirs), and when
     /// the active profile went away. Before put.io's profiles are read, this device's copies tell.
+    /// The profile last used on this device when it's a Kids profile: Apple TV opens straight into it instead of
+    /// asking Who's watching? (leaving it needs the PIN).
+    var rememberedKidsID: String? {
+        guard let id = profiles.rememberedID, profiles.all.first(where: { $0.id == id })?.isKids == true else { return nil }
+        return id
+    }
+
     public var needsPicker: Bool {
         guard profiles.isEnabled, !profiles.all.isEmpty, profiles.all.count > 1 || asksWithOneProfile else { return false }
-        guard profilesStarted else { return !profilePicked && (asksWhoIsWatchingEveryLaunch || profiles.rememberedID == nil) }
+        guard profilesStarted else {
+            return !profilePicked && ((asksWhoIsWatchingEveryLaunch && rememberedKidsID == nil) || profiles.rememberedID == nil)
+        }
         return !profilePicked || profiles.activeID == nil
     }
 
     /// The IMDb watchlist link in use: the active profile's for a profile other than the main one, else the token.
+    /// A Kids profile has none: no IMDb history or watchlist sync.
     public var imdbLink: String? {
+        guard activeKids == nil else { return nil }
         guard !appliedIsMain, appliedProfileID != nil else { return tokens.read(.imdb) }
         return appliedOtherProfile?.imdbLink
     }
@@ -887,13 +898,13 @@ extension AppModel {
         // Picked on Who's watching? meanwhile (from this device's copies): that pick stands. With the history
         // unclaimed nothing is applied: the pick decides whose it is.
         if !profilePicked, !hasUnclaimedHistory {
-            let remembered = asksWhoIsWatchingEveryLaunch ? nil : profiles.rememberedID
+            let remembered = asksWhoIsWatchingEveryLaunch ? rememberedKidsID : profiles.rememberedID
             let main = profiles.all.first(where: \.isMain) ?? profiles.all.first
             // The main profile made from this device's data is applied on every device (Who's watching? asks once
             // anyway); otherwise iPhone, iPad and Mac go on as the profile picked last, or as main until one is.
             // Apple TV keeps what it holds until the pick.
             let pick = madeMain ? main
-                : asksWhoIsWatchingEveryLaunch ? nil
+                : asksWhoIsWatchingEveryLaunch ? remembered.flatMap { id in profiles.all.first { $0.id == id } }
                 : remembered.flatMap { id in profiles.all.first { $0.id == id } } ?? main
             if let pick {
                 if remembered != nil, !madeMain { profilePicked = true }

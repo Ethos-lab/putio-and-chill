@@ -7,7 +7,8 @@ import Foundation
 /// (also `profile-add`; Apple TV also `profile-edit`). `-demoProfiles`: the demo put.io holds three profiles (on Apple TV,
 /// Who's watching? at launch). `-demoWhoIsWatching`: Who's watching? with the demo's one profile too (without it the
 /// demo opens straight into the app). `-demoUnclaimedHistory`: this device's history waits for a profile, so Add
-/// Profile offers "Start with this device's watch history".
+/// Profile offers "Start with this device's watch history". `-demoKids`: the demo's Kids profile is a Kids profile
+/// (13), the parent PIN is 1234, and it implies `-demoProfiles`.
 enum DemoMode {
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }
 
@@ -59,7 +60,10 @@ enum DemoMode {
         playURL.map { PutioFile(id: playFileID, name: $0.lastPathComponent, fileType: "VIDEO", size: 50_000_000) }
     }
 
-    static var hasProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoProfiles") }
+    /// -demoKids: the demo's "Kids" profile is a Kids profile, 13 this month, and the parent PIN is 1234 (implies -demoProfiles).
+    static var hasKids: Bool { ProcessInfo.processInfo.arguments.contains("-demoKids") }
+
+    static var hasProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoProfiles") || hasKids }
 
     static var asksWithOneProfile: Bool { ProcessInfo.processInfo.arguments.contains("-demoWhoIsWatching") }
     static var hasUnclaimedHistory: Bool { ProcessInfo.processInfo.arguments.contains("-demoUnclaimedHistory") }
@@ -85,16 +89,20 @@ enum DemoMode {
         if hasProfiles {
             let now = Date(timeIntervalSince1970: 1_793_000_000)
             // Sam differs from Alex: Past Lives in My List, and Interstellar half watched.
-            var sam = Profile(name: "Sam", icon: .moon, isMain: false, settings: AppSettings.defaults.personal, now: now)
+            var sam = Profile(id: "demo-sam", name: "Sam", icon: .moon, isMain: false, settings: AppSettings.defaults.personal, now: now)
             if let pastLives = DemoCatalog.movies.first(where: { $0.title == "Past Lives" }) {
                 sam.myList = [MyListChange(title: SavedTitle(pastLives), at: now, removed: false)]
             }
             sam.watch.positions[1] = WatchProgress(seconds: 4_000, at: Date(), source: .device, watchedAt: Date())
-            putio.seedProfiles([
-                Profile(name: "Alex", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal, now: now),
-                sam,
-                Profile(name: "Kids", icon: .paw, isMain: false, settings: AppSettings.defaults.personal, now: now),
-            ])
+            var alex = Profile(id: "demo-alex", name: "Alex", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal, now: now)
+            var kids = Profile(id: "demo-kids", name: "Kids", icon: .paw, isMain: false, settings: AppSettings.defaults.personal, now: now)
+            if hasKids {
+                let calendar = Calendar(identifier: .gregorian)
+                kids.kids = KidsInfo(birthYear: calendar.component(.year, from: Date()) - 13,
+                                     birthMonth: calendar.component(.month, from: Date()))
+                alex.kidsPin = KidsPin.make("1234", now: now)
+            }
+            putio.seedProfiles([alex, sam, kids])
         }
         let factory = ServiceFactory(
             makePutio: { _ in putio },

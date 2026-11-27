@@ -162,6 +162,8 @@ public final class AppModel {
     public let imdbWatchlist: IMDbWatchlistModel
     /// What the user has watched on IMDb (Surprise Me skips it, Blast from the Past picks from it).
     public let watchHistory: WatchHistory
+    /// Age ratings for Kids profiles (looked up from TMDB, kept on the device).
+    public let certifications: CertificationStore
     /// Shows that notify about new episodes.
     public let episodeAlerts: EpisodeAlerts
     /// put.io MP4 conversions of videos Apple devices can't play as they are.
@@ -275,7 +277,7 @@ public final class AppModel {
                 bundledTMDBToken: String? = nil, ratingsCache: RatingsCache = RatingsCache(fileURL: nil),
                 bundledTraktClientID: String? = nil, bundledOpenSubtitlesKey: String? = nil, bundledMDBListKey: String? = nil,
                 subtitleCache: SubtitleFileCache = SubtitleFileCache(directory: nil),
-                libraryCache: LibraryCache = LibraryCache(fileURL: nil), latestFeedURL: URL? = nil, watchHistoryURL: URL? = nil,
+                libraryCache: LibraryCache = LibraryCache(fileURL: nil), latestFeedURL: URL? = nil, watchHistoryURL: URL? = nil, certificationsURL: URL? = nil,
                 watchLogStore: (any WatchLogStore)? = nil, deviceName: String = "This device",
                 searchSourcesTransport: any HTTPTransport = URLSessionTransport(),
                 folderAccess: (any FolderAccessing)? = nil, profilesDirectory: URL? = StorageLocation.directory) {
@@ -335,6 +337,7 @@ public final class AppModel {
         latestFeed = LatestFeed(fileURL: latestFeedURL)
         imdbWatchlist = IMDbWatchlistModel(store: store)
         watchHistory = WatchHistory(fileURL: watchHistoryURL)
+        certifications = CertificationStore(fileURL: certificationsURL)
         episodeAlerts = EpisodeAlerts(store: store)
         searchSources = SourcesFileLoader(defaults: defaults, transport: searchSourcesTransport)
         registry.onChange = { [weak self] in self?.sourcesChanged() }
@@ -382,8 +385,10 @@ public final class AppModel {
                             needsConversion: { id in await conversions.needsConversion(fileID: id) })
     }
     /// Get & Watch, Versions, Get Whole Season, Get Next Episode and Smart Get are offered: put.io is connected, its
-    /// search-sources.json was read, and at least one of its sources is switched on. Observed by every screen.
+    /// search-sources.json was read, and at least one of its sources is switched on; never in a Kids profile. Observed
+    /// by every screen.
     public var canGet: Bool {
+        guard activeKids == nil else { return false }
         guard putio != nil else { return false }
         if searcherOverridden { return true }
         return !enabledSearchSources.isEmpty
@@ -948,6 +953,10 @@ public final class AppModel {
         lastTokens = currentTokens()
         putio = tokens.read(.putio).map(factory.makePutio)
         catalog = (tokens.read(.tmdb) ?? bundledTMDBToken).map(factory.makeCatalog)
+        let lookup: (@Sendable (TitleRef) async throws -> AgeRating?)? = catalog.map { catalog in
+            { @Sendable ref in try await catalog.ageRating(ref.kind, id: ref.tmdbID) }
+        }
+        certifications.configure(lookup: lookup)
         ratingsService = (tokens.read(.mdblist) ?? bundledMDBListKey).map(factory.makeRatings)
         subtitleService = (tokens.read(.opensubtitles) ?? bundledOpenSubtitlesKey).map(factory.makeSubtitles)
         hasSubtitleSearch = subtitleService != nil
