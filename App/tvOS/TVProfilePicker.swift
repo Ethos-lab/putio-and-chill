@@ -2,8 +2,9 @@ import AMDBKit
 import SwiftUI
 
 /// "Who's watching?" on Apple TV: one row of large avatars over the welcome flow's poster wall, the last-used profile
-/// focused. Manage Profiles turns each into an edit button. `finish`: a profile was picked (the switch is done).
-/// `asks`: at launch, over the app, which needs a pick first; otherwise it's the sidebar's Switch Profile page.
+/// focused; a row that doesn't fit scrolls sideways. Manage Profiles turns each into an edit button. `finish`: a profile
+/// was picked (the switch is done). `asks`: at launch, over the app, which needs a pick first; otherwise it's the
+/// sidebar's Switch Profile page (behind the parent PIN in a Kids profile: `TVKidsPinGate`).
 struct TVProfilePicker: View {
     var asks = false
     let finish: () -> Void
@@ -14,6 +15,11 @@ struct TVProfilePicker: View {
     @State private var managing = false
     @State private var editing: TVProfileEditing?
     @FocusState private var focused: String?
+    /// The launch picker over a Kids profile (the one in use went away): what waits for the parent PIN, and what it was
+    /// entered for. Entered once, the rest of this picker doesn't ask again.
+    @State private var askingPin: TVPinAction?
+    @State private var afterPin: TVPinAction?
+    @State private var unlockedHere = false
 
     static let avatarSize: CGFloat = 220
     private static let addID = "profile-add"
@@ -38,26 +44,32 @@ struct TVProfilePicker: View {
                     .font(.system(size: 76, weight: .bold))
                     .contentTransition(.opacity)
                     .accessibilityAddTraits(.isHeader)
-                HStack(alignment: .top, spacing: 56) {
-                    ForEach(app.profiles.all) { tile($0) }
-                    addTile
+                // Centred while it fits; more profiles than that scroll sideways (the focus engine scrolls the row).
+                ViewThatFits(in: .horizontal) {
+                    avatarRow
+                    ScrollView(.horizontal) {
+                        avatarRow.padding(.horizontal, TVMetrics.edge).padding(.vertical, 30)
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollClipDisabled()
                 }
                 // Built afresh in and out of Manage Profiles: changed in place, a focused avatar stopped taking presses.
                 .id(managing)
                 .focusSection()
                 // As wide as the screen, so Down from any avatar (the outermost too) lands on it.
                 HStack {
-                    Button(managing ? "Done" : "Manage Profiles") { setManaging(!managing) }
-                        .tvPill()
-                        // Not while a pick is under way (focus is on the avatar picked, so nothing drops it).
-                        .disabled(switchingTo != nil)
-                        .focused($focused, equals: Self.manageID)
-                        .accessibilityIdentifier(Self.manageID)
+                    Button(managing ? "Done" : "Manage Profiles") {
+                        if managing { setManaging(false) } else { guarded(.manage) }
+                    }
+                    .tvPill()
+                    // Not while a pick is under way (focus is on the avatar picked, so nothing drops it).
+                    .disabled(switchingTo != nil)
+                    .focused($focused, equals: Self.manageID)
+                    .accessibilityIdentifier(Self.manageID)
                 }
                 .frame(maxWidth: .infinity)
                 .focusSection()
             }
-            // Six across fill the TV's safe width: no padding of its own.
             .defaultFocus($focused, initialFocus)
         }
         .onAppear {
@@ -71,6 +83,17 @@ struct TVProfilePicker: View {
         .onDisappear { if !asks { managing = false } }
         // A new profile that took this TV's history is the one watching: picked as it's saved.
         .fullScreenCover(item: $editing) { TVProfileEditor(profile: $0.profile, tookHistory: { pick($0) }) }
+        .fullScreenCover(item: $askingPin, onDismiss: {
+            // Once the PIN's cover has gone: what it was asked for may present the editor.
+            guard unlockedHere, let action = afterPin else { return }
+            afterPin = nil
+            perform(action)
+        }) { action in
+            TVPinSheet(purpose: .check) {
+                unlockedHere = true
+                afterPin = action
+            }
+        }
         .animation(.snappy, value: managing)
         .animation(.snappy, value: app.profiles.all.map(\.id))
         .task {
@@ -80,6 +103,13 @@ struct TVProfilePicker: View {
             if DemoMode.screen == "profile-add", asks { editing = .new }
             // Profiles added, renamed or deleted on other devices since put.io was last read.
             await app.refreshProfiles(force: true)
+        }
+    }
+
+    private var avatarRow: some View {
+        HStack(alignment: .top, spacing: 56) {
+            ForEach(app.profiles.all) { tile($0) }
+            addTile
         }
     }
 
@@ -146,10 +176,7 @@ struct TVProfilePicker: View {
     }
 
     private var addTile: some View {
-        Button {
-            guard switchingTo == nil else { return }
-            editing = .new
-        } label: {
+        Button { guarded(.add) } label: {
             TVProfileTile(name: "Add Profile") {
                 Circle()
                     .fill(.white.opacity(0.06))
@@ -176,7 +203,25 @@ struct TVProfilePicker: View {
             editing = .edit(profile)
             return
         }
-        pick(profile.id)
+        // Staying in the Kids profile in use needs no PIN; anything else does.
+        if profile.id == app.activeKids?.id { pick(profile.id) } else { guarded(.pick(profile.id)) }
+    }
+
+    /// The launch picker over a Kids profile (the Switch Profile page is behind `TVKidsPinGate`): leaving it, Manage
+    /// Profiles and Add Profile ask for the parent PIN first.
+    private var needsPin: Bool { asks && app.isKidsActive && !unlockedHere }
+
+    private func guarded(_ action: TVPinAction) {
+        guard switchingTo == nil else { return }
+        if needsPin { askingPin = action } else { perform(action) }
+    }
+
+    private func perform(_ action: TVPinAction) {
+        switch action {
+        case let .pick(id): pick(id)
+        case .manage: setManaging(true)
+        case .add: editing = .new
+        }
     }
 
     private func pick(_ id: String) {
@@ -230,6 +275,21 @@ private struct TVProfileTileStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// Who's watching?'s actions that wait for the parent PIN over a Kids profile.
+private enum TVPinAction: Identifiable {
+    case pick(String)
+    case manage
+    case add
+
+    var id: String {
+        switch self {
+        case let .pick(id): "pick-\(id)"
+        case .manage: "manage"
+        case .add: "add"
+        }
     }
 }
 

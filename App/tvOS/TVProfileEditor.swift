@@ -1,9 +1,10 @@
 import AMDBKit
 import SwiftUI
 
-/// Adds a profile (`profile` nil) or edits one on Apple TV: its name and one of the icons. A photo chosen on another
-/// device shows (there's no photo picking on TV); picking an icon replaces it, as on iPhone. Save writes it to put.io
-/// at once. A new profile can start with this TV's watch history while no profile has it yet.
+/// Adds a profile (`profile` nil) or edits one on Apple TV: its name, one of the icons, and whether it's a Kids profile
+/// (the child's birth month and year). A photo chosen on another device shows (there's no photo picking on TV); picking
+/// an icon replaces it, as on iPhone. Save writes it to put.io at once; the first Kids profile makes the parent PIN
+/// first. A new profile can start with this TV's watch history while no profile has it yet.
 struct TVProfileEditor: View {
     let profile: Profile?
     /// A new profile took this TV's history (`AppModel.claimHistory`): whoever added it is the one watching.
@@ -24,6 +25,13 @@ struct TVProfileEditor: View {
     @State private var addedID: String?
     @State private var historyProblem: String?
     @FocusState private var focus: Field?
+    /// "Kids profile" and the child's birth month and year. One whose Kids entry this build can't read shows as a Kids
+    /// profile and is kept as it is unless something here is changed (`kidsChanged`).
+    @State private var isKids: Bool
+    @State private var birthMonth: Int
+    @State private var birthYear: Int
+    /// Save waits for the parent PIN to be made (the first Kids profile).
+    @State private var askingForPin = false
 
     private enum Field: Hashable { case name, icon(ProfileIcon), save }
 
@@ -34,7 +42,37 @@ struct TVProfileEditor: View {
         self.tookHistory = tookHistory
         _name = State(initialValue: profile?.name ?? "")
         _icon = State(initialValue: profile.map { ProfileIcon.named($0.picture.icon) } ?? .popcorn)
+        let birth = Self.birth(of: profile)
+        _isKids = State(initialValue: profile?.isKids ?? false)
+        _birthMonth = State(initialValue: birth.month)
+        _birthYear = State(initialValue: birth.year)
     }
+
+    /// The birth month and year the choices start on: the profile's, else this month eight years ago (within the years
+    /// offered).
+    private static func birth(of profile: Profile?) -> (month: Int, year: Int) {
+        let calendar = Calendar(identifier: .gregorian)
+        let now = Date()
+        let years = KidsInfo.birthYears(now: now)
+        if let kids = profile?.kids, years.contains(kids.birthYear) { return (kids.birthMonth, kids.birthYear) }
+        return (calendar.component(.month, from: now), calendar.component(.year, from: now) - 8)
+    }
+
+    /// The Kids entry as the editor would save it (nil: an ordinary profile). The main profile is never a Kids one.
+    private var kidsChoice: KidsInfo? {
+        isKids && profile?.isMain != true ? KidsInfo(birthYear: birthYear, birthMonth: birthMonth) : nil
+    }
+
+    /// Anything in the Kids section differs from the profile's.
+    private var kidsChanged: Bool {
+        guard let profile else { return kidsChoice != nil }
+        if isKids != profile.isKids { return true }
+        let start = Self.birth(of: profile)
+        return isKids && (birthMonth != start.month || birthYear != start.year)
+    }
+
+    /// Only an ordinary profile makes or changes a Kids profile; never the main profile.
+    private var showsKids: Bool { profile?.isMain != true && !app.isKidsActive }
 
     private var nameProblem: String? { app.profiles.nameProblem(name, excluding: profile?.id ?? addedID) }
 
@@ -46,7 +84,12 @@ struct TVProfileEditor: View {
     private var offersHistory: Bool { profile == nil && app.hasUnclaimedHistory }
 
     var body: some View {
-        VStack(spacing: offersHistory ? 40 : 56) {
+        // The birth month and year are lists pushed over the editor (`TVChoice`).
+        NavigationStack { page }
+    }
+
+    private var page: some View {
+        VStack(spacing: offersHistory || (showsKids && isKids) ? 36 : 56) {
             Text(profile == nil ? "Add Profile" : "Edit Profile")
                 .font(.system(size: 56, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
@@ -77,6 +120,7 @@ struct TVProfileEditor: View {
         // Menu is Cancel, except while saving (put.io may still be answering).
         .onExitCommand { if !saving { dismiss() } }
         .interactiveDismissDisabled(saving)
+        .fullScreenCover(isPresented: $askingForPin) { TVPinSheet(purpose: .create) { Task { await save() } } }
         .confirmationDialog("Delete \(profile?.name ?? name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Profile", role: .destructive) { Task { await delete() } }
             Button("Cancel", role: .cancel) {}
@@ -94,8 +138,9 @@ struct TVProfileEditor: View {
     // MARK: Parts
 
     private var nameColumn: some View {
-        VStack(spacing: 36) {
-            AvatarView(profile: preview, photo: shownPhoto, size: 260)
+        VStack(spacing: showsKids && isKids ? 24 : 36) {
+            // Smaller while the birth month and year show, so everything fits on the screen.
+            AvatarView(profile: preview, photo: shownPhoto, size: showsKids && isKids ? 170 : 260)
                 .shadow(color: .black.opacity(0.5), radius: 24, y: 10)
                 .accessibilityElement()
                 .accessibilityLabel(shownPhoto == nil ? "Picture: \(Self.iconName(icon))" : "Picture: photo")
@@ -115,8 +160,30 @@ struct TVProfileEditor: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(width: 520)
+            if showsKids { kidsRows.frame(width: 520) }
         }
         .onChange(of: name) { _, _ in nameEdited = true }
+        .animation(.snappy, value: isKids)
+    }
+
+    private var kidsRows: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("Kids profile", isOn: Binding(get: { isKids }, set: { if !saving { isKids = $0 } }))
+                .accessibilityIdentifier("profile-kids")
+            if isKids {
+                TVChoice(title: "Birth month", selection: $birthMonth,
+                         options: (1...12).map { (Calendar.current.monthSymbols[$0 - 1], $0) })
+                    .accessibilityIdentifier("profile-birth-month")
+                TVChoice(title: "Birth year", selection: $birthYear,
+                         options: KidsInfo.birthYears(now: Date()).map { (String($0), $0) })
+                    .accessibilityIdentifier("profile-birth-year")
+                Text("Shows only movies and series rated for their age. Everything else is hidden.")
+                    .font(.system(size: 22))
+                    .foregroundStyle(TVMetrics.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .focusSection()
     }
 
     private var iconGrid: some View {
@@ -240,6 +307,12 @@ struct TVProfileEditor: View {
 
     private func save() async {
         guard nameProblem == nil, !saving else { return }
+        let kids = kidsChoice
+        // The first Kids profile makes the PIN first (asked twice); Save goes on once it's set.
+        if kids != nil, kidsChanged, !app.hasKidsPin {
+            askingForPin = true
+            return
+        }
         saving = true
         defer { saving = false }
         let profiles = app.profiles
@@ -250,9 +323,14 @@ struct TVProfileEditor: View {
             id = profile.id
             // The latest local copy: the app may have saved this profile's watch state into it since the editor opened.
             guard var updated = profiles.all.first(where: { $0.id == id }) else { return dismiss() }
-            if updated.name != trimmed || updated.picture.icon != icon.rawValue {
+            if updated.name != trimmed || updated.picture.icon != icon.rawValue || kidsChanged {
                 updated.name = trimmed
                 updated.picture.icon = icon.rawValue
+                // Left as it was (a Kids entry this build can't read included) unless the Kids section was changed.
+                if kidsChanged {
+                    updated.kids = kids
+                    updated.unreadKids = nil
+                }
                 updated.identityAt = now
                 profiles.keep(updated)
                 await profiles.save(updated, now: now)
@@ -260,10 +338,11 @@ struct TVProfileEditor: View {
         } else if let addedID {
             id = addedID
         } else {
-            let new = Profile(name: trimmed, icon: icon, isMain: false, settings: app.settings.personal, now: now)
+            var new = Profile(name: trimmed, icon: icon, isMain: false, settings: app.settings.personal, now: now)
+            new.kids = kids
             id = new.id
             await profiles.add(new)
-            // Refused (six already, added on another device meanwhile): the problem shows here.
+            // Not kept (deleted on another device meanwhile): the problem shows here.
             guard profiles.all.contains(where: { $0.id == id }) else { return }
         }
         if photoRemoved { await profiles.setPhoto(nil, for: id, now: now) }

@@ -24,6 +24,7 @@ struct TVSettingsView: View {
     @State private var libraryStatus: String?
 
     @State private var confirmSignOut = false
+    @State private var changingPin = false
     /// Focus starts on the first page (Playback), never on Sign Out.
     @FocusState private var focusedRow: String?
 
@@ -33,6 +34,13 @@ struct TVSettingsView: View {
                 .frame(width: 520)
                 .focusSection()
             List {
+                // The parent PIN: changed only from an ordinary profile (Settings in a Kids profile is behind it anyway).
+                if app.hasKidsPin, !app.isKidsActive {
+                    Section("Profiles") {
+                        Button("Change PIN") { changingPin = true }
+                            .accessibilityIdentifier("settings-change-pin")
+                    }
+                }
                 Section {
                     link("Media Servers", "externaldrive.connected.to.line.below.fill", .purple, value: mediaSourcesSummary) { TVMediaServersView() }
                 }
@@ -77,6 +85,7 @@ struct TVSettingsView: View {
             await app.storage.refresh()
         }
         .onChange(of: draft) { _, newValue in if loaded, newValue != app.settings { app.updateSettings(newValue) } }
+        .fullScreenCover(isPresented: $changingPin) { TVPinSheet(purpose: .change) {} }
         .alert("Sign out of put.io?", isPresented: $confirmSignOut) {
             Button("Cancel", role: .cancel) {}
             Button("Sign Out", role: .destructive) { app.setToken(nil, for: .putio) }

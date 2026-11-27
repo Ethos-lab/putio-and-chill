@@ -107,6 +107,8 @@ struct TVRootView: View {
         .preferredColorScheme(.dark)
         // Leaving the app: make sure the Top Shelf shows what you were just watching.
         .onChange(of: scenePhase) { _, phase in
+            // Back in the app, Switch Profile and Settings ask for the PIN again (in a Kids profile).
+            if phase == .background { router.pinUnlocked = [] }
             if phase != .active, app.isSignedIn {
                 TVTopShelfPublisher.publish(app, force: true)
                 app.appWillLeave { BackgroundSave.run($0, $1) }
@@ -182,6 +184,8 @@ struct TVRootView: View {
         .onChange(of: TVTopShelfPublisher.signature(app)) { _, _ in
             TVTopShelfPublisher.publish(app)
         }
+        // A page opened with the parent PIN locks again once another one is chosen.
+        .onChange(of: router.tab) { old, new in if old != new { router.pinUnlocked = [] } }
         // Into a Kids profile on a tab it doesn't have (IMDb Watchlist, Files, Downloading): Home.
         .onChange(of: app.isKidsActive, initial: true) { was, kids in
             if kids, [.imdb, .files, .transfers].contains(router.tab) { router.select(.home) }
@@ -236,15 +240,21 @@ struct TVRootView: View {
         // Who's watching? as a page rather than a cover: Menu leads back to the sidebar as on every page, and no tab is
         // left selected under a cover it never showed. Picked: Home, as the one now watching. Out of reach from the
         // player, so never a switch while a video plays.
+        // In a Kids profile both ask for the parent PIN first (`TVKidsPinGate`); Cancel goes Home.
         if app.profiles.isEnabled {
             Tab("Switch Profile", systemImage: "person.2.fill", value: TVTab.profiles) {
-                TVProfilePicker(finish: { router.select(.home) })
+                TVKidsPinGate(tab: .profiles, cancel: { router.select(.home) }) {
+                    TVProfilePicker(finish: { router.select(.home) })
+                }
             }
         }
-        // Your put.io account (opens Settings), like the profile at the top of Apple's TV app.
+        // Your put.io account (opens Settings), like the profile at the top of Apple's TV app. The gate is outside the
+        // navigation: locked again, the pages opened inside Settings go with it.
         Tab(Self.hasSidebarHeader ? "Settings" : accountName, systemImage: Self.hasSidebarHeader ? "gearshape" : "person.crop.circle.fill",
             value: TVTab.settings) {
-            NavigationStack { TVSettingsView().safeAreaPadding(.top, Self.sidebarInset) }
+            TVKidsPinGate(tab: .settings, cancel: { router.select(.home) }) {
+                NavigationStack { TVSettingsView().safeAreaPadding(.top, Self.sidebarInset) }
+            }
         }
         Tab("Search", systemImage: "magnifyingglass", value: TVTab.search) {
             stack($router.searchPath) { TVSearchView() }

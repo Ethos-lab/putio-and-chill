@@ -97,6 +97,24 @@ final class TVProfilesUITests: XCTestCase {
         shot("tv-profiles-6-home-as-kids")
     }
 
+    /// No limit: eight profiles sit in one row that scrolls; Add Profile comes after the last.
+    func testEightProfilesScrollSideways() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoManyProfiles", "-demoResetSettings", "-demoScreen", "library"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Who's watching?"].waitForExistence(timeout: 20))
+        sleep(2)
+        // Main first, then by creation (all the same here), then by name: Alex, Kids, P4…P8, Sam.
+        for _ in 0..<6 { press(.right) }
+        XCTAssertEqual(focusedLabel(app), "P8")
+        press(.right)
+        XCTAssertEqual(focusedLabel(app), "Sam", "the last profile, scrolled into view")
+        press(.right)
+        XCTAssertEqual(focusedLabel(app), "Add Profile")
+        XCTAssertTrue(app.descendants(matching: .any)["profile-add"].isHittable, "Add Profile on screen")
+        shot("tv-profiles-many")
+    }
+
     /// With one profile Apple TV still asks at launch (a second person is invited to add theirs): the profile and
     /// Add Profile; picking it goes in.
     func testAsksWithOneProfile() {

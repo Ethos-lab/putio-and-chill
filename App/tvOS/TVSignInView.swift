@@ -63,18 +63,7 @@ struct TVPutioCodeView: View {
             .frame(maxWidth: 900, alignment: .leading)
 
             if case let .waiting(code) = signIn?.phase, let qr = code.qrCodeURL {
-                VStack(spacing: 18) {
-                    AsyncImage(url: qr) { image in
-                        image.resizable().interpolation(.none).scaledToFit()
-                    } placeholder: {
-                        RoundedRectangle(cornerRadius: 24).fill(.white.opacity(0.08))
-                    }
-                    .frame(width: 420, height: 420)
-                    .padding(24)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 32))
-                    Text("Or scan with your phone").font(.callout).foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
+                TVPutioQRCode(url: qr)
             }
         }
         .padding(100)
@@ -91,6 +80,26 @@ struct TVPutioCodeView: View {
         }
         .fullScreenCover(isPresented: $addingPlex) { NavigationStack { TVAddPlexView() } }
         .fullScreenCover(isPresented: $addingWebDAV) { NavigationStack { TVAddWebDAVView() } }
+    }
+}
+
+/// put.io's QR code for the sign-in code (scanned on a phone instead of typing it at put.io/link).
+struct TVPutioQRCode: View {
+    let url: URL
+
+    var body: some View {
+        VStack(spacing: 18) {
+            AsyncImage(url: url) { image in
+                image.resizable().interpolation(.none).scaledToFit()
+            } placeholder: {
+                RoundedRectangle(cornerRadius: 24).fill(.white.opacity(0.08))
+            }
+            .frame(width: 420, height: 420)
+            .padding(24)
+            .background(.white, in: RoundedRectangle(cornerRadius: 32))
+            Text("Or scan with your phone").font(.callout).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

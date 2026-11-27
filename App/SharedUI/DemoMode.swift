@@ -9,7 +9,7 @@ import Foundation
 /// demo opens straight into the app). `-demoUnclaimedHistory`: this device's history waits for a profile, so Add
 /// Profile offers "Start with this device's watch history". `-demoKids`: the demo's Kids profile is a Kids profile
 /// (13), the parent PIN is 1234, and it implies `-demoProfiles`. `-demoKidsNoPin`: the same, but no PIN was ever set
-/// (a Kids profile made on another device or by an older build).
+/// (a Kids profile made on another device or by an older build). `-demoManyProfiles`: five more profiles (P4–P8).
 enum DemoMode {
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }
 
@@ -67,7 +67,10 @@ enum DemoMode {
     /// -demoKidsNoPin: -demoKids with no parent PIN set.
     static var hasKidsWithoutPin: Bool { ProcessInfo.processInfo.arguments.contains("-demoKidsNoPin") }
 
-    static var hasProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoProfiles") || hasKids }
+    /// -demoManyProfiles: five more profiles (P4–P8) beside the demo's three (implies -demoProfiles).
+    static var hasManyProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoManyProfiles") }
+
+    static var hasProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoProfiles") || hasKids || hasManyProfiles }
 
     static var asksWithOneProfile: Bool { ProcessInfo.processInfo.arguments.contains("-demoWhoIsWatching") }
     static var hasUnclaimedHistory: Bool { ProcessInfo.processInfo.arguments.contains("-demoUnclaimedHistory") }
@@ -107,7 +110,12 @@ enum DemoMode {
                                      birthMonth: calendar.component(.month, from: Date()))
                 if !hasKidsWithoutPin { alex.kidsPin = KidsPin.make("1234", now: now) }
             }
-            putio.seedProfiles([alex, sam, kids])
+            // UUID ids too (…004 to …008).
+            let more = hasManyProfiles ? (4...8).map {
+                Profile(id: "d3e00000-0000-4000-8000-00000000000\($0)", name: "P\($0)", icon: .star, isMain: false,
+                        settings: AppSettings.defaults.personal, now: now)
+            } : []
+            putio.seedProfiles([alex, sam, kids] + more)
         }
         let factory = ServiceFactory(
             makePutio: { _ in putio },

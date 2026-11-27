@@ -87,6 +87,10 @@ final class TVRouter {
     /// picker: the Switch Profile page is built again when the switch goes into or out of a Kids profile, and the new
     /// one must still ignore presses until the switch has finished.
     var switchingProfileTo: String?
+    /// Pages opened with the parent PIN in a Kids profile (Switch Profile, Settings; `TVKidsPinGate`). Kept here, not in
+    /// the page: the sidebar is built again into or out of a Kids profile. Emptied when another page is chosen or the app
+    /// goes to the background.
+    var pinUnlocked: Set<TVTab> = []
     /// "How was it?" on screen (`TVRatingCard`).
     var ratingPrompt: TVRatingPrompt?
     /// "How was it?" asked as a player closed: shown once the player's cover has gone and nothing else is up
