@@ -58,26 +58,26 @@ public struct AgeRating: Sendable, Hashable, Codable {
 
 /// TMDB `movie/{id}/release_dates`, or `release_dates` appended to a movie's details (snake-case decoder).
 struct ReleaseDatesRaw: Decodable {
-    struct Country: Decodable { let iso31661: String; let releaseDates: [Release]? }
+    struct Country: Decodable { let iso31661: String?; let releaseDates: [Release]? }
     struct Release: Decodable { let certification: String?; let type: Int? }
     let results: [Country]?
 
     var releases: [String: [AgeRating.Release]] {
-        Dictionary((results ?? []).map { country in
-            (country.iso31661, (country.releaseDates ?? []).map {
+        Dictionary((results ?? []).compactMap { country in
+            country.iso31661.map { ($0, (country.releaseDates ?? []).map {
                 AgeRating.Release(type: $0.type ?? 0, certification: $0.certification ?? "")
-            })
+            }) }
         }, uniquingKeysWith: +)
     }
 }
 
 /// TMDB `tv/{id}/content_ratings`, or `content_ratings` appended to a show's details (snake-case decoder).
 struct ContentRatingsRaw: Decodable {
-    struct Country: Decodable { let iso31661: String; let rating: String? }
+    struct Country: Decodable { let iso31661: String?; let rating: String? }
     let results: [Country]?
 
     var ratings: [String: String] {
-        Dictionary((results ?? []).compactMap { country in country.rating.map { (country.iso31661, $0) } },
+        Dictionary((results ?? []).compactMap { country in country.iso31661.flatMap { code in country.rating.map { (code, $0) } } },
                    uniquingKeysWith: { first, _ in first })
     }
 }
