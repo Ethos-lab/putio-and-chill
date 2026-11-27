@@ -71,7 +71,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var smartGet = SmartGetRule.recommended
     /// ISO 639-1 codes; nil audio = original track, nil subtitles = off.
     public var audioLanguage: String?
-    public var subtitleLanguage: String?
+    /// Preferred subtitle languages in order; empty = off.
+    public var subtitleLanguages: [String] = [] {
+        didSet { if subtitleLanguage != subtitleLanguages.first { subtitleLanguage = subtitleLanguages.first } }
+    }
+    /// The first preferred language (older builds read only this). Setting it makes the list that one language.
+    public var subtitleLanguage: String? {
+        didSet { if subtitleLanguages.first != subtitleLanguage { subtitleLanguages = subtitleLanguage.map { [$0] } ?? [] } }
+    }
     /// Delete movies finished in AMDB after this many days; nil = off.
     public var autoCleanDays: Int?
     /// The user has reviewed the first auto-clean list.
@@ -108,7 +115,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case sources, defaultResolution, autoPlayCountdown, autoPlayNextEpisode, oneTapGet, smartGet, audioLanguage, subtitleLanguage
+        case sources, defaultResolution, autoPlayCountdown, autoPlayNextEpisode, oneTapGet, smartGet, audioLanguage, subtitleLanguage, subtitleLanguages
         case autoCleanDays, autoCleanConfirmed, downloadDataSaver, subtitleStyle, libraryAutoUpdate, libraryUpdateMinutes
         case moviesFolder, tvFolder, seasonFolders, preferDownloads, episodeAlerts, episodeAlertHour, unsupportedVideoPlayer
         case makeRoom
@@ -127,7 +134,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         oneTapGet = try c.decodeIfPresent(Bool.self, forKey: .oneTapGet) ?? true
         smartGet = try c.decodeIfPresent(SmartGetRule.self, forKey: .smartGet) ?? .recommended
         audioLanguage = try c.decodeIfPresent(String.self, forKey: .audioLanguage)
-        subtitleLanguage = try c.decodeIfPresent(String.self, forKey: .subtitleLanguage)
+        let first = try c.decodeIfPresent(String.self, forKey: .subtitleLanguage)
+        subtitleLanguages = SubtitleLanguages.read(list: try? c.decodeIfPresent([String].self, forKey: .subtitleLanguages),
+                                                   first: first)
+        subtitleLanguage = subtitleLanguages.first
         autoCleanDays = try c.decodeIfPresent(Int.self, forKey: .autoCleanDays)
         autoCleanConfirmed = try c.decodeIfPresent(Bool.self, forKey: .autoCleanConfirmed) ?? false
         downloadDataSaver = try c.decodeIfPresent(Bool.self, forKey: .downloadDataSaver) ?? false

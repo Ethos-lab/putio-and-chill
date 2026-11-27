@@ -333,7 +333,7 @@ import Testing
         let context = SubtitleContext(fileID: entry.id, fileName: entry.file.name, title: "Sintel", tmdbID: 45745,
                                       kind: .movie, season: nil, episode: nil)
         let finder = SubtitleFinder(context: context, service: nil, putio: tracks, store: LocalStore(fileURL: nil),
-                                    cache: SubtitleFileCache(directory: nil), language: "fr", preferredLanguage: "fr",
+                                    cache: SubtitleFileCache(directory: nil), language: "fr", preferredLanguages: ["fr"],
                                     sourceName: "Home server")
         await finder.restore()
         #expect(finder.sourceName == "Home server")

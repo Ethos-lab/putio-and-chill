@@ -816,7 +816,7 @@ public final class AppModel {
     ///   listed and its original file is hashed for OpenSubtitles.
     public func subtitleFinder(for context: SubtitleContext, fileSize: Int64?, includePutio: Bool = true,
                                entry: LibraryEntry? = nil) -> SubtitleFinder {
-        let language = settings.subtitleLanguage ?? Locale.current.language.languageCode?.identifier ?? "en"
+        let language = settings.subtitleLanguages.first ?? Locale.current.language.languageCode?.identifier ?? "en"
         if let entry, !entry.isPutio {
             let source = library.source(for: entry)
             // The source's subtitle and file URLs carry its token: nothing of them is kept in the shared URL cache.
@@ -828,7 +828,7 @@ public final class AppModel {
                 }) : nil
             }
             return SubtitleFinder(context: context, service: subtitleService, putio: tracks, store: store, cache: subtitleCache,
-                                  language: language, preferredLanguage: settings.subtitleLanguage,
+                                  language: language, preferredLanguages: settings.subtitleLanguages,
                                   signedIn: openSubtitlesUser != nil, session: { [weak self] in await self?.openSubtitlesSession() },
                                   hasher: source.flatMap { PutioSubtitleSource.hasher(of: $0, entry: entry, transport: transport) },
                                   sourceName: source?.displayName ?? "the server")
@@ -847,7 +847,7 @@ public final class AppModel {
                                 text: { try await putio.subtitleText(fileID: context.fileID, key: $0) })
         }
         return SubtitleFinder(context: context, service: subtitleService, putio: source, store: store, cache: subtitleCache,
-                              language: language, preferredLanguage: settings.subtitleLanguage,
+                              language: language, preferredLanguages: settings.subtitleLanguages,
                               signedIn: openSubtitlesUser != nil, session: { [weak self] in await self?.openSubtitlesSession() },
                               hasher: hasher)
     }
@@ -865,7 +865,7 @@ public final class AppModel {
         // has it, else put.io's first subtitle. A pick the user already made for this file (including Off) stays.
         guard await store.snapshot.subtitleChoices[fileID] == nil else { return }
         let saved = tracks.filter { subtitleCache.readPutio(fileID: fileID, key: $0.key) != nil }
-        guard let pick = settings.subtitleLanguage.flatMap({ SubtitleFinder.bestTrack(saved, for: $0) }) ?? saved.first else { return }
+        guard let pick = SubtitleFinder.bestTrack(saved, for: settings.subtitleLanguages) ?? saved.first else { return }
         let choice = SubtitleFinder.choice(for: pick)
         await store.update { $0.subtitleChoices[fileID] = choice }
     }

@@ -115,7 +115,7 @@ import Testing
         let context = SubtitleContext(fileID: entry.id, fileName: entry.file.name, title: "Sintel", tmdbID: 45745,
                                       kind: .movie, season: nil, episode: nil)
         let finder = SubtitleFinder(context: context, service: nil, putio: tracks, store: LocalStore(fileURL: nil),
-                                    cache: SubtitleFileCache(directory: nil), language: "es", preferredLanguage: "es",
+                                    cache: SubtitleFileCache(directory: nil), language: "es", preferredLanguages: ["es"],
                                     sourceName: "Living Room Server")
         await finder.restore()
         // The external SRT files; the embedded PGS track is the player's.

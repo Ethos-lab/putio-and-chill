@@ -39,7 +39,13 @@ public struct ProfilePicture: Codable, Sendable, Equatable {
 /// is the device's own (downloads, the player for videos it can't play): those never change with the profile.
 public struct PersonalSettings: Codable, Sendable, Equatable {
     public var audioLanguage: String?
-    public var subtitleLanguage: String?
+    public var subtitleLanguages: [String] = [] {
+        didSet { if subtitleLanguage != subtitleLanguages.first { subtitleLanguage = subtitleLanguages.first } }
+    }
+    /// The first preferred language (older builds read only this). Setting it makes the list that one language.
+    public var subtitleLanguage: String? {
+        didSet { if subtitleLanguages.first != subtitleLanguage { subtitleLanguages = subtitleLanguage.map { [$0] } ?? [] } }
+    }
     public var subtitleStyle: SubtitleStyle
     public var autoPlayNextEpisode: Bool
     public var autoPlayCountdown: Bool
@@ -54,10 +60,13 @@ public struct PersonalSettings: Codable, Sendable, Equatable {
     /// object, written back unchanged by `ProfileFile` (not part of Codable, nor of `==`).
     public var extra: Data?
 
-    public init(audioLanguage: String?, subtitleLanguage: String?, subtitleStyle: SubtitleStyle, autoPlayNextEpisode: Bool,
-                autoPlayCountdown: Bool, defaultResolution: Int?, oneTapGet: Bool, smartGet: SmartGetRule,
+    public init(audioLanguage: String?, subtitleLanguage: String?, subtitleLanguages: [String] = [], subtitleStyle: SubtitleStyle,
+                autoPlayNextEpisode: Bool, autoPlayCountdown: Bool, defaultResolution: Int?, oneTapGet: Bool, smartGet: SmartGetRule,
                 episodeAlerts: Bool, episodeAlertHour: Int, askForRating: Bool = true) {
-        self.audioLanguage = audioLanguage; self.subtitleLanguage = subtitleLanguage; self.subtitleStyle = subtitleStyle
+        self.audioLanguage = audioLanguage
+        self.subtitleLanguages = subtitleLanguages.isEmpty ? (subtitleLanguage.map { [$0] } ?? []) : subtitleLanguages
+        self.subtitleLanguage = self.subtitleLanguages.first
+        self.subtitleStyle = subtitleStyle
         self.autoPlayNextEpisode = autoPlayNextEpisode; self.autoPlayCountdown = autoPlayCountdown
         self.defaultResolution = defaultResolution; self.oneTapGet = oneTapGet; self.smartGet = smartGet
         self.episodeAlerts = episodeAlerts; self.episodeAlertHour = episodeAlertHour; self.askForRating = askForRating
@@ -65,13 +74,13 @@ public struct PersonalSettings: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case audioLanguage, subtitleLanguage, subtitleStyle, autoPlayNextEpisode, autoPlayCountdown, defaultResolution
+        case audioLanguage, subtitleLanguage, subtitleLanguages, subtitleStyle, autoPlayNextEpisode, autoPlayCountdown, defaultResolution
         case oneTapGet, smartGet, episodeAlerts, episodeAlertHour, askForRating
     }
 
     /// The same settings; what this build doesn't know (`extra`) doesn't count.
     public static func == (a: PersonalSettings, b: PersonalSettings) -> Bool {
-        a.audioLanguage == b.audioLanguage && a.subtitleLanguage == b.subtitleLanguage && a.subtitleStyle == b.subtitleStyle
+        a.audioLanguage == b.audioLanguage && a.subtitleLanguages == b.subtitleLanguages && a.subtitleStyle == b.subtitleStyle
             && a.autoPlayNextEpisode == b.autoPlayNextEpisode && a.autoPlayCountdown == b.autoPlayCountdown
             && a.defaultResolution == b.defaultResolution && a.oneTapGet == b.oneTapGet && a.smartGet == b.smartGet
             && a.episodeAlerts == b.episodeAlerts && a.episodeAlertHour == b.episodeAlertHour
@@ -85,7 +94,10 @@ extension PersonalSettings {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings.defaults.personal
         audioLanguage = try c.decodeIfPresent(String.self, forKey: .audioLanguage)
-        subtitleLanguage = try c.decodeIfPresent(String.self, forKey: .subtitleLanguage)
+        let first = try c.decodeIfPresent(String.self, forKey: .subtitleLanguage)
+        subtitleLanguages = SubtitleLanguages.read(list: try? c.decodeIfPresent([String].self, forKey: .subtitleLanguages),
+                                                   first: first)
+        subtitleLanguage = subtitleLanguages.first
         subtitleStyle = (try? c.decodeIfPresent(SubtitleStyle.self, forKey: .subtitleStyle)) ?? d.subtitleStyle
         autoPlayNextEpisode = try c.decodeIfPresent(Bool.self, forKey: .autoPlayNextEpisode) ?? d.autoPlayNextEpisode
         autoPlayCountdown = try c.decodeIfPresent(Bool.self, forKey: .autoPlayCountdown) ?? d.autoPlayCountdown
@@ -105,13 +117,14 @@ extension AppSettings {
     /// profile file's) and the device's own settings alone.
     public var personal: PersonalSettings {
         get {
-            PersonalSettings(audioLanguage: audioLanguage, subtitleLanguage: subtitleLanguage, subtitleStyle: subtitleStyle,
+            PersonalSettings(audioLanguage: audioLanguage, subtitleLanguage: subtitleLanguage, subtitleLanguages: subtitleLanguages,
+                             subtitleStyle: subtitleStyle,
                              autoPlayNextEpisode: autoPlayNextEpisode, autoPlayCountdown: autoPlayCountdown,
                              defaultResolution: defaultResolution, oneTapGet: oneTapGet, smartGet: smartGet,
                              episodeAlerts: episodeAlerts, episodeAlertHour: episodeAlertHour, askForRating: askForRating)
         }
         set {
-            audioLanguage = newValue.audioLanguage; subtitleLanguage = newValue.subtitleLanguage
+            audioLanguage = newValue.audioLanguage; subtitleLanguages = newValue.subtitleLanguages
             subtitleStyle = newValue.subtitleStyle; autoPlayNextEpisode = newValue.autoPlayNextEpisode
             autoPlayCountdown = newValue.autoPlayCountdown; defaultResolution = newValue.defaultResolution
             oneTapGet = newValue.oneTapGet; smartGet = newValue.smartGet

@@ -222,14 +222,14 @@ public final class SubtitleFinder {
     @ObservationIgnored private let putio: PutioSubtitleSource?
     @ObservationIgnored private let store: LocalStore
     @ObservationIgnored private let cache: SubtitleFileCache
-    @ObservationIgnored private let preferredLanguage: String?
+    @ObservationIgnored private let preferredLanguages: [String]
     @ObservationIgnored private let session: @MainActor () async -> OpenSubtitlesLogin?
     @ObservationIgnored private let hasher: (@Sendable () async -> String?)?
     @ObservationIgnored private let signedIn: Bool
     @ObservationIgnored private var movieHash: String??
 
     public init(context: SubtitleContext, service: (any SubtitleService)?, putio: PutioSubtitleSource? = nil, store: LocalStore,
-                cache: SubtitleFileCache, language: String, preferredLanguage: String? = nil, signedIn: Bool = false,
+                cache: SubtitleFileCache, language: String, preferredLanguages: [String] = [], signedIn: Bool = false,
                 session: @escaping @MainActor () async -> OpenSubtitlesLogin? = { nil },
                 hasher: (@Sendable () async -> String?)? = nil, sourceName: String = "put.io") {
         self.context = context
@@ -239,7 +239,7 @@ public final class SubtitleFinder {
         self.store = store
         self.cache = cache
         self.language = Self.openSubtitlesCode(language)
-        self.preferredLanguage = preferredLanguage
+        self.preferredLanguages = preferredLanguages
         self.signedIn = signedIn
         self.session = session
         self.hasher = hasher
@@ -268,7 +268,7 @@ public final class SubtitleFinder {
             }
             return
         }
-        guard let preferredLanguage, let match = Self.bestTrack(putioTracks, for: preferredLanguage),
+        guard let match = Self.bestTrack(putioTracks, for: preferredLanguages),
               let text = await putioText(match.key) else { return }
         // Not saved: changing the language in Settings later still applies to this file.
         show(text, as: Self.choice(for: match))
@@ -294,6 +294,24 @@ public final class SubtitleFinder {
         let picked = Self.choice(for: putioTrack, offset: choice?.putioKey == putioTrack.key ? choice?.offset ?? 0 : 0)
         show(text, as: picked)
         await save(picked)
+    }
+
+    /// The track in the first of `languages` that has any; within a language, `bestTrack(_:for:)`'s order.
+    public static func bestTrack(_ tracks: [PutioSubtitle], for languages: [String]) -> PutioSubtitle? {
+        for language in languages { if let track = bestTrack(tracks, for: language) { return track } }
+        return nil
+    }
+
+    /// The preferred languages in order (else the picker's), stopping at the first with results; the picker then
+    /// shows that language.
+    public func searchPreferred() async {
+        let languages = preferredLanguages.isEmpty ? [language] : preferredLanguages.map(Self.openSubtitlesCode)
+        for candidate in languages {
+            language = candidate
+            await search()
+            if !results.isEmpty || message != nil { return }
+        }
+        language = languages.first ?? language
     }
 
     /// The track in `language`, preferring ones inside the file, then files next to it, then put.io's own fetches.

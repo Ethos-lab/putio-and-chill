@@ -102,7 +102,7 @@ private final class FakeSubtitles: SubtitleService, @unchecked Sendable {
         let store = LocalStore(fileURL: nil)
         let cache = SubtitleFileCache(directory: nil)
         let finder = SubtitleFinder(context: Self.episode, service: nil, putio: Self.putioSource(), store: store, cache: cache,
-                                    language: "en", preferredLanguage: "fa")
+                                    language: "en", preferredLanguages: ["fa"])
         await finder.restore()
         #expect(finder.putioTracks.count == 3)
         #expect(finder.text(at: 2) == "put.io fa")
@@ -114,12 +114,12 @@ private final class FakeSubtitles: SubtitleService, @unchecked Sendable {
 
         // Next time: the saved pick wins over the preferred language; then "off" sticks too.
         let again = SubtitleFinder(context: Self.episode, service: nil, putio: Self.putioSource(), store: store, cache: cache,
-                                   language: "en", preferredLanguage: "fa")
+                                   language: "en", preferredLanguages: ["fa"])
         await again.restore()
         #expect(again.text(at: 2) == "put.io mkv-en")
         await again.turnOff()
         let third = SubtitleFinder(context: Self.episode, service: nil, putio: Self.putioSource(), store: store, cache: cache,
-                                   language: "en", preferredLanguage: "fa")
+                                   language: "en", preferredLanguages: ["fa"])
         await third.restore()
         #expect(third.text(at: 2) == nil)
         #expect(third.choice?.isOff == true)
@@ -128,10 +128,10 @@ private final class FakeSubtitles: SubtitleService, @unchecked Sendable {
     @Test func offlineUsesCachedPutioSubtitles() async {
         let cache = SubtitleFileCache(directory: nil)
         let online = SubtitleFinder(context: Self.episode, service: nil, putio: Self.putioSource(), store: LocalStore(fileURL: nil),
-                                    cache: cache, language: "en", preferredLanguage: "en")
+                                    cache: cache, language: "en", preferredLanguages: ["en"])
         await online.restore()
         let offline = SubtitleFinder(context: Self.episode, service: nil, putio: Self.putioSource(failing: true),
-                                     store: LocalStore(fileURL: nil), cache: cache, language: "en", preferredLanguage: "en")
+                                     store: LocalStore(fileURL: nil), cache: cache, language: "en", preferredLanguages: ["en"])
         await offline.restore()
         #expect(offline.putioTracks.count == 3)
         #expect(offline.text(at: 2) == "put.io mkv-en")
