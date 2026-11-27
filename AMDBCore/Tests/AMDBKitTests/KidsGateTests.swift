@@ -42,6 +42,28 @@ import Testing
         #expect(app.kidsVisible([person]) == [person])
     }
 
+    @Test func kidsCheckingIsTrueOnlyWhileAShownTitlesRatingIsUnknownInAKidsProfile() async {
+        let (app, kids) = await kidsApp()
+        app.certifications.note(AgeRating(certification: "PG", country: "US"), for: TitleRef(tmdbID: 1, kind: .movie))
+        app.certifications.note(AgeRating(certification: "R", country: "US"), for: TitleRef(tmdbID: 2, kind: .movie))
+        app.certifications.note(nil, for: TitleRef(tmdbID: 3, kind: .movie))
+        let unknown = Self.movie(4)
+        #expect(!app.kidsChecking([unknown]), "an ordinary profile never waits for a rating")
+        #expect(!app.kidsChecking([unknown], ref: { TitleRef($0) }))
+
+        await app.switchProfile(to: kids.id)
+        #expect(!app.kidsChecking([Self.movie(1), Self.movie(2), Self.movie(3)]), "allowed, too old and unrated are all known")
+        #expect(app.kidsChecking([Self.movie(1), unknown]))
+        #expect(!app.kidsChecking([CatalogItem]()))
+        let person = CatalogItem(tmdbID: 9, mediaType: .person, title: "P")
+        #expect(!app.kidsChecking([person]), "people have no rating to wait for")
+        // The ref form: no title at all is hidden, not checking.
+        #expect(!app.kidsChecking([1, 2], ref: { _ in nil as TitleRef? }))
+        #expect(app.kidsChecking([1, 4], ref: { TitleRef(tmdbID: $0, kind: .movie) }))
+        app.certifications.note(AgeRating(certification: "G", country: "US"), for: TitleRef(tmdbID: 4, kind: .movie))
+        #expect(!app.kidsChecking([1, 4], ref: { TitleRef(tmdbID: $0, kind: .movie) }), "known once it lands")
+    }
+
     @Test func libraryFilesShowOnlyWhenMatchedAndAllowed() async {
         let (app, kids) = await kidsApp()
         app.certifications.note(AgeRating(certification: "G", country: "US"), for: TitleRef(tmdbID: 1, kind: .movie))

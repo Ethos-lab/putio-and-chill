@@ -10,15 +10,18 @@ struct TVProfilePicker: View {
     /// A profile was picked and the switch starts (`finish` follows when it's done).
     var switching: (() -> Void)?
     @Environment(AppModel.self) private var app
+    @Environment(TVRouter.self) private var router
     @State private var managing = false
     @State private var editing: TVProfileEditing?
-    /// The profile being switched to: its avatar shows progress and nothing else takes a press meanwhile.
-    @State private var switchingTo: String?
     @FocusState private var focused: String?
 
     static let avatarSize: CGFloat = 220
     private static let addID = "profile-add"
     private static let manageID = "profiles-manage"
+
+    /// The profile being switched to: its avatar shows progress and nothing else takes a press meanwhile (also in a
+    /// picker built again during the switch: the router keeps it).
+    private var switchingTo: String? { router.switchingProfileTo }
 
     /// The profile last used on this TV (else the main one): focus starts there.
     private var initialFocus: String? {
@@ -178,7 +181,7 @@ struct TVProfilePicker: View {
 
     private func pick(_ id: String) {
         guard switchingTo == nil else { return }
-        switchingTo = id
+        router.switchingProfileTo = id
         Task {
             // At launch it's always a pick (even of the profile the app still holds); later, only another profile.
             let switches = asks || app.needsPicker || id != app.profiles.activeID
@@ -190,7 +193,7 @@ struct TVProfilePicker: View {
                 // moment, then goes ahead from the copies (put.io slow or down), and the start keeps it.
                 await app.pickProfile(id)
             }
-            switchingTo = nil
+            router.switchingProfileTo = nil
             finish()
         }
     }

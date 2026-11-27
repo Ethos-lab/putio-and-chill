@@ -263,6 +263,8 @@ struct TVSurpriseView: View {
     private var emptyText: String {
         guard mode == .blast else { return "Nothing matched. Try another mood." }
         guard model?.knowsNothing == true else { return "Nothing you've watched fits that mood. Try another." }
+        // A Kids profile has no IMDb Watchlist tab (the IMDb account is the parent's): nothing about IMDb.
+        if app.isKidsActive { return "Nothing watched yet." }
         return "Nothing watched yet. Blast from the Past picks from your public IMDb ratings and check-ins (connect your "
             + "IMDb profile under IMDb Watchlist) and what you've played here."
     }
@@ -321,6 +323,9 @@ struct TVChartView: View {
         let model = models[kind]
         // A Kids profile: only titles rated for the child's age (by the entry's own TMDB id).
         let entries = app.kidsVisible(model?.entries ?? [], ref: \.titleRef)
+        // Ratings still being looked up: a spinner while none shows yet, and (as MDBList pages) no count until every
+        // one is known.
+        let checking = app.kidsChecking(model?.entries ?? [], ref: \.titleRef)
         let backdrop = focused.flatMap { id in entries.contains { $0.id == id } ? model?.items[id] : nil }?.backdropPath
             ?? entries.first.flatMap { model?.items[$0.id] }?.backdropPath
         ZStack {
@@ -328,7 +333,10 @@ struct TVChartView: View {
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 26) {
-                        TVPageHeader(title: "IMDb Top 250", subtitle: model.map { _ in "\(entries.count) titles, ranked by IMDb users · Lists from Trakt" })
+                        TVPageHeader(title: "IMDb Top 250", subtitle: model.map { model in
+                            app.isKidsActive && (model.isLoading || checking) ? "Ranked by IMDb users · Lists from Trakt"
+                                : "\(entries.count) titles, ranked by IMDb users · Lists from Trakt"
+                        })
                         HStack(spacing: 16) {
                             Button("Movies") { kind = .movie }.tvChip(selected: kind == .movie)
                             Button("TV Shows") { kind = .tv }.tvChip(selected: kind == .tv)
@@ -342,7 +350,7 @@ struct TVChartView: View {
                     } else if let model {
                         // Also while a Kids profile waits for the ratings of every title so far.
                         if (model.isLoading && model.entries.isEmpty)
-                            || (entries.isEmpty && model.entries.contains { app.kidsAccess($0.titleRef) == .checking }) {
+                            || (entries.isEmpty && checking) {
                             ProgressView().padding(.top, 40)
                         }
                         if model.error != nil { Text("Couldn't load the chart.").foregroundStyle(TVMetrics.secondaryText) }

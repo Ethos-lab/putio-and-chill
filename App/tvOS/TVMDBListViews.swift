@@ -192,7 +192,7 @@ struct TVMDBListView: View {
     private func count(_ titles: [MDBListTitle], complete: Bool) -> String? {
         guard app.isKidsActive else { return "\(list.count) titles" }
         let ref = { (title: MDBListTitle) in TitleRef(title.catalogItem) }
-        guard complete, !titles.contains(where: { app.kidsAccess(ref($0)) == .checking }) else { return nil }
+        guard complete, !app.kidsChecking(titles, ref: ref) else { return nil }
         return "\(app.kidsVisible(titles, ref: ref).count) titles"
     }
 }
@@ -213,7 +213,7 @@ private struct TVPosterGridPage: View {
     var body: some View {
         // A Kids profile: only titles rated for the child's age.
         let shown = app.kidsVisible(titles, ref: { TitleRef($0.catalogItem) })
-        let checking = app.isKidsActive && titles.contains { app.kidsAccess(TitleRef($0.catalogItem)) == .checking }
+        let checking = app.kidsChecking(titles, ref: { TitleRef($0.catalogItem) })
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 30) {
                 TVPageHeader(title: title, subtitle: subtitle)
@@ -229,8 +229,7 @@ private struct TVPosterGridPage: View {
                     // asks for the next one (when it's in view, once the loaded titles' ratings are in, and again after
                     // each page).
                     if app.isKidsActive, let loadMore, !isLoading, !failed, !checking {
-                        Color.clear.frame(width: 1, height: 1)
-                            .task(id: titles.count) { loadMore() }
+                        KidsPagingSentinel(key: titles.count) { loadMore() }
                     }
                 }
                 if isLoading || (shown.isEmpty && checking) {

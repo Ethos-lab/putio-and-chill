@@ -280,7 +280,7 @@ extension MDBListPage {
     private var countText: String? {
         guard app.isKidsActive else { return "\(list.count) titles" }
         guard let model, !model.hasMore, !model.isLoading,
-              !model.titles.contains(where: { app.kidsAccess(TitleRef($0.catalogItem)) == .checking }) else { return nil }
+              !app.kidsChecking(model.titles, ref: { TitleRef($0.catalogItem) }) else { return nil }
         let shown = app.kidsVisible(model.titles, ref: { TitleRef($0.catalogItem) }).count
         return "\(shown) title\(shown == 1 ? "" : "s")"
     }
@@ -306,7 +306,7 @@ private struct PosterGridPage: View {
         // A Kids profile: only titles rated for the child's age.
         let shown = app.kidsVisible(titles, ref: { TitleRef($0.catalogItem) })
         // Titles whose rating is still being looked up: no paging on, and no "Nothing in this list" yet.
-        let checking = app.isKidsActive && titles.contains { app.kidsAccess(TitleRef($0.catalogItem)) == .checking }
+        let checking = app.kidsChecking(titles, ref: { TitleRef($0.catalogItem) })
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -339,7 +339,7 @@ private struct PosterGridPage: View {
                     // asks for the next one (when it's in view, once the loaded titles' ratings are in, and again after
                     // each page).
                     if app.isKidsActive, !titles.isEmpty, !isLoading, !failed, !checking, let loadMore {
-                        Color.clear.frame(width: 1, height: 1).task(id: titles.count) { loadMore() }
+                        KidsPagingSentinel(key: titles.count) { loadMore() }
                     }
                 }
                 if isLoading || (checking && shown.isEmpty) {

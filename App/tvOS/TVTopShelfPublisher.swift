@@ -7,8 +7,9 @@ import TVServices
 @MainActor
 enum TVTopShelfPublisher {
     /// Changes whenever the Top Shelf's Continue Watching would: a card added or gone, or a position moved; also into or
-    /// out of a Kids profile, and (only in one) as its ratings come in. Outside Kids the version stays 0: every title
-    /// page's rating would otherwise publish again for nothing.
+    /// out of a Kids profile, when its child's age changes (a birthday, or the birth month or year edited), and (only in
+    /// one) as its ratings come in. Outside Kids the version stays 0: every title page's rating would otherwise publish
+    /// again for nothing.
     static func signature(_ app: AppModel) -> [String] {
         let library = app.library
         return app.kidsVisible(library.continueWatchingCards).map { card in
@@ -16,7 +17,7 @@ enum TVTopShelfPublisher {
             case let .resume(entry): "\(card.id):\(library.resumeSeconds(for: entry))"
             case let .upNext(next): "\(card.id):\(next.label)"
             }
-        } + ["kids:\(app.isKidsActive):\(app.isKidsActive ? app.certifications.version : 0)"]
+        } + ["kids:\(app.kidsAge().map(String.init) ?? "off"):\(app.isKidsActive ? app.certifications.version : 0)"]
     }
 
     /// `force` asks tvOS to reload the Top Shelf even when nothing changed (on leaving the app). A Kids profile: only

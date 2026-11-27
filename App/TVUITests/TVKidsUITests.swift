@@ -32,6 +32,11 @@ final class TVKidsUITests: XCTestCase {
         app.launchArguments = ["-demo", "-demoKids", "-demoScreen", "library"]
         app.launch()
         XCTAssertFalse(app.staticTexts["Who's watching?"].waitForExistence(timeout: 10), "straight into the Kids profile")
+        // Still Kids, not just no picker: the sidebar still has no Files and no IMDb Watchlist.
+        press(.left, times: 3)
+        XCTAssertTrue(app.descendants(matching: .any)["My List"].waitForExistence(timeout: 5), "the sidebar is open")
+        XCTAssertFalse(app.descendants(matching: .any)["Files"].exists, "reopened in Kids: no put.io folders")
+        XCTAssertFalse(app.descendants(matching: .any)["IMDb Watchlist"].exists, "reopened in Kids: no IMDb Watchlist")
         shot("tv-kids-2-reopened")
     }
 

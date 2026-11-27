@@ -83,6 +83,10 @@ final class TVRouter {
     var showSignIn = false
     /// Who's watching? is up over the app because the app asks (at launch, until the picked profile is switched to).
     var picking = false
+    /// The profile a pick (in either Who's watching?) is switching to, until the switch is done. Kept here, not in the
+    /// picker: the Switch Profile page is built again when the switch goes into or out of a Kids profile, and the new
+    /// one must still ignore presses until the switch has finished.
+    var switchingProfileTo: String?
     /// "How was it?" on screen (`TVRatingCard`).
     var ratingPrompt: TVRatingPrompt?
     /// "How was it?" asked as a player closed: shown once the player's cover has gone and nothing else is up

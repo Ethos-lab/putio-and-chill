@@ -82,7 +82,7 @@ private struct SearchContent: View {
                     }
                     // A Kids profile: only titles rated for the child's age.
                     let shown = app.kidsVisible(askResults)
-                    if shown.isEmpty, !askResults.contains(where: { app.kidsAccess(TitleRef($0)) == .checking }) {
+                    if shown.isEmpty, !app.kidsChecking(askResults) {
                         Text("Nothing matched all of that. Try saying it a little differently.").font(.footnote).foregroundStyle(.secondary)
                     }
                     grid(shown)
@@ -114,7 +114,7 @@ private struct SearchContent: View {
                             grid(shownGrid, paged: true)
                         }
                     }
-                    let checking = app.isKidsActive && model.grid.contains(where: { app.kidsAccess(TitleRef($0)) == .checking })
+                    let checking = app.kidsChecking(model.grid)
                     if model.isLoadingMore {
                         ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
                     }
@@ -206,10 +206,8 @@ private struct SearchContent: View {
             }
             // A Kids profile: a page whose titles are all hidden adds nothing to scroll to, so the grid's end asks for
             // the next one (when it's in view, once the loaded titles' ratings are in, and again after each page).
-            if paged, app.isKidsActive, model.canLoadMore, !model.isLoadingMore,
-               !model.grid.contains(where: { app.kidsAccess(TitleRef($0)) == .checking }) {
-                Color.clear.frame(width: 1, height: 1)
-                    .task(id: model.grid.count) { await model.loadMore() }
+            if paged, app.isKidsActive, model.canLoadMore, !model.isLoadingMore, !app.kidsChecking(model.grid) {
+                KidsPagingSentinel(key: model.grid.count) { await model.loadMore() }
             }
         }
         .animation(.snappy(duration: 0.25), value: items.map(\.id))

@@ -65,7 +65,7 @@ private struct TVSearchContent: View {
         // A Kids profile: only titles rated for the child's age.
         let loaded = searching ? model.grid : popular
         let items = app.kidsVisible(loaded)
-        let checking = app.isKidsActive && loaded.contains { app.kidsAccess(TitleRef($0)) == .checking }
+        let checking = app.kidsChecking(loaded)
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 26) {
                 HStack(spacing: 24) {
@@ -103,8 +103,7 @@ private struct TVSearchContent: View {
                     // asks for the next one (when it's in view, once the loaded titles' ratings are in, and again after
                     // each page).
                     if searching, app.isKidsActive, model.canLoadMore, !model.isLoadingMore, !checking {
-                        Color.clear.frame(width: 1, height: 1)
-                            .task(id: model.grid.count) { await model.loadMore() }
+                        KidsPagingSentinel(key: model.grid.count) { await model.loadMore() }
                     }
                 }
                 if model.isLoadingMore { ProgressView().frame(maxWidth: .infinity) }

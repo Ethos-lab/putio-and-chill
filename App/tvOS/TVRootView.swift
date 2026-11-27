@@ -162,19 +162,12 @@ struct TVRootView: View {
         .onChange(of: app.putio != nil) { _, signedIn in if signedIn { router.showSignIn = false } }
     }
 
-    /// A sidebar on the left, as in Apple's TV app: it slides away while you browse.
+    /// The sidebar and its pages, with the app's launch work and the notices. Only `sidebar` is built again into or out
+    /// of a Kids profile: the launch work here (`startUp`, put.io's account) runs once, never restarted by a switch.
     private var tabs: some View {
-        TabView(selection: Binding(get: { router.tab }, set: { router.select($0) })) {
-            mainTabs
-            listsSection
-            browseSection
+        ZStack {
+            sidebar
         }
-        // Into or out of a Kids profile the sidebar is built again: tvOS's sidebar sometimes keeps a tab that was
-        // taken out of a section while it was up (Files stayed after IMDb Watchlist and Downloading had gone).
-        .id(app.isKidsActive)
-        .tabViewStyle(.sidebarAdaptable)
-        .modifier(TVSidebarAccountHeader(name: accountName, profile: activeProfile,
-                                         photo: activeProfile.flatMap { app.profiles.photos[$0.id] }))
         .overlay(alignment: .topTrailing) { readyNotice }
         .overlay(alignment: .topTrailing) { messageNotice }
         .task { await startUp() }
@@ -190,11 +183,28 @@ struct TVRootView: View {
             TVTopShelfPublisher.publish(app)
         }
         // Into a Kids profile on a tab it doesn't have (IMDb Watchlist, Files, Downloading): Home.
-        .onChange(of: app.isKidsActive, initial: true) { _, kids in
+        .onChange(of: app.isKidsActive, initial: true) { was, kids in
             if kids, [.imdb, .files, .transfers].contains(router.tab) { router.select(.home) }
+            // A "Ready to watch" card is the account's download: not carried into or out of a Kids profile.
+            if was != kids { router.ready = nil }
         }
         // A show's episode was just watched (here or elsewhere): what comes next, from TMDB, for its Up Next card.
         .task(id: app.library.upNextToFind()) { await app.findUpNext() }
+    }
+
+    /// A sidebar on the left, as in Apple's TV app: it slides away while you browse.
+    private var sidebar: some View {
+        TabView(selection: Binding(get: { router.tab }, set: { router.select($0) })) {
+            mainTabs
+            listsSection
+            browseSection
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .modifier(TVSidebarAccountHeader(name: accountName, profile: activeProfile,
+                                         photo: activeProfile.flatMap { app.profiles.photos[$0.id] }))
+        // Into or out of a Kids profile the sidebar is built again: tvOS's sidebar sometimes keeps a tab that was
+        // taken out of a section while it was up (Files stayed after IMDb Watchlist and Downloading had gone).
+        .id(app.isKidsActive)
     }
 
     /// "How was it?" asked as a player closed: shown once its cover has gone, when nothing else is up (Who's watching?

@@ -53,6 +53,15 @@ extension AppModel {
         return items.filter { $0.mediaType == .person || access(TitleRef($0), age: age) == .allowed }
     }
 
+    /// A Kids profile is still looking up the rating of one of `values` (a list then holds its "nothing here" text,
+    /// its count and its paging until they're in). Always false outside a Kids profile.
+    public func kidsChecking<T>(_ values: [T], ref: (T) -> TitleRef?) -> Bool {
+        guard let age = kidsAge() else { return false }
+        return values.contains { access(ref($0), age: age) == .checking }
+    }
+
+    public func kidsChecking(_ items: [CatalogItem]) -> Bool { kidsChecking(items) { TitleRef($0) } }
+
     /// Library files: matched ones only, by their movie's or show's rating.
     public func kidsVisible(_ entries: [LibraryEntry]) -> [LibraryEntry] { kidsVisible(entries) { TitleRef($0.match) } }
 

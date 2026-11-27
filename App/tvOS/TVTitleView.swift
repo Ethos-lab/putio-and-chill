@@ -35,7 +35,8 @@ struct TVTitleView: View {
                     VStack(alignment: .leading, spacing: 30) {
                         if item.mediaType == .tv, let model { TVEpisodes(model: model, item: item) }
                         castAndCrew
-                        if case let recommendations = app.kidsVisible(model?.detail?.recommendations ?? []), !recommendations.isEmpty {
+                        let recommendations = app.kidsVisible(model?.detail?.recommendations ?? [])
+                        if !recommendations.isEmpty {
                             TVCatalogShelf(row: CatalogRow(id: "more", title: "More Like This", items: recommendations))
                         }
                     }

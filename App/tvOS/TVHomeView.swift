@@ -20,7 +20,8 @@ struct TVHomeView: View {
                 if LibraryLoadingRow.isShowing(app.library) {
                     LibraryLoadingRow(title: "Your library", cardSize: TVMetrics.wide, gutter: TVMetrics.edge,
                                       titleFont: .system(size: 30, weight: .semibold))
-                } else if !app.kidsVisible(app.library.continueWatchingCards).isEmpty {
+                } else {
+                    // Filtered once, by the shelf: no row when none of the cards is shown.
                     TVContinueWatchingShelf(cards: app.library.continueWatchingCards)
                 }
                 TVShelf(title: "Can't decide?") {
