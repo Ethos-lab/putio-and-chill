@@ -132,6 +132,9 @@ extension AppModel {
         PinAttempts.load(from: userDefaults).lockedFor(now: now).map { Int($0.rounded(.up)) }
     }
 
+    /// Wrong tries start over: the parent proved who they are ("Forgot PIN?" with the same put.io account).
+    public func clearKidsPinAttempts() { PinAttempts().save(to: userDefaults) }
+
     /// Sets (or replaces) the PIN in the main profile and saves it; wrong tries start over. False: not 4 digits, or
     /// no main profile yet.
     @discardableResult

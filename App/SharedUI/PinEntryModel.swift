@@ -71,6 +71,8 @@ final class PinEntryModel {
         digits = ""
         switch check {
         case .same:
+            // A lockout from before ends: the keys work for the new PIN at once.
+            app.clearKidsPinAttempts()
             message = nil
             stage = .new
         case .different:

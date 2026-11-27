@@ -198,6 +198,16 @@ import Testing
         #expect(app.checkKidsPin("1234", now: Self.now.addingTimeInterval(61)) == .correct)
     }
 
+    @Test func forgotPinWithTheSameAccountEndsALockout() async {
+        let (app, _) = await kidsApp()
+        #expect(await app.setKidsPin("1234", now: Self.now))
+        for _ in 0..<5 { _ = app.checkKidsPin("0000", now: Self.now) }
+        #expect(app.kidsPinLockedSeconds(now: Self.now) == 60)
+        app.clearKidsPinAttempts()
+        #expect(app.kidsPinLockedSeconds(now: Self.now) == nil)
+        #expect(app.checkKidsPin("1234", now: Self.now) == .correct)
+    }
+
     @Test func forgotPinNeedsTheSamePutioAccount() async {
         let mine = FakePutio()
         mine.accountUserID = 1
