@@ -182,6 +182,7 @@ private struct LibraryCardView: View {
                 }
             }
             // Never in a Kids profile, even when asked for before the switch.
+            .onChange(of: app.isKidsActive) { _, kids in if kids { confirmDelete = false } }
             .confirmationDialog("Delete from put.io?", isPresented: Binding(get: { confirmDelete && !app.isKidsActive },
                                                                          set: { confirmDelete = $0 }),
                                 titleVisibility: .visible) {

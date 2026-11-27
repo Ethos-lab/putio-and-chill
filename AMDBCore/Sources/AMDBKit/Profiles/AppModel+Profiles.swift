@@ -327,6 +327,8 @@ extension AppModel {
 
     /// Auto-clean's candidates now (`AutoCleaner.candidates`), sparing what anyone here is part-way through.
     public func autoCleanCandidates(olderThanDays: Int?, putioOnly: Bool = false, now: Date = Date()) async -> [LibraryEntry] {
+        // A Kids profile never deletes put.io files, not even by the schedule a parent set.
+        guard !isKidsActive else { return [] }
         let entries = putioOnly ? library.entries.filter(\.isPutio) : library.entries
         return AutoCleaner.candidates(entries: entries, finished: await store.snapshot.finished, olderThanDays: olderThanDays,
                                       now: now, inProgress: autoCleanInProgress())
