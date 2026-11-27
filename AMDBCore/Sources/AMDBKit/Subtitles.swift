@@ -419,6 +419,14 @@ public final class SubtitleFinder {
         await save(current)
     }
 
+    /// Back to the subtitle's own timing.
+    public func resetTiming() async {
+        guard var current = choice, !current.isOff, current.offset != 0 else { return }
+        current.offset = 0
+        choice = current
+        await save(current)
+    }
+
     public func turnOff() async {
         choice = .off
         track = nil

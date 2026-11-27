@@ -29,3 +29,117 @@ public enum SubtitleLanguages {
         return list
     }
 }
+
+/// One row of the subtitles list: where it comes from, its language and what the row says.
+public struct SubtitleOption: Sendable, Hashable, Identifiable {
+    public enum Source: Sendable, Hashable {
+        /// put.io's or the server's track (`SubtitleFinder.putioTracks`).
+        case track(key: String)
+        case openSubtitles(fileID: Int)
+        /// Inside the file, read by the built-in player.
+        case embedded(id: Int)
+        /// Captions carried by the video stream (Apple's player on Apple TV).
+        case stream(id: String)
+    }
+
+    public let source: Source
+    /// ISO 639-1; nil when the track doesn't say.
+    public let language: String?
+    public let title: String
+    /// "put.io" (or the server's name), "In the File", "OpenSubtitles", "In the Video".
+    public let origin: String
+    /// OpenSubtitles: made for this exact file.
+    public let matchesFile: Bool
+
+    public init(source: Source, language: String?, title: String, origin: String, matchesFile: Bool = false) {
+        self.source = source; self.language = language; self.title = title; self.origin = origin; self.matchesFile = matchesFile
+    }
+
+    public var id: String {
+        switch source {
+        case let .track(key): "track-\(key)"
+        case let .openSubtitles(fileID): "os-\(fileID)"
+        case let .embedded(id): "embedded-\(id)"
+        case let .stream(id): "stream-\(id)"
+        }
+    }
+
+    /// What the row says under its title.
+    public var sourceLine: String { matchesFile ? "\(origin) · \(SubtitleMenu.matchesThisFile)" : origin }
+}
+
+/// One language's rows (nil language: "Other").
+public struct SubtitleGroup: Sendable, Equatable, Identifiable {
+    public let language: String?
+    public let name: String
+    public let options: [SubtitleOption]
+    public var id: String { language ?? "other" }
+}
+
+/// The subtitles list on every platform: Off, then one section per language (preferred ones first, in order; the
+/// rest by name; tracks with no language last, under "Other").
+public enum SubtitleMenu {
+    public static let inTheFile = "In the File"
+    public static let inTheVideo = "In the Video"
+    public static let openSubtitles = "OpenSubtitles"
+    public static let other = "Other"
+    public static let searchOpenSubtitles = "Search OpenSubtitles"
+    public static let matchesThisFile = "matches this file"
+
+    /// ISO 639-1 for a tag ("eng", "pt-pt") or an English name ("English"); nil when unknown.
+    public static func language(_ codeOrName: String?) -> String? {
+        guard let codeOrName, !codeOrName.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let code = LanguageMatcher.code(codeOrName)
+        return code.isEmpty ? nil : LanguageMatcher.normalize(code)
+    }
+
+    public static func option(track: PutioSubtitle, sourceName: String) -> SubtitleOption {
+        SubtitleOption(source: .track(key: track.key),
+                       language: language(track.languageCode) ?? language(track.language),
+                       title: track.name ?? track.language ?? "Subtitle",
+                       origin: track.source == "mkv" ? inTheFile : sourceName)
+    }
+
+    public static func option(result: SubtitleResult) -> SubtitleOption {
+        SubtitleOption(source: .openSubtitles(fileID: result.fileID), language: language(result.language),
+                       title: result.release, origin: openSubtitles, matchesFile: result.hashMatch)
+    }
+
+    /// "French" in the device's language; the code itself when unknown.
+    public static func displayName(_ code: String) -> String {
+        Locale.current.localizedString(forLanguageCode: code)?.capitalized(with: Locale.current) ?? code.uppercased()
+    }
+
+    public static func groups(_ options: [SubtitleOption], preferred: [String],
+                              name: (String) -> String = displayName) -> [SubtitleGroup] {
+        var byLanguage: [String: [SubtitleOption]] = [:]
+        var unknown: [SubtitleOption] = []
+        for option in options {
+            if let language = option.language { byLanguage[language, default: []].append(option) } else { unknown.append(option) }
+        }
+        var seen: Set<String> = []
+        let first = preferred.map(LanguageMatcher.normalize).filter { byLanguage[$0] != nil && seen.insert($0).inserted }
+        let rest = byLanguage.keys.filter { !seen.contains($0) }
+            .sorted { name($0).localizedCaseInsensitiveCompare(name($1)) == .orderedAscending }
+        var groups = (first + rest).map { SubtitleGroup(language: $0, name: name($0), options: byLanguage[$0] ?? []) }
+        if !unknown.isEmpty { groups.append(SubtitleGroup(language: nil, name: other, options: unknown)) }
+        return groups
+    }
+}
+
+/// Moving subtitles earlier or later.
+public enum SubtitleTiming {
+    public static let steps: [Double] = [-5, -1, -0.5, 0.5, 1, 5]
+
+    /// "In sync", or the offset with its sign: "−10.0 s", "+0.5 s".
+    public static func label(_ offset: Double) -> String {
+        let tenths = (offset * 10).rounded() / 10
+        guard tenths != 0 else { return "In sync" }
+        return "\(tenths < 0 ? "−" : "+")\(String(format: "%.1f", abs(tenths))) s"
+    }
+
+    /// "−5 s", "+0.5 s".
+    public static func stepTitle(_ step: Double) -> String {
+        "\(step < 0 ? "−" : "+")\(String(format: "%g", abs(step))) s"
+    }
+}
