@@ -18,6 +18,9 @@ final class SubtitleUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Subtitles"].waitForExistence(timeout: 10))
         scroll(app, to: putioEnglish)
         XCTAssertTrue(putioEnglish.exists)
+        let inTheFile = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'In the File'")).firstMatch
+        scroll(app, to: inTheFile)
+        XCTAssertTrue(inTheFile.exists, "a row's source line says In the File")
         attach("1-menu")
         let exact = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Interstellar.2014.1080p.BluRay.x264'")).firstMatch
         scroll(app, to: exact)
@@ -78,23 +81,44 @@ final class SubtitleUITests: XCTestCase {
         // The French track is on already (the first preferred language with a subtitle): timing shows first.
         let timing = app.staticTexts["timing-offset"]
         XCTAssertTrue(timing.waitForExistence(timeout: 10))
-        let timingY = timing.frame.minY
+        let timingHeader = app.staticTexts["subtitles-section-timing"]
+        XCTAssertTrue(timingHeader.waitForExistence(timeout: 5), "the Timing section has its header")
+        XCTAssertLessThan(timingHeader.frame.minY, timing.frame.minY)
+        // At the top of the sheet nothing else sits above Timing (AirPlay, Audio, Style, Off come after it).
+        let others = [app.staticTexts["subtitles-section-airplay"], app.staticTexts["subtitles-section-audio"],
+                      app.descendants(matching: .any)["subtitle-style"].firstMatch, app.buttons["subtitle-off"]]
+        let present = others.filter(\.exists)
+        XCTAssertFalse(present.isEmpty, "some section follows Timing on screen")
+        for other in present {
+            XCTAssertLessThan(timingHeader.frame.minY, other.frame.minY, "Timing is the first section: \(other.identifier)")
+        }
         app.buttons["timing-step--5"].tap()
         app.buttons["timing-step--5"].tap()
         XCTAssertEqual(timing.label, "−10.0 s")
         attach("subtitles-timing-top")
         app.buttons["timing-reset"].tap()
         XCTAssertEqual(timing.label, "In sync")
-        // The list is lazy and the landscape sheet short: French's section comes before English's, below timing.
-        let french = app.buttons.matching(identifier: "subtitle-row-fr").firstMatch
-        let english = app.buttons.matching(identifier: "subtitle-row-en").firstMatch
-        scroll(app, to: french)
-        XCTAssertTrue(french.exists)
-        XCTAssertFalse(english.exists && english.frame.minY < french.frame.minY, "French first: it's the first preferred language")
+
+        // French's group comes before English's (the first preferred language first). The list is lazy and the sheet
+        // short: back to the top, then small drags down; the first group header seen must be French's.
+        let french = app.staticTexts["subtitle-row-fr"]
+        let english = app.staticTexts["subtitle-row-en"]
+        for _ in 0..<15 { dragSheet(app, up: false) }
+        var frenchSeen = false
+        for _ in 0..<40 {
+            let frenchNow = french.exists && french.isHittable
+            let englishNow = english.exists && english.isHittable
+            if englishNow, !frenchSeen, !frenchNow { XCTFail("English's group came before French's"); break }
+            if frenchNow, englishNow {
+                XCTAssertLessThan(french.frame.minY, english.frame.minY, "French first: it's the first preferred language")
+            }
+            if frenchNow { frenchSeen = true }
+            if frenchSeen, englishNow { break }
+            dragSheet(app, up: true)
+        }
+        XCTAssertTrue(frenchSeen, "French's group is in the sheet")
+        XCTAssertTrue(english.exists, "English's group is in the sheet")
         attach("subtitles-grouped")
-        _ = timingY
-        scroll(app, to: english)
-        XCTAssertTrue(english.exists)
         scroll(app, to: app.buttons["subtitles-search"])
         XCTAssertTrue(app.buttons["subtitles-search"].exists)
     }
@@ -120,18 +144,6 @@ final class SubtitleUITests: XCTestCase {
             usleep(250_000)
         }
         return false
-    }
-
-    /// Small drags: the sheet is short in landscape and a full swipe can carry a row past the visible part.
-    private func scroll(_ app: XCUIApplication, to element: XCUIElement) {
-        _ = element.waitForExistence(timeout: 8)
-        let list = app.collectionViews.firstMatch
-        for step in 0..<40 where !(element.exists && element.isHittable) {
-            let down = step >= 15 // not below: it's above, go back up
-            let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.6 : 0.8))
-            let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.8 : 0.6))
-            from.press(forDuration: 0.05, thenDragTo: to)
-        }
     }
 
     private func attach(_ name: String) {

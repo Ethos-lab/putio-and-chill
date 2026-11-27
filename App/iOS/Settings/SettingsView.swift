@@ -18,6 +18,7 @@ struct SettingsView: View {
     /// app's settings change elsewhere (a profile applied, a change made on another device).
     @State private var draft = AppSettings.defaults
     @State private var loaded = false
+    @State private var subtitleEditMode: EditMode = .inactive
     @State private var tmdbDraft = ""
     @State private var mdblistDraft = ""
     /// Why the key just entered wasn't saved, shown under its field (saving used to fail without a word).
@@ -383,7 +384,9 @@ struct SettingsView: View {
             }
             openSubtitlesSection
         }
+        .environment(\.editMode, $subtitleEditMode)
         .toolbar { if !draft.subtitleLanguages.isEmpty { EditButton() } }
+        .onChange(of: draft.subtitleLanguages.isEmpty) { _, empty in if empty { subtitleEditMode = .inactive } }
     }
 
     private var notificationsPage: some View {

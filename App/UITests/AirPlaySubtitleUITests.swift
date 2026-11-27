@@ -106,17 +106,6 @@ final class AirPlaySubtitleUITests: XCTestCase {
         button.tap()
     }
 
-    private func scroll(_ app: XCUIApplication, to element: XCUIElement) {
-        _ = element.waitForExistence(timeout: 8)
-        let list = app.collectionViews.firstMatch
-        for step in 0..<40 where !(element.exists && element.isHittable) {
-            let down = step >= 15
-            let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.6 : 0.8))
-            let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.8 : 0.6))
-            from.press(forDuration: 0.05, thenDragTo: to)
-        }
-    }
-
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name

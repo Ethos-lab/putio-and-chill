@@ -64,11 +64,10 @@ final class SettingsRoundTripUITests: XCTestCase {
         row.tap()
         let add = app.descendants(matching: .any)["subtitle-languages-add"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 5))
-        sleep(1)
+        XCTAssertTrue(add.waitForHittable(), "Add Language is ready to tap")
         add.tap()
         let english = app.buttons["English"].firstMatch
-        if !english.waitForExistence(timeout: 3) { add.tap() }
-        XCTAssertTrue(english.waitForExistence(timeout: 5))
+        XCTAssertTrue(english.waitForExistence(timeout: 10), "Add Language opens its menu")
         english.tap()
         XCTAssertTrue(app.staticTexts["English"].firstMatch.waitForExistence(timeout: 5), "the page lists English")
         shot("subs-settings-list")

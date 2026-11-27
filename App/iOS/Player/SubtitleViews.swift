@@ -62,7 +62,7 @@ struct SubtitleSheet: View {
         NavigationStack {
             List {
                 if let choice = finder.choice, !choice.isOff, finder.isShowing {
-                    Section("Timing") {
+                    Section {
                         HStack {
                             Text(SubtitleTiming.label(choice.offset)).font(.headline.monospacedDigit())
                                 .accessibilityIdentifier("timing-offset")
@@ -84,6 +84,8 @@ struct SubtitleSheet: View {
                         }
                         Text("\(languageName(choice.language)) · \(choice.putioKey == nil ? SubtitleMenu.openSubtitles : finder.sourceName)")
                             .font(.caption).foregroundStyle(.secondary)
+                    } header: {
+                        Text("Timing").accessibilityIdentifier("subtitles-section-timing")
                     }
                 }
                 // AirPlay: the TV draws subtitles in its own caption style; what timing does there.
@@ -92,11 +94,11 @@ struct SubtitleSheet: View {
                         Label(note, systemImage: "airplayvideo")
                             .font(.footnote).foregroundStyle(.secondary)
                     } header: {
-                        Text("AirPlay")
+                        Text("AirPlay").accessibilityIdentifier("subtitles-section-airplay")
                     }
                 }
                 if let engine, engine.audioTracks.count > 1 {
-                    Section("Audio") {
+                    Section {
                         ForEach(engine.audioTracks) { track in
                             Button { engine.selectAudio(id: track.id) } label: {
                                 HStack {
@@ -110,6 +112,8 @@ struct SubtitleSheet: View {
                             }
                             .buttonStyle(.plain)
                         }
+                    } header: {
+                        Text("Audio").accessibilityIdentifier("subtitles-section-audio")
                     }
                 }
                 Section {
@@ -117,6 +121,7 @@ struct SubtitleSheet: View {
                         NavigationLink { SubtitleStyleEditor(style: style) } label: {
                             LabeledContent("Style", value: Self.summary(style.wrappedValue))
                         }
+                        .accessibilityIdentifier("subtitle-style")
                     }
                     Button { Task { engine?.selectEmbeddedSubtitle(id: nil); await finder.turnOff(); onPicked() } } label: {
                         HStack {
@@ -129,6 +134,11 @@ struct SubtitleSheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("subtitle-off")
+                }
+
+                if let note = emptyNote {
+                    Section { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 }
 
                 ForEach(groups) { group in
@@ -136,11 +146,11 @@ struct SubtitleSheet: View {
                         ForEach(group.options) { option in
                             Button { Task { await pick(option) } } label: { optionRow(option) }
                                 .buttonStyle(.plain)
-                                .accessibilityIdentifier("subtitle-row-\(group.id)")
+                                .accessibilityIdentifier("subtitle-option-\(option.id)")
                                 .disabled(finder.loadingPutioKey != nil || finder.downloadingID != nil)
                         }
                     } header: {
-                        Text(group.name)
+                        Text(group.name).accessibilityIdentifier("subtitle-row-\(group.id)")
                     }
                 }
 
@@ -158,8 +168,6 @@ struct SubtitleSheet: View {
                             .accessibilityIdentifier("subtitles-search")
                         if finder.isSearching {
                             HStack { ProgressView(); Text("Searching OpenSubtitles…").foregroundStyle(.secondary) }
-                        } else if finder.searched, finder.results.isEmpty, finder.message == nil {
-                            Text("No \(languageName(finder.language)) subtitles found for this video.").foregroundStyle(.secondary)
                         }
                     } header: {
                         Text(SubtitleMenu.openSubtitles)
@@ -197,6 +205,20 @@ struct SubtitleSheet: View {
             + finder.results.map { SubtitleMenu.option(result: $0) }
     }
 
+    /// Above the language groups: nothing to list at all, or every preferred language searched and came back empty.
+    private var emptyNote: String? {
+        if finder.canSearch, finder.isSearching { return nil }
+        if finder.canSearch, finder.searched, finder.results.isEmpty, finder.message == nil {
+            return preferred.count > 1 ? "No subtitles found in your languages."
+                : "No \(languageName(finder.language)) subtitles found for this video."
+        }
+        if options.isEmpty {
+            return finder.canSearch ? "\(finder.sourceName) has no subtitles for this video. Search OpenSubtitles below."
+                : "\(finder.sourceName) has no subtitles for this video."
+        }
+        return nil
+    }
+
     private var groups: [SubtitleGroup] { SubtitleMenu.groups(options, preferred: preferred) }
 
     private func isOn(_ option: SubtitleOption) -> Bool {
@@ -213,6 +235,9 @@ struct SubtitleSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(option.title).font(.subheadline).foregroundStyle(.primary).lineLimit(2)
                 Text(option.sourceLine).font(.caption2).foregroundStyle(option.matchesFile ? Theme.good : .secondary)
+                if case let .embedded(id) = option.source, engine?.embeddedSubtitles.first(where: { $0.id == id })?.isImage == true {
+                    Text("Picture subtitles: shown as in the file").font(.caption2).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
             if case let .track(key) = option.source, finder.loadingPutioKey == key {
