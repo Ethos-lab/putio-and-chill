@@ -362,6 +362,9 @@ struct FakeCatalog: CatalogService {
     var movieSearch: [String: [CatalogItem]] = [:]
     var tvSearch: [String: [CatalogItem]] = [:]
     var failAll = false
+    /// Age ratings by "movie-1" / "tv-2".
+    var ageRatings: [String: AgeRating] = [:]
+    func ageRating(_ kind: MediaKind, id: Int) async throws -> AgeRating? { try guarded(ageRatings["\(kind.rawValue)-\(id)"]) }
     /// Fails every call while `isOn`, and can be switched off later (copies share it).
     var outage: Outage?
     final class Outage: @unchecked Sendable { var isOn = true }

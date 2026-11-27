@@ -152,13 +152,16 @@ public struct TitleDetail: Sendable, Equatable {
     public let recommendations: [CatalogItem]
     public let seasons: [SeasonSummary]
     public let collection: CollectionRef?
+    public let ageRating: AgeRating?
 
     public init(item: CatalogItem, imdbID: String?, runtimeMinutes: Int? = nil, genres: [String] = [],
                 cast: [CastMember] = [], crew: [CastMember] = [], trailerYouTubeKey: String? = nil, logoPath: String? = nil,
-                recommendations: [CatalogItem] = [], seasons: [SeasonSummary] = [], collection: CollectionRef? = nil) {
+                recommendations: [CatalogItem] = [], seasons: [SeasonSummary] = [], collection: CollectionRef? = nil,
+                ageRating: AgeRating? = nil) {
         self.item = item; self.imdbID = imdbID; self.runtimeMinutes = runtimeMinutes; self.genres = genres
         self.cast = cast; self.crew = crew; self.trailerYouTubeKey = trailerYouTubeKey; self.logoPath = logoPath
         self.recommendations = recommendations; self.seasons = seasons; self.collection = collection
+        self.ageRating = ageRating
     }
 }
 
@@ -189,6 +192,8 @@ struct DetailRaw: Decodable {
     let seasons: [Season]?
     let createdBy: [Creator]?
     let belongsToCollection: CollectionRaw?
+    let releaseDates: ReleaseDatesRaw?
+    let contentRatings: ContentRatingsRaw?
 
     /// Creators first, then directors, writers and composer; one entry per person with their jobs joined.
     var keyCrew: [CastMember] {

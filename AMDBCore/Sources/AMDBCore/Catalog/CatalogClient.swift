@@ -4,10 +4,13 @@ public struct CatalogClient: Sendable {
     private let accessToken: String
     private let baseURL: URL
     private let http: HTTPRequester
+    private let region: String?
 
-    public init(accessToken: String, transport: any HTTPTransport, baseURL: URL = URL(string: "https://api.themoviedb.org/3")!) {
+    public init(accessToken: String, transport: any HTTPTransport, baseURL: URL = URL(string: "https://api.themoviedb.org/3")!,
+                region: String? = Locale.current.region?.identifier) {
         self.accessToken = accessToken
         self.baseURL = baseURL
+        self.region = region
         self.http = HTTPRequester(service: "tmdb", transport: transport)
     }
 
@@ -63,7 +66,8 @@ public struct CatalogClient: Sendable {
 
     public func detail(_ kind: MediaKind, id: Int) async throws -> TitleDetail {
         let req = request("\(kind.rawValue)/\(id)", [
-            ("append_to_response", "videos,credits,images,external_ids,recommendations"),
+            ("append_to_response", "videos,credits,images,external_ids,recommendations,"
+                + (kind == .tv ? "content_ratings" : "release_dates")),
             ("include_image_language", "en,null"),
         ])
         let body = try await http.data(req)
@@ -89,9 +93,26 @@ public struct CatalogClient: Sendable {
                 },
                 collection: raw.belongsToCollection.map {
                     CollectionRef(id: $0.id, name: $0.name, posterPath: $0.posterPath, backdropPath: $0.backdropPath)
-                })
+                },
+                ageRating: kind == .tv
+                    ? raw.contentRatings.flatMap { AgeRating.show($0.ratings, region: region) }
+                    : raw.releaseDates.flatMap { AgeRating.movie($0.releases, region: region) })
         } catch {
             throw AppError.decoding(service: "tmdb", detail: String(describing: error))
+        }
+    }
+
+    /// The title's age rating on its own (Kids profiles look titles up one by one); nil when TMDB has none.
+    public func ageRating(_ kind: MediaKind, id: Int) async throws -> AgeRating? {
+        switch kind {
+        case .movie:
+            let raw = try await http.decode(ReleaseDatesRaw.self, request("movie/\(id)/release_dates"), decoder: .snakeCase)
+            return AgeRating.movie(raw.releases, region: region)
+        case .tv:
+            let raw = try await http.decode(ContentRatingsRaw.self, request("tv/\(id)/content_ratings"), decoder: .snakeCase)
+            return AgeRating.show(raw.ratings, region: region)
+        case .person:
+            return nil
         }
     }
 

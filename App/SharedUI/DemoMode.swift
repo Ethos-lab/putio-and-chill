@@ -301,7 +301,23 @@ struct DemoCatalog: CatalogService {
                            recommendations: Array(Self.movies.shuffled().prefix(8)), seasons: seasons,
                            collection: item.title.hasPrefix("Furiosa")
                                ? CollectionRef(id: 8945, name: "Mad Max Collection", posterPath: "/tRxkZboyyXnFgCthoViWBwISZ0r.jpg",
-                                               backdropPath: "/zI0q2ENcQOLECbe0gAEGlncVh2j.jpg") : nil)
+                                               backdropPath: "/zI0q2ENcQOLECbe0gAEGlncVh2j.jpg") : nil,
+                           ageRating: Self.ageRating(of: item))
+    }
+    func ageRating(_ kind: MediaKind, id: Int) async throws -> AgeRating? {
+        try await Task.sleep(for: .milliseconds(150))
+        return Self.everything.first { $0.tmdbID == id && $0.mediaType == kind }.flatMap(Self.ageRating(of:))
+    }
+    /// US certifications for the demo titles. Everything Everywhere All at Once has none, so the demo has an
+    /// unrated title (a Kids profile hides it).
+    static let certifications: [String: String] = [
+        "Furiosa: A Mad Max Saga": "R", "Dune: Part Two": "PG-13", "Interstellar": "PG-13", "Past Lives": "PG-13",
+        "Oppenheimer": "R", "Blade Runner 2049": "R", "Arrival": "PG-13", "Heat": "R", "Parasite": "R",
+        "Severance": "TV-MA", "Shōgun": "TV-MA", "The Bear": "TV-MA", "Andor": "TV-14", "Slow Horses": "TV-MA",
+        "The Last of Us": "TV-MA",
+    ]
+    static func ageRating(of item: CatalogItem) -> AgeRating? {
+        certifications[item.title].map { AgeRating(certification: $0, country: "US") }
     }
     func season(tvID: Int, number: Int) async throws -> [Episode] {
         (1...8).map { Episode(number: $0, name: "Episode \($0)", overview: "Things get complicated at Lumon.",

@@ -79,6 +79,8 @@ public protocol CatalogService: CatalogSearching {
     func keywordIDs(_ query: String) async throws -> [Int]
     /// The IMDb id (`tt…`) of one episode, from TMDB's `external_ids`; nil when TMDB doesn't know it.
     func episodeIMDbID(tvID: Int, season: Int, episode: Int) async throws -> String?
+    /// The title's age rating; nil when TMDB has none.
+    func ageRating(_ kind: MediaKind, id: Int) async throws -> AgeRating?
 }
 
 extension CatalogClient: CatalogService {}
@@ -99,6 +101,8 @@ extension CatalogService {
     public func keywordIDs(_ query: String) async throws -> [Int] { [] }
     /// Services without episode ids (fakes, demo): none, so "Rate on IMDb" opens the show.
     public func episodeIMDbID(tvID: Int, season: Int, episode: Int) async throws -> String? { nil }
+    /// Services without ratings (older fakes): none, so a Kids profile hides their titles.
+    public func ageRating(_ kind: MediaKind, id: Int) async throws -> AgeRating? { nil }
 }
 
 public protocol ReleaseSearching: Sendable {

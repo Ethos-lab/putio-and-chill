@@ -68,7 +68,7 @@ import Testing
         #expect(detail.logoPath == "/en.png")
         #expect(detail.recommendations.first?.mediaType == .movie)
         #expect(detail.item.year == 2024)
-        #expect(stub.requests.first?.queryItems["append_to_response"] == "videos,credits,images,external_ids,recommendations")
+        #expect(stub.requests.first?.queryItems["append_to_response"] == "videos,credits,images,external_ids,recommendations,release_dates")
     }
 
     @Test func tvDetailUsesExternalIDsAndSeasons() async throws {
@@ -212,5 +212,39 @@ import Testing
         let movies = try await CatalogClient(accessToken: "K", transport: stub).upcomingMovies(region: "US")
         #expect(movies.map(\.date) == ["2026-06-19", nil])
         #expect(try #require(stub.requests.first).queryItems["region"] == "US")
+    }
+
+    @Test func movieDetailHasItsAgeRatingForTheRegion() async throws {
+        let json = #"""
+        {"id":1,"title":"Up","release_date":"2009-05-28","release_dates":{"results":[
+          {"iso_3166_1":"GB","release_dates":[{"certification":"","type":1},{"certification":"U","type":3}]},
+          {"iso_3166_1":"US","release_dates":[{"certification":"PG","type":3}]}]}}
+        """#
+        let stub = StubTransport(json: json)
+        let gb = try await CatalogClient(accessToken: "K", transport: stub, region: "GB").detail(.movie, id: 1)
+        #expect(gb.ageRating == AgeRating(certification: "U", country: "GB"))
+        #expect(stub.requests.first?.queryItems["append_to_response"]
+                == "videos,credits,images,external_ids,recommendations,release_dates")
+        let de = try await CatalogClient(accessToken: "K", transport: StubTransport(json: json), region: "DE").detail(.movie, id: 1)
+        #expect(de.ageRating == AgeRating(certification: "PG", country: "US"))
+    }
+
+    @Test func showDetailHasItsContentRating() async throws {
+        let json = #"{"id":95396,"name":"Severance","content_ratings":{"results":[{"iso_3166_1":"US","rating":"TV-MA"}]}}"#
+        let stub = StubTransport(json: json)
+        let detail = try await CatalogClient(accessToken: "K", transport: stub, region: "US").detail(.tv, id: 95396)
+        #expect(detail.ageRating == AgeRating(certification: "TV-MA", country: "US"))
+        #expect(stub.requests.first?.queryItems["append_to_response"]
+                == "videos,credits,images,external_ids,recommendations,content_ratings")
+    }
+
+    @Test func ageRatingLookupUsesTheTitlesOwnEndpoint() async throws {
+        let movieStub = StubTransport(json: #"{"id":1,"results":[{"iso_3166_1":"US","release_dates":[{"certification":"PG","type":3}]}]}"#)
+        let movie = try await CatalogClient(accessToken: "K", transport: movieStub, region: "US").ageRating(.movie, id: 1)
+        #expect(movie == AgeRating(certification: "PG", country: "US"))
+        #expect(movieStub.requests.first?.url?.path == "/3/movie/1/release_dates")
+        let showStub = StubTransport(json: #"{"id":2,"results":[]}"#)
+        #expect(try await CatalogClient(accessToken: "K", transport: showStub, region: "US").ageRating(.tv, id: 2) == nil)
+        #expect(showStub.requests.first?.url?.path == "/3/tv/2/content_ratings")
     }
 }
