@@ -87,6 +87,13 @@ extension LibraryIndex {
         return played <= mark.at
     }
 
+    /// The profile says it has seen a movie or a whole show (`TitleMarks.key` or `showKey`), with no file played.
+    public func markTitleSeen(key: String, at: Date) {
+        guard TitleMarks.parse(key) != nil,
+              TitleMarks.note(TitleMark(watched: true, at: ProfileFile.rounded(at)), for: key, in: &titleMarks) else { return }
+        Task { await persist() }
+    }
+
     /// A watched mark for the movie or episode (whether or not the library has a file of it).
     public func hasWatchedMark(tmdbID: Int, kind: MediaKind, season: Int? = nil, episode: Int? = nil) -> Bool {
         guard let key = TitleMarks.key(tmdbID: tmdbID, kind: kind, season: season, episode: episode) else { return false }

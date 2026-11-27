@@ -30,6 +30,49 @@ import Testing
         #expect(Mood.anything.genreIDs(for: .movie).isEmpty)
     }
 
+    @Test func aSeenPickIsReplacedAndSeenAlternativesGo() async {
+        var catalog = FakeCatalog()
+        catalog.discovered = (1...9).map { CatalogItem(tmdbID: $0, mediaType: .movie, title: "M\($0)", backdropPath: $0 == 5 ? nil : "/b\($0).jpg") }
+        let surprise = SurpriseModel(catalog: catalog, random: { range in range.lowerBound })
+        await surprise.roll(kind: .movie, mood: .anything)
+        #expect(surprise.pick?.tmdbID == 1)
+        #expect(surprise.alternatives.map(\.tmdbID) == [2, 3, 4, 6, 7, 8])
+        surprise.refilter(seen: ["movie-1", "movie-3"])
+        // The first unseen alternative takes the pick; the seen one goes; the same results top it up (5 has no picture).
+        #expect(surprise.pick?.tmdbID == 2)
+        #expect(surprise.alternatives.map(\.tmdbID) == [4, 6, 7, 8, 9])
+        surprise.refilter(seen: ["movie-1", "movie-3"])
+        #expect(surprise.pick?.tmdbID == 2, "nothing new seen: nothing changes")
+    }
+
+    @Test func seenCountsAtTheFirstRollToo() async {
+        var catalog = FakeCatalog()
+        catalog.discovered = (1...4).map { CatalogItem(tmdbID: $0, mediaType: .movie, title: "M\($0)", backdropPath: "/b\($0).jpg") }
+        let surprise = SurpriseModel(catalog: catalog, seen: { ["movie-1", "movie-2"] }, random: { $0.lowerBound })
+        await surprise.roll(kind: .movie, mood: .anything)
+        #expect(surprise.pick?.tmdbID == 3)
+        #expect(surprise.alternatives.map(\.tmdbID) == [4])
+    }
+
+    @Test func admitFiltersBeforeThePick() async {
+        var catalog = FakeCatalog()
+        catalog.discovered = (1...4).map { CatalogItem(tmdbID: $0, mediaType: .movie, title: "M\($0)", backdropPath: "/b\($0).jpg") }
+        let surprise = SurpriseModel(catalog: catalog, admit: { items in items.filter { $0.tmdbID.isMultiple(of: 2) } },
+                                     random: { $0.lowerBound })
+        await surprise.roll(kind: .movie, mood: .anything)
+        #expect(surprise.pick?.tmdbID == 2)
+        #expect(surprise.alternatives.map(\.tmdbID) == [4])
+    }
+
+    @Test func blastIsNeverRefiltered() async {
+        let seen = [watched(1, "Heat", rating: 9), watched(2, "Arrival", rating: 9)]
+        let blast = SurpriseModel(catalog: FakeCatalog(), mode: .blast, watched: { seen }, random: { $0.lowerBound })
+        await blast.roll(kind: .movie, mood: .anything)
+        let pick = blast.pick?.tmdbID
+        blast.refilter(seen: ["movie-1", "movie-2"])
+        #expect(blast.pick?.tmdbID == pick)
+    }
+
     @Test func rollsAPickAndAvoidsImmediateRepeats() async {
         var catalog = FakeCatalog()
         catalog.discovered = [movie(1, "A"), movie(2, "B")]

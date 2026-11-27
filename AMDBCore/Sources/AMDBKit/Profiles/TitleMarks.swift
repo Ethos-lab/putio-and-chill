@@ -32,7 +32,7 @@ extension TitleMark: Codable {
 }
 
 /// A profile's marks per title (`ProfileWatchState.titles`): `m:<tmdb id>` for a movie, `e:<tmdb id>:<season>:<episode>`
-/// for an episode.
+/// for an episode, `t:<tmdb id>` for a whole show marked seen ("Seen it" in Surprise Me).
 public enum TitleMarks {
     /// How long an unwatched mark is kept (as My List keeps removals): an older copy of the profile can't bring the
     /// watched mark back meanwhile. Watched marks are kept: they're the history.
@@ -49,6 +49,9 @@ public enum TitleMarks {
     }
 
     /// The title a library file is: nil when it isn't matched, or is a show's file that isn't one episode.
+    /// A whole show marked seen ("Seen it" in Surprise Me), not one episode.
+    public static func showKey(tmdbID: Int) -> String { "t:\(tmdbID)" }
+
     public static func key(_ match: LibraryMatch?) -> String? {
         match.flatMap { key(tmdbID: $0.tmdbID, kind: $0.mediaType, season: $0.season, episode: $0.episode) }
     }
@@ -89,6 +92,9 @@ public enum TitleMarks {
         case "e":
             guard parts.count == 4, let id = Int(parts[1]), let season = Int(parts[2]), let episode = Int(parts[3]) else { return nil }
             return (id, .tv, season, episode)
+        case "t":
+            guard parts.count == 2, let id = Int(parts[1]) else { return nil }
+            return (id, .tv, nil, nil)
         default:
             return nil
         }

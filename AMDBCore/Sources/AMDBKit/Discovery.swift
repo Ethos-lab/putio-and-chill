@@ -214,16 +214,23 @@ public final class SurpriseModel {
 
     @ObservationIgnored private let catalog: any CatalogService
     @ObservationIgnored private let watched: @MainActor () -> [WatchedTitle]
+    @ObservationIgnored private let seen: (@MainActor () -> Set<String>)?
+    @ObservationIgnored private let admit: (@MainActor ([CatalogItem]) async -> [CatalogItem])?
+    @ObservationIgnored private var reserve: [CatalogItem] = []
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let random: (Range<Int>) -> Int
     @ObservationIgnored private var recent: [String] = []
     @ObservationIgnored private var watchedByID: [String: WatchedTitle] = [:]
 
     public init(catalog: any CatalogService, mode: Mode = .surprise, watched: @escaping @MainActor () -> [WatchedTitle] = { [] },
+                seen: (@MainActor () -> Set<String>)? = nil,
+                admit: (@MainActor ([CatalogItem]) async -> [CatalogItem])? = nil,
                 now: @escaping () -> Date = Date.init, random: @escaping (Range<Int>) -> Int = { Int.random(in: $0) }) {
         self.catalog = catalog
         self.mode = mode
         self.watched = watched
+        self.seen = seen
+        self.admit = admit
         self.now = now
         self.random = random
     }
@@ -233,7 +240,7 @@ public final class SurpriseModel {
         defer { isRolling = false }
         switch mode {
         case .surprise: await rollSurprise(kind: kind, mood: mood)
-        case .blast: rollBlast(kind: kind, mood: mood)
+        case .blast: await rollBlast(kind: kind, mood: mood)
         }
     }
 
@@ -263,7 +270,7 @@ public final class SurpriseModel {
 
     private func rollSurprise(kind: MediaKind, mood: Mood) async {
         let genres = mood.genreIDs(for: kind)
-        let seen = Set(watched().map(\.id))
+        let seen = self.seen?() ?? Set(watched().map(\.id))
         guard let first = try? await catalog.discover(kind, genreIDs: genres, minRating: Self.minRating, minVotes: Self.minVotes, page: 1) else {
             pick = nil
             isEmpty = true
@@ -282,10 +289,11 @@ public final class SurpriseModel {
                 break
             }
         }
+        if let admit { items = await admit(items) }
         present(items)
     }
 
-    private func rollBlast(kind: MediaKind, mood: Mood) {
+    private func rollBlast(kind: MediaKind, mood: Mood) async {
         let all = watched().filter(\.finished)
         watchedByID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         knowsNothing = all.isEmpty
@@ -294,7 +302,10 @@ public final class SurpriseModel {
         // Favorites first: rated 7 or more (or not rated), and not seen in the last year.
         let yearAgo = now().addingTimeInterval(-365 * 24 * 3600)
         let favorites = matching.filter { ($0.rating ?? 7) >= 7 && ($0.lastSeen.map { $0 < yearAgo } ?? true) }
-        present((favorites.isEmpty ? matching : favorites).map(\.item), more: matching.map(\.item))
+        var picks = (favorites.isEmpty ? matching : favorites).map(\.item)
+        var more = matching.map(\.item)
+        if let admit { picks = await admit(picks); more = await admit(more) }
+        present(picks, more: more)
     }
 
     /// Picks one of `items` not picked lately; the alternatives come from the rest of them, then from `more`.
@@ -304,6 +315,7 @@ public final class SurpriseModel {
         guard !candidates.isEmpty else {
             pick = nil
             alternatives = []
+            reserve = []
             isEmpty = true
             return
         }
@@ -314,7 +326,34 @@ public final class SurpriseModel {
         let taken = Set(candidates.map(\.id))
         options += sample(more.filter { !taken.contains($0.id) && $0.backdropPath != nil }, count: 6 - options.count)
         alternatives = options
+        let shown = Set(options.map(\.id) + [chosen.id])
+        reserve = (candidates + more).filter { !shown.contains($0.id) }.reduce(into: [CatalogItem]()) { kept, item in
+            if !kept.contains(where: { $0.id == item.id }) { kept.append(item) }
+        }
         isEmpty = false
+    }
+
+    /// What's been seen changed (the watch history came in, a "Seen it"): a seen pick is replaced by the first unseen
+    /// alternative, seen alternatives go, and the same results top the alternatives up again. Surprise Me only.
+    public func refilter(seen: Set<String>) {
+        guard mode == .surprise, let current = pick else { return }
+        alternatives.removeAll { seen.contains($0.id) }
+        reserve.removeAll { seen.contains($0.id) }
+        if seen.contains(current.id) {
+            if !alternatives.isEmpty {
+                pick = alternatives.removeFirst()
+            } else if let next = reserve.first {
+                reserve.removeFirst()
+                pick = next
+            } else {
+                pick = nil
+                isEmpty = true
+            }
+            if let pick { recent = Array((recent + [pick.id]).suffix(20)) }
+        }
+        while alternatives.count < 6, let index = reserve.firstIndex(where: { $0.backdropPath != nil }) {
+            alternatives.append(reserve.remove(at: index))
+        }
     }
 
     private func sample(_ items: [CatalogItem], count: Int) -> [CatalogItem] {
