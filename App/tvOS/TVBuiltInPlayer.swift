@@ -432,7 +432,12 @@ struct TVBuiltInOverlay: View {
                                 Button(action: action) {
                                     HStack(spacing: 14) {
                                         Image(systemName: "checkmark").opacity(item.isOn ? 1 : 0)
-                                        Text(item.title).lineLimit(1)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.title).lineLimit(1)
+                                            if let subtitle = item.subtitle {
+                                                Text(subtitle).font(.system(size: 20)).opacity(0.7).lineLimit(1)
+                                            }
+                                        }
                                         Spacer(minLength: 0)
                                     }
                                     .font(.system(size: 26))
@@ -490,7 +495,7 @@ struct TVBuiltInOverlay: View {
 }
 
 /// A tab in the menus panel: lit when focused, a soft fill when it's the one showing.
-private struct TVPanelTabStyle: ButtonStyle {
+struct TVPanelTabStyle: ButtonStyle {
     let selected: Bool
     @Environment(\.isFocused) private var focused
 

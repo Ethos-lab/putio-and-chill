@@ -195,9 +195,16 @@ struct TVSettingsView: View {
         .focused($focusedRow, equals: title)
     }
 
+    /// "French", or "French +1" with more languages after it (as on iPhone).
     private var subtitlesSummary: String {
-        guard let code = draft.subtitleLanguage else { return "Off" }
-        return Self.languages.first { $0.code == code }?.name.components(separatedBy: " (").first ?? code
+        guard let first = draft.subtitleLanguages.first else { return "Off" }
+        let name = Self.languageName(first).components(separatedBy: " (").first ?? first
+        return draft.subtitleLanguages.count > 1 ? "\(name) +\(draft.subtitleLanguages.count - 1)" : name
+    }
+
+    /// The language's name in the list above, else the device's name for it.
+    static func languageName(_ code: String) -> String {
+        languages.first { $0.code == code }?.name ?? SubtitleMenu.displayName(code)
     }
 
     private var smartGetSummary: String {
@@ -252,11 +259,13 @@ struct TVSettingsView: View {
     private var subtitlesPage: some View {
         Form {
             Section {
-                TVChoice(title: "Language", selection: $draft.subtitleLanguage,
-                         options: [("Off", String?.none)] + Self.languages.map { ($0.name, String?.some($0.code)) })
+                NavigationLink { TVSubtitleLanguagesView(languages: $draft.subtitleLanguages) } label: {
+                    LabeledContent("Subtitle Languages", value: subtitlesSummary)
+                }
+                .accessibilityIdentifier("settings-subtitle-languages")
                 NavigationLink("Style") { SubtitleStyleEditor(style: $draft.subtitleStyle).modifier(TVBackGoesUp()) }
             } footer: {
-                Text("While watching, swipe down on the remote for Subtitles: put.io's tracks and OpenSubtitles, with timing.")
+                Text("While watching, swipe down on the remote for Subtitles (by language) and Timing.")
             }
             openSubtitles
         }

@@ -602,6 +602,11 @@ final class TVPlaybackCoordinator {
 
     private func pausePlayback() { builtIn?.pause() ?? player.pause() }
 
+    /// Play/Pause while the Timing panel has the remote.
+    private func togglePlayback() {
+        if let builtIn { builtIn.togglePlay() } else if player.rate == 0 { player.play() } else { player.pause() }
+    }
+
     private func setVolume(_ volume: Float) {
         if let builtIn { builtIn.volume = volume } else { player.volume = volume }
     }
@@ -658,6 +663,7 @@ final class TVPlaybackCoordinator {
     func finish() {
         guard !finished else { return }
         finished = true
+        host.presentedViewController?.dismiss(animated: false)
         // Before the player's torn down: where it stopped.
         let finishedTitle = reachedWatchedInThisPlay ? ratingPrompt : nil
         routingTask?.cancel()
@@ -1095,9 +1101,9 @@ final class TVPlaybackCoordinator {
 
     // MARK: Menus (Apple's player's swipe-down bar, or the built-in player's panel)
 
-    /// One Subtitles menu with everything: put.io's subtitles, OpenSubtitles, timing and style. tvOS allows only one
-    /// menu level here, so sections are gray labels and style options step through their values. The built-in
-    /// player adds Audio and Speed (Apple's player has its own).
+    /// One Subtitles menu grouped by language, and a Timing button beside it while one of our subtitles shows. tvOS
+    /// allows only one menu level here, so sections are gray labels and style options step through their values. The
+    /// built-in player adds Audio and Speed (Apple's player has its own).
     private func rebuildMenus() {
         var items: [TVMenuItem] = []
         let embeddedID = builtIn?.embeddedSubtitleID
@@ -1108,73 +1114,24 @@ final class TVPlaybackCoordinator {
             Task { await self?.finder.turnOff(); self?.rebuildMenus() }
         })
 
-        if !finder.putioTracks.isEmpty {
-            items.append(.header("From \(finder.sourceName)"))
-            for track in finder.putioTracks {
-                let showing = finder.isShowing && finder.choice?.putioKey == track.key
-                items.append(TVMenuItem(title: Self.title(track), isOn: showing) { [weak self] in
-                    Task { await self?.finder.choose(track); await self?.ourSubtitleChanged() }
-                })
+        // An empty state above the groups, as on iPhone: nothing at all, or the preferred languages searched and empty.
+        let options = subtitleOptions
+        if let note = emptyNote(options) { items.append(.header(note)) }
+        // One gray header per language (preferred first, the rest by name, "Other" last); each row says its source.
+        for group in SubtitleMenu.groups(options, preferred: app.settings.subtitleLanguages) {
+            items.append(.header(group.name))
+            for option in group.options {
+                items.append(TVMenuItem(title: option.title, subtitle: sourceLine(option), isOn: isOn(option),
+                                        action: { [weak self] in self?.choose(option) }, id: option.id))
             }
         }
-
-        // Tracks inside the file itself, which the built-in player reads.
-        if let builtIn, !builtIn.embeddedSubtitles.isEmpty {
-            items.append(.header("In the File"))
-            for track in builtIn.embeddedSubtitles {
-                items.append(TVMenuItem(title: track.name, isOn: embeddedID == track.id) { [weak self] in
-                    Task {
-                        await self?.finder.turnOff()
-                        self?.builtIn?.selectEmbeddedSubtitle(id: track.id)
-                        self?.rebuildMenus()
-                    }
-                })
-            }
-        }
-
-        items.append(.header("OpenSubtitles"))
         if finder.canSearch {
-            if finder.results.isEmpty {
-                items.append(TVMenuItem(title: finder.isSearching ? "Searching…" : "Search OpenSubtitles", symbol: "magnifyingglass",
-                                        action: finder.isSearching ? nil : { [weak self] in
-                                            Task { await self?.finder.search(); self?.rebuildMenus() }
-                                        }))
-            }
-            for result in finder.results.prefix(12) {
-                let showing = finder.isShowing && finder.choice?.putioKey == nil && finder.choice?.subtitleFileID == result.fileID
-                let badge = result.hashMatch ? "  ·  matches this file" : ""
-                items.append(TVMenuItem(title: "\(result.release)\(badge)", isOn: showing) { [weak self] in
-                    Task { await self?.finder.choose(result); await self?.ourSubtitleChanged() }
-                })
-            }
+            items.append(TVMenuItem(title: finder.isSearching ? "Searching…" : SubtitleMenu.searchOpenSubtitles, symbol: "magnifyingglass",
+                                    action: finder.isSearching ? nil : { [weak self] in
+                                        Task { await self?.finder.searchPreferred(); self?.rebuildMenus() }
+                                    }))
         } else {
             items.append(.header("Add an OpenSubtitles API key in Settings"))
-        }
-
-        // Captions carried by the video stream itself (closed captions), shown by the player in the system's style.
-        if builtIn == nil, !streamOptions.isEmpty {
-            items.append(.header("In the Video"))
-            for option in streamOptions {
-                let showing = !finder.isShowing && streamPick == option
-                items.append(TVMenuItem(title: Self.title(option), isOn: showing) { [weak self] in
-                    Task {
-                        await self?.finder.turnOff()
-                        self?.selectStream(option)
-                        self?.rebuildMenus()
-                    }
-                })
-            }
-        }
-
-        if finder.isShowing {
-            let offset = finder.choice?.offset ?? 0
-            items.append(.header(offset == 0 ? "Timing: in sync" : String(format: "Timing: %+.1f s", offset)))
-            items.append(TVMenuItem(title: "Show Earlier  (−0.5 s)", symbol: "backward") { [weak self] in
-                Task { await self?.finder.shiftTiming(by: -0.5); self?.rebuildMenus() }
-            })
-            items.append(TVMenuItem(title: "Show Later  (+0.5 s)", symbol: "forward") { [weak self] in
-                Task { await self?.finder.shiftTiming(by: 0.5); self?.rebuildMenus() }
-            })
         }
 
         items.append(.header("Style"))
@@ -1186,6 +1143,10 @@ final class TVPlaybackCoordinator {
 
         if let message = finder.message { items.append(.header(message)) }
         var menus = [TVMenu(title: "Subtitles", symbol: "captions.bubble.fill", items: items)]
+        // Only while one of the app's own subtitles is on: a button that opens the Timing panel over the video.
+        if finder.isShowing {
+            menus.append(TVMenu(title: "Timing", symbol: "timer") { [weak self] in self?.showTiming() })
+        }
         if let builtIn {
             if builtIn.audioTracks.count > 1 {
                 menus.append(TVMenu(title: "Audio", symbol: "speaker.wave.2.fill", items: builtIn.audioTracks.map { track in
@@ -1226,6 +1187,87 @@ final class TVPlaybackCoordinator {
 
     private var menusRefreshScheduled = false
 
+    /// Every subtitle on offer: put.io's (or the server's), the file's own (built-in player), OpenSubtitles' results,
+    /// and captions in the video stream (Apple's player).
+    private var subtitleOptions: [SubtitleOption] {
+        var options = finder.putioTracks.map { SubtitleMenu.option(track: $0, sourceName: finder.sourceName) }
+        options += (builtIn?.embeddedSubtitles ?? []).map {
+            SubtitleOption(source: .embedded(id: $0.id), language: $0.language, title: $0.name, origin: SubtitleMenu.inTheFile)
+        }
+        options += finder.results.prefix(12).map { SubtitleMenu.option(result: $0) }
+        if builtIn == nil {
+            options += streamOptions.enumerated().map { index, option in
+                SubtitleOption(source: .stream(id: "\(index)"), language: SubtitleMenu.language(option.extendedLanguageTag),
+                               title: Self.title(option), origin: SubtitleMenu.inTheVideo)
+            }
+        }
+        return options
+    }
+
+    /// The row's second line: where it comes from ("put.io", "OpenSubtitles · matches this file"), and for a picture
+    /// track in the file, that it shows as in the file.
+    private func sourceLine(_ option: SubtitleOption) -> String {
+        if case let .embedded(id) = option.source, builtIn?.embeddedSubtitles.first(where: { $0.id == id })?.isImage == true {
+            return "\(option.sourceLine) · Picture subtitles: shown as in the file"
+        }
+        return option.sourceLine
+    }
+
+    /// Nothing to list, or every preferred language searched on OpenSubtitles and came back empty (iPhone's wording).
+    private func emptyNote(_ options: [SubtitleOption]) -> String? {
+        if finder.canSearch, finder.isSearching { return nil }
+        if finder.canSearch, finder.searched, finder.results.isEmpty, finder.message == nil {
+            let preferred = app.settings.subtitleLanguages
+            return preferred.count > 1 ? "No subtitles found in your languages."
+                : "No \(TVSettingsView.languageName(finder.language.components(separatedBy: "-")[0])) subtitles found for this video."
+        }
+        if options.isEmpty { return "\(finder.sourceName) has no subtitles for this video." }
+        return nil
+    }
+
+    private func isOn(_ option: SubtitleOption) -> Bool {
+        switch option.source {
+        case let .track(key): finder.isShowing && finder.choice?.putioKey == key
+        case let .openSubtitles(fileID): finder.isShowing && finder.choice?.putioKey == nil && finder.choice?.subtitleFileID == fileID
+        case let .embedded(id): builtIn?.embeddedSubtitleID == id
+        case let .stream(id): !finder.isShowing && streamPick.flatMap { streamOptions.firstIndex(of: $0) }.map(String.init) == id
+        }
+    }
+
+    private func choose(_ option: SubtitleOption) {
+        switch option.source {
+        case let .track(key):
+            guard let track = finder.putioTracks.first(where: { $0.key == key }) else { return }
+            Task { await finder.choose(track); await ourSubtitleChanged() }
+        case let .openSubtitles(fileID):
+            guard let result = finder.results.first(where: { $0.fileID == fileID }) else { return }
+            Task { await finder.choose(result); await ourSubtitleChanged() }
+        case let .embedded(id):
+            Task { await finder.turnOff(); builtIn?.selectEmbeddedSubtitle(id: id); rebuildMenus() }
+        case let .stream(id):
+            guard let index = Int(id), streamOptions.indices.contains(index) else { return }
+            let pick = streamOptions[index]
+            Task { await finder.turnOff(); selectStream(pick); rebuildMenus() }
+        }
+    }
+
+    /// The Timing panel over the video (both players): the offset, updating as you step, and the steps and Reset in
+    /// one row. It stays until Menu; playback goes on under it. (Apple's player closes its transport bar menus on every
+    /// choice, `keepsMenuPresented` or not, so Timing isn't one of them.)
+    private func showTiming() {
+        builtInChrome.panelOpen = false
+        guard host.presentedViewController == nil, finder.isShowing else { return }
+        let panel = UIHostingController(rootView: TVTimingPanel(finder: finder, onPlayPause: { [weak self] in
+            self?.togglePlayback()
+        }, onClose: { [weak self] in
+            self?.host.presentedViewController?.dismiss(animated: true)
+        }))
+        panel.view.backgroundColor = .clear
+        panel.modalPresentationStyle = .overFullScreen
+        panel.modalTransitionStyle = .crossDissolve
+        host.present(panel, animated: true)
+    }
+
     /// "Size: Large" — selecting it steps to the next value; the change shows at once and is saved for next time.
     private func styleItem(_ label: String, _ value: String, image: String, _ change: @escaping (inout SubtitleStyle) -> Void) -> TVMenuItem {
         TVMenuItem(title: "\(label): \(value)", symbol: image) { [weak self] in
@@ -1242,12 +1284,6 @@ final class TVPlaybackCoordinator {
     static func title(_ option: AVMediaSelectionOption) -> String {
         let unnamed = option.extendedLanguageTag == nil && option.locale == nil
         return unnamed && option.mediaType == .closedCaption ? "Closed Captions" : option.displayName
-    }
-
-    static func title(_ track: PutioSubtitle) -> String {
-        let language = track.language ?? track.languageCode?.uppercased() ?? "Subtitle"
-        let source = switch track.source { case "mkv": "in the file"; case "folder": "next to the file"; case "source": track.name == track.language ? nil : track.name; default: track.name }
-        return [language, source].compactMap { $0 }.joined(separator: " · ")
     }
 
     static func next<Value: CaseIterable & Equatable>(_ value: Value) -> Value where Value.AllCases: BidirectionalCollection {

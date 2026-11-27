@@ -27,9 +27,10 @@ final class TVBuiltInPlayerUITests: XCTestCase {
         sleep(2)
         attach("tv-builtin-4-menus")
         XCTAssertTrue(app.buttons["Subtitles"].exists || app.staticTexts["Subtitles"].exists, "the menus panel opens")
-        // Down into the Subtitles list, to the file's own track ("In the File" comes after put.io's tracks).
-        // "English · in the file" is put.io's copy of it; the built-in player's own track is just "English".
-        let english = app.buttons.matching(NSPredicate(format: "label == 'English'")).firstMatch
+        // Down into the Subtitles list (grouped by language), to the file's own track: "English" over "In the File".
+        // "English (from the file)", also "In the File", is put.io's copy of it.
+        let english = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH 'English' AND label CONTAINS 'In the File' AND NOT (label CONTAINS 'from the file')")).firstMatch
         XCTAssertTrue(english.waitForExistence(timeout: 5), "the file's own subtitle track is offered")
         for _ in 0..<10 where !english.hasFocus {
             remote.press(.down)
@@ -48,6 +49,40 @@ final class TVBuiltInPlayerUITests: XCTestCase {
         sleep(3)
         XCTAssertFalse(line.exists, "Menu closes the player")
         attach("tv-builtin-6-closed")
+    }
+
+    /// The same Timing panel as Apple's player: with put.io's French track on, Timing in the swipe-down panel opens it;
+    /// −5 twice leaves it open reading "−10.0 s", and Menu closes it, back to the playing video.
+    func testTimingPanelOnTheBuiltInPlayer() throws {
+        try requireServer("h264_dts.mkv")
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoScreen", "player-url", "-demoPlayURL", "\(base)/h264_dts.mkv", "-demoCodecs", "h264,dts",
+                               "-demoSubtitleLanguages", "fr,en", "-demoResetSettings"]
+        app.launch()
+        sleep(14)
+        let remote = XCUIRemote.shared
+        remote.press(.down)
+        sleep(2)
+        let timing = app.buttons["Timing"]
+        XCTAssertTrue(timing.waitForExistence(timeout: 5), "Timing is in the panel while put.io's French track shows")
+        for _ in 0..<6 where !timing.hasFocus {
+            remote.press(timing.frame.minX > (app.buttons.matching(NSPredicate(format: "hasFocus == true")).firstMatch.frame.minX) ? .right : .up)
+            usleep(400_000)
+        }
+        XCTAssertTrue(timing.hasFocus)
+        remote.press(.select)
+        let offset = app.staticTexts["timing-offset"]
+        XCTAssertTrue(offset.waitForExistence(timeout: 5), "the Timing panel opens")
+        XCTAssertTrue(app.buttons["timing-step--5"].hasFocus, "focus starts on −5 s")
+        remote.press(.select); sleep(1)
+        remote.press(.select); sleep(1)
+        XCTAssertTrue(offset.exists, "still open after two steps")
+        XCTAssertEqual(offset.label, "−10.0 s")
+        attach("tv-builtin-timing-after-two-steps")
+        remote.press(.menu); sleep(2)
+        XCTAssertFalse(offset.exists, "Menu closes the panel")
+        XCTAssertEqual(app.state, .runningForeground, "and only the panel")
+        attach("tv-builtin-timing-closed")
     }
 
     private func requireServer(_ file: String) throws {

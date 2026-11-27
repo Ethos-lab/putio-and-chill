@@ -10,7 +10,7 @@ struct TVMenu: Identifiable {
     var action: (() -> Void)?
     var id: String { title }
 
-    var uiElement: UIMenuElement {
+    @MainActor var uiElement: UIMenuElement {
         if let action {
             let run = MainThreadAction(action)
             return UIAction(title: title, image: UIImage(systemName: symbol)) { _ in run() }
@@ -22,17 +22,20 @@ struct TVMenu: Identifiable {
 /// A row in a menu: a choice (with a checkmark when on), or a gray label when it has no action.
 struct TVMenuItem: Identifiable {
     let title: String
+    /// A second, smaller line (a subtitle's source: "put.io", "In the File").
+    var subtitle: String?
     var symbol: String?
     var isOn = false
     var action: (() -> Void)?
-    let id = UUID()
+    var id: String = UUID().uuidString
 
     static func header(_ title: String) -> TVMenuItem { TVMenuItem(title: title) }
 
-    var uiAction: UIAction {
+    @MainActor var uiAction: UIAction {
         guard let action else { return UIAction(title: title, attributes: .disabled) { _ in } }
         let run = MainThreadAction(action)
-        return UIAction(title: title, image: symbol.flatMap { UIImage(systemName: $0) }, state: isOn ? .on : .off) { _ in run() }
+        return UIAction(title: title, subtitle: subtitle, image: symbol.flatMap { UIImage(systemName: $0) },
+                        state: isOn ? .on : .off) { _ in run() }
     }
 }
 

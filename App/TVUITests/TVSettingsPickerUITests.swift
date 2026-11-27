@@ -48,4 +48,47 @@ final class TVSettingsPickerUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Playback'")).firstMatch.exists)
         XCTAssertTrue(app.state == .runningForeground)
     }
+
+    /// Settings → Subtitles → Subtitle Languages: French then English; English moves up, Spanish is added at the end, and
+    /// the Subtitles page sums it up as "English +2".
+    func testSubtitleLanguagesMoveAndAdd() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoScreen", "settings", "-demoSubtitleLanguages", "fr,en", "-demoResetSettings"]
+        app.launch()
+        sleep(6)
+        let remote = XCUIRemote.shared
+        remote.press(.right); sleep(1)
+        remote.press(.right); sleep(1)
+        focus(app, "Subtitles")
+        remote.press(.select); sleep(2)
+        focus(app, "Subtitle Languages")
+        remote.press(.select); sleep(2)
+        let french = app.buttons["subtitle-language-fr"], english = app.buttons["subtitle-language-en"]
+        XCTAssertTrue(french.waitForExistence(timeout: 5) && english.exists, "both languages are listed")
+        XCTAssertLessThan(french.frame.minY, english.frame.minY, "French first")
+        shot("tv-subs-settings-1-list")
+        focus(app, "English")
+        remote.press(.select); sleep(2)
+        let moveUp = app.buttons["Move Up"]
+        XCTAssertTrue(moveUp.waitForExistence(timeout: 5), "the language's choices show")
+        shot("tv-subs-settings-2-choices")
+        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true AND label != ''")).firstMatch
+        for _ in 0..<3 where !(focused.exists && focused.label == "Move Up") { remote.press(.up); sleep(1) }
+        remote.press(.select); sleep(2)
+        XCTAssertLessThan(english.frame.minY, french.frame.minY, "English moved up")
+        focus(app, "Add Language")
+        remote.press(.select); sleep(2)
+        XCTAssertTrue(app.buttons["Spanish"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["French"].exists, "languages already in the list aren't offered")
+        focus(app, "Spanish", max: 12)
+        remote.press(.select); sleep(2)
+        let spanish = app.buttons["subtitle-language-es"]
+        XCTAssertTrue(spanish.waitForExistence(timeout: 5), "Spanish is added")
+        XCTAssertLessThan(french.frame.minY, spanish.frame.minY, "at the end")
+        shot("tv-subs-settings-3-reordered")
+        remote.press(.menu); sleep(2)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Subtitle Languages' AND label CONTAINS 'English +2'"))
+            .firstMatch.waitForExistence(timeout: 5) || app.staticTexts["English +2"].exists, "the summary says English +2")
+        shot("tv-subs-settings-4-summary")
+    }
 }
