@@ -222,7 +222,7 @@ struct SurprisePage: View {
     /// Why Surprise Me may offer something already seen (IMDb ratings that are private, a list link).
     @ViewBuilder private var historyNote: some View {
         if !blast, let problem = app.watchHistory.problem {
-            Text(problem).font(.footnote).foregroundStyle(.white.opacity(0.7)).lineLimit(2)
+            Text(problem).font(.footnote).foregroundStyle(.white.opacity(0.7)).lineLimit(4).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Metrics.gutter(sizeClass)).padding(.top, 8)
         }
     }
