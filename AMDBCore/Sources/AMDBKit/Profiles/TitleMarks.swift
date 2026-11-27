@@ -48,10 +48,10 @@ public enum TitleMarks {
         }
     }
 
-    /// The title a library file is: nil when it isn't matched, or is a show's file that isn't one episode.
     /// A whole show marked seen ("Seen it" in Surprise Me), not one episode.
     public static func showKey(tmdbID: Int) -> String { "t:\(tmdbID)" }
 
+    /// The title a library file is: nil when it isn't matched, or is a show's file that isn't one episode.
     public static func key(_ match: LibraryMatch?) -> String? {
         match.flatMap { key(tmdbID: $0.tmdbID, kind: $0.mediaType, season: $0.season, episode: $0.episode) }
     }

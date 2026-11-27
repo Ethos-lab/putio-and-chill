@@ -26,6 +26,6 @@ extension AppModel {
     /// The first roll waits for a watch history read already running, at most `limit`.
     public func waitForWatchHistory(atMost limit: Duration = .seconds(3)) async {
         let deadline = ContinuousClock.now + limit
-        while watchHistory.isLoading, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        while watchHistory.isLoading, ContinuousClock.now < deadline, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
     }
 }
