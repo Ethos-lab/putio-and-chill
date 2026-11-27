@@ -1,0 +1,31 @@
+Build 56
+
+Age ratings
+• Movie and series pages show the age rating first in the line under the title (for example PG-13): your country's when TMDB has it, otherwise the US one. Episodes use their show's rating.
+
+Kids profiles
+• Turn on "Kids profile" when adding or editing a profile (not the main one), and set the child's birth month and year. As the child gets older, more titles open up on their own.
+• A Kids profile shows only movies and series rated for the child's age, everywhere: Home, search, Coming Up, the library, My List, Surprise Me, Top Shelf, widgets and Siri. Anything without a rating, and any file the app can't match to a title, is hidden too.
+• Kids profiles have no Get, no torrent search, no put.io folders, no deleting files and no IMDb sync.
+• The first Kids profile asks for a 4-digit PIN, twice. The PIN is needed to leave a Kids profile, open Settings or manage profiles. Going into a Kids profile never asks.
+• Five wrong tries wait a minute. "Forgot PIN?" asks you to sign in to put.io again with the same account (on Apple TV, with a code), then you set a new PIN. Change PIN is in Settings.
+• Apple TV opens straight into a Kids profile when it was the last one used.
+
+Subtitles
+• Settings, Subtitles: pick several languages in order. The first one a video has turns on.
+• The subtitle list is grouped by language, your languages first. Each row says where it comes from.
+• Timing has steps of 0.5, 1 and 5 seconds and Reset. On iPhone, iPad and Mac it is at the top of the subtitle list. On Apple TV it has its own Timing button next to Subtitles that opens a panel; it stays open while you step, and Menu closes it.
+
+Profiles
+• No more limit of six profiles. Who's watching? scrolls.
+
+Surprise Me
+• Never offers what you've watched or rated in the app, and updates once your IMDb history comes in.
+• "Seen it" on the pick, and on each "Not feeling it?" title (touch and hold, or hold Select on Apple TV), marks it watched and shows another.
+• Shuffle stays in the bottom corner. On Apple TV it comes right after Watch.
+
+Please try
+• Make a Kids profile for a young child and look around: Home, search, the library. Tell Amir about anything that shows up but shouldn't, or anything missing that should be there.
+• Try leaving the Kids profile and opening Settings with the wrong PIN, then the right one. On iPhone, try "Forgot PIN?" and check that put.io asks for your password.
+• Set two subtitle languages and play something that only has the second one.
+• Apple TV: during a movie with subtitles, open Timing and step a few times.
