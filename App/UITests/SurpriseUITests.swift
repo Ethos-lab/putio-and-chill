@@ -19,12 +19,18 @@ final class SurpriseUITests: XCTestCase {
         let strip = app.otherElements["surprise-alternatives"]
         XCTAssertTrue(strip.waitForExistence(timeout: 5))
         let wanted = NSPredicate(format: "label IN %@", ["Arrival", "Parasite", "Past Lives", "Oppenheimer"])
-        var onScreen = strip.buttons.matching(wanted).allElementsBoundByIndex.first { $0.isHittable }
+        // Wholly on screen, by its frame: `isHittable` fails the test on a card scrolled out past the edge (no hit point)
+        // instead of saying no.
+        let screen = app.windows.firstMatch.frame
+        func whollyOnScreen() -> XCUIElement? {
+            strip.buttons.matching(wanted).allElementsBoundByIndex.first { screen.contains($0.frame) }
+        }
+        var onScreen = whollyOnScreen()
         // The strip shows two at a time on a phone: shuffle until one of them is among those.
         for _ in 0..<8 where onScreen == nil {
             shuffle.tap()
             sleep(2)
-            onScreen = strip.buttons.matching(wanted).allElementsBoundByIndex.first { $0.isHittable }
+            onScreen = whollyOnScreen()
         }
         let alternative = try XCTUnwrap(onScreen, "one of them is on screen")
         let name = alternative.label
