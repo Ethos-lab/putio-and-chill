@@ -57,17 +57,26 @@ final class TVSettingsProfileUITests: XCTestCase {
         XCTAssertTrue(title.waitForNonExistence(timeout: 15))
         sleep(2)
 
-        // As Alex: Settings → Subtitles → Language → English.
+        // As Alex: Settings → Subtitles → Subtitle Languages → Add Language → English.
         sidebar(app, downs: 1)
         press(.right)
         press(.right)
         move(app, .down, to: "Subtitles")
         XCTAssertTrue(focused(app).label.contains("Off"), "Alex starts Off: \(focused(app).label)")
         press(.select)
-        move(app, .down, to: "Language")
+        move(app, .down, to: "Subtitle Languages")
+        XCTAssertTrue(focused(app).label.contains("Off"), "Alex's list starts empty: \(focused(app).label)")
         press(.select)
-        move(app, .down, to: "English")
+        move(app, .down, to: "Add Language")
         press(.select)
+        move(app, .down, to: "English", max: 12)
+        press(.select)
+        // Chosen, it's added to the list and Add Language goes back to it.
+        XCTAssertTrue(app.buttons["subtitle-language-en"].waitForExistence(timeout: 5), "English is in Alex's list")
+        press(.menu)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH 'Subtitle Languages' AND label CONTAINS 'English'")).firstMatch.waitForExistence(timeout: 5),
+            "the Subtitles page sums it up as English")
         press(.menu)
         sleep(1)
         shot("tv-settings-1-alex-english")
