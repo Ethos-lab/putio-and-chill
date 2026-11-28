@@ -7,7 +7,7 @@ Kids profiles
 • Update the app on every device before making a Kids profile: older builds don't know about Kids profiles and show everything.
 • Turn on "Kids profile" when adding or editing a profile (not the main one), and set the child's birth month and year. As the child gets older, more titles open up on their own.
 • A Kids profile shows only movies and series rated for the child's age, everywhere: Home, search, Coming Up, the library, My List, Surprise Me, Top Shelf, widgets and Siri. Anything without a rating, and any file the app can't match to a title, is hidden too.
-• Kids profiles have no Get, no torrent search, no put.io folders, no deleting files or cancelling downloads, and no IMDb sync.
+• Kids profiles have no Get, no put.io folders, no deleting files or cancelling downloads, and no IMDb sync.
 • The first Kids profile asks for a 4-digit PIN, twice. The PIN is needed to leave a Kids profile, open Settings or manage profiles. Going into a Kids profile never asks.
 • Five wrong tries wait a minute. "Forgot PIN?" asks you to sign in to put.io again with the same account (on Apple TV, with a code), then you set a new PIN. Change PIN is in Settings.
 • Apple TV opens straight into a Kids profile when it was the last one used.
