@@ -12,7 +12,8 @@ final class WatchingUITests: XCTestCase {
         // Settings is a list of pages: each holds its options.
         let pages: [(page: String, options: [String])] = [
             ("Playback", ["Auto-play next episode", "Audio language"]),
-            ("Subtitles", ["Language"]),
+            // The ordered "Subtitle Languages" list (Off while empty) and its "Add Language" menu.
+            ("Subtitles", ["Subtitle Languages", "Add Language"]),
             ("Smart Get", ["One-tap Get", "Max size"]),
         ]
         for (page, options) in pages {
