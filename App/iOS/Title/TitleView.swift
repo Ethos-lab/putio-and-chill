@@ -273,9 +273,11 @@ private struct TitleHeader: View {
             RemoteImage(path: logo, size: "w500", seed: item.title, contentMode: .fit, alignment: .bottomLeading)
                 .frame(maxWidth: regular ? 420 : 260, idealHeight: regular ? 150 : 90, maxHeight: regular ? 150 : 90,
                        alignment: .bottomLeading)
+                .accessibilityLabel(item.title)
         } else if let logo = model?.detail?.logoPath {
             RemoteImage(path: logo, size: "w500", seed: item.title, contentMode: .fit, alignment: .leading)
                 .frame(maxWidth: regular ? 420 : 260, maxHeight: regular ? 150 : 90, alignment: .leading)
+                .accessibilityLabel(item.title)
         } else {
             Text(item.title.uppercased())
                 .font(.system(size: regular ? 54 : 32, weight: .ultraLight)).tracking(regular ? 4 : 2)
