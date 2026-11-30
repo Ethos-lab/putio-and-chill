@@ -17,6 +17,12 @@ public struct KidsPin: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey { case salt, hash, at }
 
+    /// "No PIN" written down, with its date: deleting a Kids profile clears the PIN on every device (the newest
+    /// record wins a merge, as a set PIN does). Same shape on disk as a PIN, empty, so an older build reads it.
+    public static func cleared(at date: Date) -> KidsPin { KidsPin(salt: Data(), hash: Data(), at: date) }
+
+    public var isCleared: Bool { salt.isEmpty && hash.isEmpty }
+
     public static func isValid(_ pin: String) -> Bool {
         pin.count == digits && pin.allSatisfy { $0.isASCII && $0.isNumber }
     }

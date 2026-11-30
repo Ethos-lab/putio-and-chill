@@ -132,6 +132,23 @@ extension AppModel {
         PinAttempts.load(from: userDefaults).lockedFor(now: now).map { Int($0.rounded(.up)) }
     }
 
+    /// Deleting this Kids profile leaves another Kids profile behind: the editor asks for a new PIN first (the PIN is
+    /// reset with every Kids profile deleted, and the ones left must not go without one).
+    public func deletingNeedsNewKidsPin(_ id: String) -> Bool {
+        guard profiles.all.first(where: { $0.id == id })?.isKids == true else { return false }
+        return profiles.all.contains { $0.id != id && $0.isKids }
+    }
+
+    /// The PIN and its wrong tries are gone, on every device: a dated clear, which wins over any older PIN.
+    func clearKidsPin(now: Date) async {
+        PinAttempts().save(to: userDefaults)
+        guard var main = profiles.all.first(where: \.isMain), main.kidsPin != nil || main.unreadKidsPin != nil else { return }
+        main.kidsPin = .cleared(at: ProfileFile.rounded(now))
+        main.unreadKidsPin = nil
+        profiles.keep(main)
+        await profiles.save(main, now: now)
+    }
+
     /// Wrong tries start over: the parent proved who they are ("Forgot PIN?" with the same put.io account).
     public func clearKidsPinAttempts() { PinAttempts().save(to: userDefaults) }
 

@@ -198,6 +198,43 @@ import Testing
         #expect(app.checkKidsPin("1234", now: Self.now.addingTimeInterval(61)) == .correct)
     }
 
+    @Test func deletingTheOnlyKidsProfileClearsThePin() async {
+        let (app, kids) = await kidsApp()
+        #expect(await app.setKidsPin("1234", now: Self.now))
+        for _ in 0..<5 { _ = app.checkKidsPin("0000", now: Self.now) }
+        #expect(!app.deletingNeedsNewKidsPin(kids.id), "no other Kids profile is left")
+        #expect(await app.deleteProfile(kids.id))
+        #expect(!app.hasKidsPin)
+        #expect(app.kidsPinState == .notSet, "the next Kids profile asks for a new PIN")
+        #expect(app.checkKidsPin("1234", now: Self.now) == .noPin, "the old PIN opens nothing")
+        #expect(app.kidsPinLockedSeconds(now: Self.now) == nil, "and the lockout is gone")
+        #expect(app.profiles.all.first(where: \.isMain)?.kidsPin?.isCleared == true, "a clear that reaches other devices")
+    }
+
+    @Test func deletingAnOrdinaryProfileKeepsThePin() async {
+        let (app, _) = await kidsApp()
+        #expect(await app.setKidsPin("1234", now: Self.now))
+        let sam = Profile(name: "Sam", icon: .popcorn, isMain: false, settings: app.settings.personal, now: Self.now)
+        await app.profiles.add(sam)
+        #expect(!app.deletingNeedsNewKidsPin(sam.id))
+        #expect(await app.deleteProfile(sam.id))
+        #expect(app.checkKidsPin("1234", now: Self.now) == .correct)
+    }
+
+    @Test func deletingOneOfTwoKidsProfilesNeedsANewPinFirst() async {
+        let (app, kids) = await kidsApp()
+        #expect(await app.setKidsPin("1234", now: Self.now))
+        var other = Profile(name: "Mia", icon: .paw, isMain: false, settings: app.settings.personal, now: Self.now)
+        other.kids = KidsInfo(birthYear: Self.born, birthMonth: 6)
+        await app.profiles.add(other)
+        #expect(app.deletingNeedsNewKidsPin(kids.id))
+        // The editor asks for the new PIN first, then deletes keeping it.
+        #expect(await app.setKidsPin("5678", now: Self.now.addingTimeInterval(5)))
+        #expect(await app.deleteProfile(kids.id, resetsKidsPin: false))
+        #expect(app.checkKidsPin("5678", now: Self.now) == .correct)
+        #expect(app.checkKidsPin("1234", now: Self.now) != .correct)
+    }
+
     @Test func forgotPinWithTheSameAccountEndsALockout() async {
         let (app, _) = await kidsApp()
         #expect(await app.setKidsPin("1234", now: Self.now))

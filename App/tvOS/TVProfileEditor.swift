@@ -32,6 +32,7 @@ struct TVProfileEditor: View {
     @State private var birthYear: Int
     /// Save waits for the parent PIN to be made (the first Kids profile).
     @State private var askingForPin = false
+    @State private var askingNewPinToDelete = false
 
     private enum Field: Hashable { case name, icon(ProfileIcon), save }
 
@@ -121,11 +122,17 @@ struct TVProfileEditor: View {
         .onExitCommand { if !saving { dismiss() } }
         .interactiveDismissDisabled(saving)
         .fullScreenCover(isPresented: $askingForPin) { TVPinSheet(purpose: .create) { Task { await save() } } }
+        // Deleting a Kids profile resets the PIN; with other Kids profiles left, a new one is set first.
+        .fullScreenCover(isPresented: $askingNewPinToDelete) {
+            TVPinSheet(purpose: .create) { Task { await delete(resetsKidsPin: false) } }
+        }
         .confirmationDialog("Delete \(profile?.name ?? name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete Profile", role: .destructive) { Task { await delete() } }
+            Button("Delete Profile", role: .destructive) {
+                if let profile, app.deletingNeedsNewKidsPin(profile.id) { askingNewPinToDelete = true } else { Task { await delete() } }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Their watch history and lists will be gone from every device.")
+            Text(deleteMessage)
         }
         .onAppear {
             guard profile == nil else { return }
@@ -357,7 +364,17 @@ struct TVProfileEditor: View {
         if takes { tookHistory?(id) }
     }
 
-    private func delete() async {
+    /// What deleting says, Kids profiles also about the PIN.
+    private var deleteMessage: String {
+        let gone = "Their watch history and lists will be gone from every device."
+        guard let profile, profile.isKids else { return gone }
+        return app.deletingNeedsNewKidsPin(profile.id)
+            ? gone + " The PIN is reset: set a new one for the other Kids profiles."
+            : gone + " The PIN is reset: the next Kids profile asks for a new one."
+    }
+
+    /// `resetsKidsPin` false: a new PIN was just set for the Kids profiles left.
+    private func delete(resetsKidsPin: Bool = true) async {
         guard let profile, !saving else { return }
         saving = true
         defer { saving = false }
@@ -366,7 +383,7 @@ struct TVProfileEditor: View {
         // The profile the app holds gives way to the main one, never left as the app's state: switched to when it
         // was in use; at launch (held from last time) only applied, and Who's watching? goes on asking. False:
         // put.io couldn't be reached (the problem shows here).
-        guard await app.deleteProfile(profile.id) else { return }
+        guard await app.deleteProfile(profile.id, resetsKidsPin: resetsKidsPin) else { return }
         dismiss()
     }
 }

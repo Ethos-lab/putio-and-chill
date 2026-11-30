@@ -54,6 +54,26 @@ import Testing
         #expect(Profile.merged(a, b, now: Self.t0).kidsPin?.matches("1111") == true, "none never wins over one")
     }
 
+    @Test func aClearedPinIsSavedMergesAndReadsAsNone() throws {
+        var a = Profile(name: "Alex", icon: .popcorn, isMain: true, settings: AppSettings.defaults.personal, now: Self.t0)
+        var b = a
+        a.kidsPin = KidsPin.make("1111", now: Self.t0)
+        b.kidsPin = .cleared(at: Self.t0.addingTimeInterval(10))
+        #expect(b.kidsPin?.isCleared == true)
+        #expect(!b.hasKidsPin)
+        #expect(!b.kidsPinMatches("1111"))
+        // Same shape on disk as a PIN (an older build reads it), with nothing in it.
+        let object = try #require(try JSONSerialization.jsonObject(with: ProfileFile.encode(b)) as? [String: Any])
+        let stored = try #require(object["kidsPin"] as? [String: String])
+        #expect(stored["salt"] == "" && stored["hash"] == "")
+        #expect(try ProfileFile.decode(ProfileFile.encode(b)).hasKidsPin == false)
+        // The newer clear wins over the older PIN, both ways; a PIN set after the clear wins over it.
+        #expect(!Profile.merged(a, b, now: Self.t0).hasKidsPin)
+        #expect(!Profile.merged(b, a, now: Self.t0).hasKidsPin)
+        a.kidsPin = KidsPin.make("2222", now: Self.t0.addingTimeInterval(20))
+        #expect(Profile.merged(b, a, now: Self.t0).kidsPinMatches("2222"))
+    }
+
     @Test func fiveWrongInARowLockForSixtySeconds() {
         var attempts = PinAttempts()
         for _ in 0..<4 { attempts.record(correct: false, now: Self.t0) }

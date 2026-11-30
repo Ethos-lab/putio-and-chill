@@ -217,7 +217,7 @@ public struct Profile: Codable, Sendable, Equatable, Identifiable {
     }
 
     /// A parent PIN is set, even one this build can't read.
-    public var hasKidsPin: Bool { kidsPin != nil || unreadKidsPin != nil }
+    public var hasKidsPin: Bool { kidsPin.map { !$0.isCleared } ?? (unreadKidsPin != nil) }
 
     /// Whether `pin` is the parent PIN; an unreadable one matches nothing.
     public func kidsPinMatches(_ pin: String) -> Bool { kidsPin?.matches(pin) ?? false }

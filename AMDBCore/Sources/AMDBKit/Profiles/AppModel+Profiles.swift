@@ -221,12 +221,15 @@ extension AppModel {
 
     /// Deletes a profile from put.io, then here. When the app holds it, the main profile takes over: switched to once
     /// someone picked (it was in use), else only applied, and Who's watching? goes on asking. False when put.io
-    /// couldn't be reached (the profile stays).
+    /// couldn't be reached (the profile stays). Deleting a Kids profile clears the PIN, unless `resetsKidsPin` is
+    /// false: the editor just set a new one for the Kids profiles left (`deletingNeedsNewKidsPin`).
     @discardableResult
-    public func deleteProfile(_ id: String) async -> Bool {
+    public func deleteProfile(_ id: String, resetsKidsPin: Bool = true, now: Date = Date()) async -> Bool {
         let held = appliedProfileID == id || profiles.activeID == id
+        let wasKids = profiles.all.first(where: { $0.id == id })?.isKids == true
         await profiles.delete(id)
         guard !profiles.all.contains(where: { $0.id == id }) else { return false }
+        if wasKids, resetsKidsPin { await clearKidsPin(now: now) }
         guard held, let main = profiles.all.first(where: \.isMain) else { return true }
         if profilePicked { await switchProfile(to: main.id) } else { await apply(main, remember: false) }
         return true
