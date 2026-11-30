@@ -1,0 +1,13 @@
+Build 57
+
+Kids profiles
+• Deleting a Kids profile now resets the PIN on every device. The next Kids profile anyone makes asks for a new PIN.
+• If other Kids profiles are left, deleting one asks you to set a new PIN for them first.
+• Devices still on build 56 can't read the reset: update them, or use "Forgot PIN?" there.
+
+Player
+• On iPad the clock, Wi-Fi and battery now hide with the player's controls, so nothing sits over the movie.
+
+Please try
+• Make a Kids profile, delete it, then make another one: it should ask for a new PIN.
+• Watch something on iPad, hold it upright and sideways, and wait for the controls to fade: the status bar should go too.
