@@ -15,6 +15,8 @@ final class PlayerViewController: UIViewController, @MainActor AVPictureInPictur
     private var rebuildPiPAfterStop = false
     /// Where the picture goes when it doesn't fill the screen (iPhone Duo half-folded: above the fold).
     private var pictureFrame: CGRect?
+    /// The SwiftUI controls over the picture; they also decide whether the status bar shows.
+    private var controls: UIViewController?
 
     /// Picture in Picture started (the full-screen player gets out of the way) / ended.
     var onPiPChanged: (Bool) -> Void = { _ in }
@@ -46,12 +48,14 @@ final class PlayerViewController: UIViewController, @MainActor AVPictureInPictur
         followHinge()
 
         let controls = UIHostingController(rootView: PlayerControlsView(engine: engine, chrome: chrome).readsSideRailEdge())
+        self.controls = controls
         controls.view.backgroundColor = .clear
         controls.view.frame = view.bounds
         controls.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addChild(controls)
         view.addSubview(controls.view)
         controls.didMove(toParent: self)
+        setNeedsStatusBarAppearanceUpdate()
 
         chrome.onSwipeDownChanged = { [weak self] drag in self?.followSwipe(drag) }
         chrome.onSwipeDownEnded = { [weak self] drag, predicted in self?.endSwipe(drag, predicted: predicted) }
@@ -179,6 +183,12 @@ final class PlayerViewController: UIViewController, @MainActor AVPictureInPictur
     }
 
     override var prefersHomeIndicatorAutoHidden: Bool { true }
+
+    /// The controls decide (`statusBarHidden` while they're hidden). Without this the system asks this controller,
+    /// which never hid it: on iPad (which plays in either orientation) the clock and battery stayed over the video.
+    /// Phones play in landscape only, where iOS hides the status bar anyway.
+    override var childForStatusBarHidden: UIViewController? { controls }
+    override var childForStatusBarStyle: UIViewController? { controls }
 
     // MARK: Picture in Picture
 
