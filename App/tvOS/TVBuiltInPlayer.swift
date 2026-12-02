@@ -154,6 +154,8 @@ final class TVBuiltInPlayerController: UIViewController {
     private var panStart: Double = 0
     /// A Menu press that began here (one that began in the panel is the panel's).
     private var menuPressBegan = false
+    /// Presses acted on when they began; their ends stop here too (`notHandled`).
+    private var handledPresses: Set<ObjectIdentifier> = []
     /// The next episode shows beside the shrunk picture: the picture takes no focus, clicks or swipes, so an Up
     /// swipe from Play Next can't land on it and toggle or scrub playback. Focus comes back when the panel hides.
     var upNextShowing = false {
@@ -220,6 +222,7 @@ final class TVBuiltInPlayerController: UIViewController {
         case .menu:
             // Handled when the press ends: tvOS's own Menu handling (closing the screen) runs there too.
             menuPressBegan = true
+            return
         case .playPause:
             commitScrubOrToggle()
         case .select where onSurface:
@@ -233,16 +236,34 @@ final class TVBuiltInPlayerController: UIViewController {
         case .upArrow where onSurface:
             showBar()
         default:
-            if press.key?.keyCode == .keyboardSpacebar { commitScrubOrToggle() } else { super.pressesBegan(presses, with: event) }
+            guard press.key?.keyCode == .keyboardSpacebar else { return super.pressesBegan(presses, with: event) }
+            commitScrubOrToggle()
         }
+        handledPresses.insert(ObjectIdentifier(press))
     }
 
     /// Menu backs out one step: the menus panel, then a scrub, then the player.
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        guard presses.contains(where: { $0.type == .menu }) else { return super.pressesEnded(presses, with: event) }
+        let rest = notHandled(presses, over: true)
+        guard presses.contains(where: { $0.type == .menu }) else {
+            if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+            return
+        }
         guard menuPressBegan else { return }
         menuPressBegan = false
         backOut()
+    }
+
+    /// `presses` without the ones acted on when they began (forgotten once `over`). Those end here: passed on, tvOS
+    /// turns an unhandled Play/Pause into the system's play/pause command, which the engine obeys too (for Control
+    /// Center): the press paused, its release played again, so Play/Pause never paused on a real remote.
+    private func notHandled(_ presses: Set<UIPress>, over: Bool) -> Set<UIPress> {
+        presses.filter { press in
+            let id = ObjectIdentifier(press)
+            guard handledPresses.contains(id) else { return true }
+            if over { handledPresses.remove(id) }
+            return false
+        }
     }
 
     fileprivate func backOut() {
@@ -252,13 +273,15 @@ final class TVBuiltInPlayerController: UIViewController {
     }
 
     override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        guard !presses.contains(where: { $0.type == .menu }) else { return }
-        super.pressesChanged(presses, with: event)
+        let rest = notHandled(presses, over: false)
+        guard !presses.contains(where: { $0.type == .menu }), !rest.isEmpty else { return }
+        super.pressesChanged(rest, with: event)
     }
 
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        guard !presses.contains(where: { $0.type == .menu }) else { return }
-        super.pressesCancelled(presses, with: event)
+        let rest = notHandled(presses, over: true)
+        guard !presses.contains(where: { $0.type == .menu }), !rest.isEmpty else { return }
+        super.pressesCancelled(rest, with: event)
     }
 
     private func commitScrubOrToggle() {

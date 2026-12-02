@@ -60,6 +60,8 @@ final class PlayerEngine {
     /// The picture's layer changed within the same player (the built-in one moved to its software path).
     @ObservationIgnored var onPictureSourceChanged: (() -> Void)?
     @ObservationIgnored private var nowPlayingTitle: String?
+    /// When `togglePlay` last ran.
+    @ObservationIgnored private var lastToggle = Date.distantPast
     /// This engine's own handlers on the shared remote commands, so tearing down removes only these. Two engines
     /// overlap for a moment on Next Episode (the new one starts before the old one's loop notices it closed) and
     /// whenever a trailer closes over a video in Picture in Picture; wiping every target then left the lock screen,
@@ -96,7 +98,16 @@ final class PlayerEngine {
 
     func play() { backend.play(rate: rate) }
     func pause() { backend.pause() }
-    func togglePlay() { isPlaying ? pause() : play() }
+    /// The app's own Play/Pause (a button, the remote's press). Remembered, so the same press arriving again as a
+    /// system command a moment later (`echoesToggle`) isn't obeyed twice.
+    func togglePlay() {
+        lastToggle = Date()
+        isPlaying ? pause() : play()
+    }
+
+    /// A system play/pause right after the app's own toggle: the same press heard twice (some remotes send both a
+    /// button press and a media key). Obeyed, it would undo the toggle.
+    private var echoesToggle: Bool { Date().timeIntervalSince(lastToggle) < 0.5 }
 
     func seek(to seconds: Double) {
         let target = max(0, duration > 0 ? min(seconds, duration - 1) : seconds)
@@ -172,10 +183,19 @@ final class PlayerEngine {
             center.skipForwardCommand.preferredIntervals = [10]
             center.skipBackwardCommand.preferredIntervals = [10]
             commandTargets = [
-                (center.playCommand, center.playCommand.addTarget { [weak self] _ in MainActor.assumeIsolated { self?.play() }; return .success }),
-                (center.pauseCommand, center.pauseCommand.addTarget { [weak self] _ in MainActor.assumeIsolated { self?.pause() }; return .success }),
+                (center.playCommand, center.playCommand.addTarget { [weak self] _ in
+                    MainActor.assumeIsolated { if self?.echoesToggle == false { self?.play() } }
+                    return .success
+                }),
+                (center.pauseCommand, center.pauseCommand.addTarget { [weak self] _ in
+                    MainActor.assumeIsolated { if self?.echoesToggle == false { self?.pause() } }
+                    return .success
+                }),
                 (center.togglePlayPauseCommand, center.togglePlayPauseCommand.addTarget { [weak self] _ in
-                    MainActor.assumeIsolated { self?.togglePlay() }
+                    MainActor.assumeIsolated {
+                        guard let self, !self.echoesToggle else { return }
+                        self.isPlaying ? self.pause() : self.play()
+                    }
                     return .success
                 }),
                 (center.skipForwardCommand, center.skipForwardCommand.addTarget { [weak self] _ in

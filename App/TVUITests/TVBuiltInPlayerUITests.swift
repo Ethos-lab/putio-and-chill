@@ -85,6 +85,37 @@ final class TVBuiltInPlayerUITests: XCTestCase {
         attach("tv-builtin-timing-closed")
     }
 
+    /// Play/Pause pauses (the clock stops) and plays again (it moves): one toggle per press, never two.
+    func testPlayPauseButtonPausesAndPlays() throws {
+        try requireServer("h264_dts.mkv")
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoScreen", "player-url", "-demoPlayURL", "\(base)/h264_dts.mkv", "-demoCodecs", "h264,dts"]
+        app.launch()
+        sleep(14)
+        let remote = XCUIRemote.shared
+        remote.press(.playPause)
+        sleep(2)
+        let paused = clock(app)
+        sleep(3)
+        XCTAssertEqual(clock(app), paused, "Play/Pause paused the video")
+        attach("tv-builtin-playpause-paused")
+        remote.press(.playPause)
+        sleep(3)
+        remote.press(.up) // the bar, to read the clock while it plays
+        sleep(1)
+        XCTAssertNotEqual(clock(app), paused, "Play/Pause played it again")
+        remote.press(.playPause)
+        sleep(2)
+        let pausedAgain = clock(app)
+        sleep(3)
+        XCTAssertEqual(clock(app), pausedAgain, "and paused it a second time")
+    }
+
+    /// The elapsed time on the player's bar ("0:14").
+    private func clock(_ app: XCUIApplication) -> String? {
+        app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[0-9]+:[0-9]{2}(:[0-9]{2})?$'")).firstMatch.label
+    }
+
     private func requireServer(_ file: String) throws {
         guard let url = URL(string: "\(base)/\(file)") else { throw XCTSkip("bad MEDIA_BASE") }
         var request = URLRequest(url: url)
