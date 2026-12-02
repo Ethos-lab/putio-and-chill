@@ -433,6 +433,9 @@ struct TVEpisodes: View {
     @State private var searching: Set<Int> = []
     @State private var deleting: [LibraryEntry] = []
     @State private var seasonQuestion: SeasonQuestion?
+    /// Select on the season already chosen: offers the whole season.
+    @State private var seasonOffer: Int?
+    @FocusState private var focusedSeason: Int?
 
     var body: some View {
         let seasons = model.detail?.seasons ?? []
@@ -441,7 +444,15 @@ struct TVEpisodes: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 18) {
                         ForEach(seasons, id: \.number) { season in
-                            Button { Task { await model.selectSeason(season.number) } } label: {
+                            // The first Select shows the season; Select again on it (or holding Select on any
+                            // season) offers to get all of it.
+                            Button {
+                                if model.selectedSeason == season.number, canGetSeason(season.number) {
+                                    seasonOffer = season.number
+                                } else {
+                                    Task { await model.selectSeason(season.number) }
+                                }
+                            } label: {
                                 HStack(spacing: 10) {
                                     Text(season.name)
                                     // Downloading: the clock. Every episode watched: the tick. Being in put.io needs
@@ -454,11 +465,25 @@ struct TVEpisodes: View {
                                 }
                             }
                             .tvChip(selected: model.selectedSeason == season.number)
+                            .focused($focusedSeason, equals: season.number)
+                            .contextMenu {
+                                if canGetSeason(season.number) {
+                                    Button("Get Season \(season.number)", systemImage: "square.stack.3d.down.right") {
+                                        openVersions(season.number, nil)
+                                    }
+                                }
+                            }
+                            .accessibilityIdentifier("season-\(season.number)")
                         }
                     }
                     .padding(.horizontal, TVMetrics.edge).padding(.vertical, 20)
                 }
                 .focusSection()
+                if let season = focusedSeason, season == model.selectedSeason, canGetSeason(season) {
+                    Text("Select again to get all of Season \(season)")
+                        .font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText)
+                        .padding(.horizontal, TVMetrics.edge)
+                }
             }
             if let message { Text(message).font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText).padding(.horizontal, TVMetrics.edge) }
             if let season = model.selectedSeason, let pack = app.transfers.season(tmdbID: item.tmdbID, season: season) {
@@ -498,6 +523,13 @@ struct TVEpisodes: View {
                     }
                 }
             }
+        }
+        .confirmationDialog("Season \(seasonOffer ?? 0)", isPresented: Binding(get: { seasonOffer != nil }, set: { if !$0 { seasonOffer = nil } }),
+                            titleVisibility: .visible, presenting: seasonOffer) { season in
+            Button("Get Season \(season)") { openVersions(season, nil) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Every episode as one download. Pick the version next.")
         }
         .seasonQuestion($seasonQuestion) { asked, note in
             if let season = asked.target.season { openVersions(season, asked.target.episode, note: note) }
@@ -556,6 +588,12 @@ struct TVEpisodes: View {
         case .failed: return .failed
         case .get: return .notInPutio
         }
+    }
+
+    /// The whole season can be got: Get is on (never in a Kids profile), it isn't already downloading as one, and
+    /// not every episode of it is in put.io already.
+    private func canGetSeason(_ season: Int) -> Bool {
+        app.canGet && app.transfers.season(tmdbID: item.tmdbID, season: season) == nil && model.seasonMark(season) != .inPutio
     }
 
     /// Select: plays what's in the library; gets what isn't (progress shows on the card, then select plays it).

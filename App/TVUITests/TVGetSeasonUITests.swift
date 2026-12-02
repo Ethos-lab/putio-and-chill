@@ -30,6 +30,44 @@ final class TVGetSeasonUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'Season 2'")).firstMatch.waitForExistence(timeout: 10))
     }
 
+    /// The season chip: Select on Season 2 (already the one shown) asks "Get Season 2", which opens Versions for it.
+    func testSeasonChipOffersTheWholeSeason() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoUpNextGet", "-demoScreen", "show"]
+        app.launch()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Get S2 E5'")).firstMatch.waitForExistence(timeout: 15))
+        let remote = XCUIRemote.shared
+        remote.press(.right)
+        sleep(3)
+        remote.press(.down); sleep(1)
+        let chip = app.buttons.matching(identifier: "season-2").firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the season chips show")
+        for _ in 0..<6 where !chip.hasFocus {
+            let focused = app.buttons.matching(NSPredicate(format: "hasFocus == true")).firstMatch
+            remote.press(focused.frame.midX < chip.frame.midX ? .right : .left)
+            usleep(500_000)
+        }
+        XCTAssertTrue(chip.hasFocus, "focus reaches Season 2")
+        XCTAssertTrue(app.staticTexts["Select again to get all of Season 2"].waitForExistence(timeout: 3), "the hint shows")
+        remote.press(.select)
+        let get = app.buttons.matching(NSPredicate(format: "label == 'Get Season 2' AND identifier != 'get-season'")).firstMatch
+        XCTAssertTrue(get.waitForExistence(timeout: 5), "Select on the season shown offers the whole season")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "tv-season-chip-get"
+        shot.lifetime = .keepAlways
+        add(shot)
+        if let dir = ProcessInfo.processInfo.environment["SHOTS_DIR"] {
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("tv-season-chip-get.png"))
+        }
+        for _ in 0..<3 where !get.hasFocus { remote.press(.up); usleep(400_000) }
+        remote.press(.select)
+        // Versions' header names the show and the season ("… Season 2"); the chip alone reads just "Season 2".
+        let header = app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS[c] 'Season 2' AND label != 'Season 2' AND NOT (label BEGINSWITH 'Select again')")).firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "Versions opens for the season")
+        print("Versions header: \(header.label)")
+    }
+
     /// S2 E4 watched: its card has the white tick (labelled Watched) and the season's other episodes don't.
     func testWatchedEpisodeHasTheTick() {
         let app = XCUIApplication()
