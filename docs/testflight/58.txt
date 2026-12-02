@@ -1,0 +1,9 @@
+Build 58
+
+Apple TV
+• Play/Pause on the remote pauses again. On videos the app plays with its own player, the button paused and then played straight away.
+• Get a whole season from the season buttons: select the season that's already showing, or hold Select on any season, then choose Get Season.
+
+Please try
+• On Apple TV, play an MKV video and press Play/Pause a few times: it should pause and play every time.
+• Open a show, select its season button again, and choose Get Season.
