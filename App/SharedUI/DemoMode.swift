@@ -60,6 +60,27 @@ enum DemoMode {
     /// the demo episode's Next Episode card.
     static var creditsAt: Double? { isEnabled ? value(after: "-demoCreditsAt").flatMap(Double.init) : nil }
 
+    /// `-demoIntro <start>-<end>` (e.g. `5-40`, in seconds): where the demo's server says the playing episode's intro
+    /// is (a Plex or Jellyfin marker), for Skip Intro. Episodes only, as everywhere (`-demoScreen player-episode`; on
+    /// Apple TV also `player`, and `player-url`, which plays as an episode when this is given).
+    static var introRange: ClosedRange<Double>? {
+        guard isEnabled, let text = value(after: "-demoIntro") else { return nil }
+        let parts = text.split(separator: "-").compactMap { Double($0) }
+        guard parts.count == 2, parts[0] < parts[1] else { return nil }
+        return parts[0]...parts[1]
+    }
+
+    /// `-demoSkipIntros`: Settings → Skip intros automatically is on at launch.
+    static var skipsIntros: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoSkipIntros") }
+
+    /// `-demoStream`: `-demoScreen player-episode` plays put.io's stream in Apple's player, not the demo's download of
+    /// the episode (which the built-in player plays).
+    static var playsStream: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoStream") }
+
+    /// `-demoSlowStart`: Apple's player seeks to the starting point 3 s after the stream is ready, as on a slow
+    /// connection (playing from 0:00 until then), so a UI test sees what happens before a resume lands.
+    static var slowStartSeek: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoSlowStart") }
+
     static var playFile: PutioFile? {
         playURL.map { PutioFile(id: playFileID, name: $0.lastPathComponent, fileType: "VIDEO", size: 50_000_000) }
     }
@@ -126,6 +147,8 @@ enum DemoMode {
             makeProvider: { recipe in DemoProvider(id: recipe.id, tag: recipe.tag) },
             makeCharts: { _ in DemoCharts() },
             episodeRatings: DemoEpisodeRatings(),
+            // Never TheIntroDB: the demo's intros come from `-demoIntro` only.
+            introTimes: DemoIntroTimes(),
             makeSubtitles: { _ in DemoSubtitles() },
             latestLists: [DemoLatest(kind: .movie), DemoLatest(kind: .tv)],
             imdbLists: DemoIMDbList(),
@@ -168,6 +191,7 @@ enum DemoMode {
         // Lengths the player would have learned, so watched bars show (Interstellar, Severance S2 E4, Heat).
         for (fileID, seconds) in [(Int64(1), 10_140), (2, 3_300), (4, 10_200)] { model.library.noteDuration(fileID: fileID, seconds: seconds) }
         if let list = subtitleLanguages { var s = model.settings; s.subtitleLanguages = list; model.updateSettings(s) }
+        if skipsIntros { var s = model.settings; s.skipIntros = true; model.updateSettings(s) }
         return model
     }
 
@@ -234,10 +258,12 @@ enum DemoMode {
             router.player = PlayerRequest(entry: LibraryEntry(file: file, match: nil, folderName: nil), title: file.name, resumeFrom: 0, played: nil, next: nil, exactStart: true)
         case "player-episode":
             // Severance S2 E4, a few seconds before the credits, to show the Next Episode card.
-            router.player = PlayerRequest(entry: LibraryEntry(file: PutioFile(id: 2, name: "Severance.S02E04.1080p.WEB.H264-NTb.mkv", fileType: "VIDEO"), match: nil, folderName: nil),
-                                          title: "Severance", resumeFrom: 1745,
-                                          played: PlayedTitle(tmdbID: DemoCatalog.shows[0].tmdbID, kind: .tv, title: "Severance"),
-                                          next: nil, season: 2, episode: 4, exactStart: true)
+            var request = PlayerRequest(entry: LibraryEntry(file: PutioFile(id: 2, name: "Severance.S02E04.1080p.WEB.H264-NTb.mkv", fileType: "VIDEO"), match: nil, folderName: nil),
+                                        title: "Severance", resumeFrom: 1745,
+                                        played: PlayedTitle(tmdbID: DemoCatalog.shows[0].tmdbID, kind: .tv, title: "Severance"),
+                                        next: nil, season: 2, episode: 4, exactStart: true)
+            if playsStream { request.source = .stream }
+            router.player = request
         default: break
         }
     }
@@ -696,6 +722,11 @@ final class DemoPutio: PutioService, @unchecked Sendable {
                                            (start + 3) / 3600, (start + 3) / 60 % 60, (start + 3) % 60) + "\nput.io line \(i + 1)\n"
         }.joined(separator: "\n")
     }
+}
+
+/// The demo's TheIntroDB: knows no intros, and never leaves the device.
+struct DemoIntroTimes: IntroTimesService {
+    func introRange(showTMDBID: Int, season: Int, episode: Int, durationMs: Int?) async throws -> ClosedRange<Double>? { nil }
 }
 
 /// The demo's search-sources.json: three made-up sources (the provider below answers for them).

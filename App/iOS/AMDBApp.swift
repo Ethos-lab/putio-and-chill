@@ -24,6 +24,7 @@ struct AMDBApp: App {
             : AppModel(tokens: KeychainTokenStore(), store: LocalStore(fileURL: LocalStore.defaultURL()),
                        bundledTMDBToken: Bundle.main.object(forInfoDictionaryKey: "TMDBReadToken") as? String,
                        ratingsCache: RatingsCache(fileURL: RatingsCache.defaultURL()),
+                       introCache: IntroCache(fileURL: IntroCache.defaultURL()),
                        bundledTraktClientID: Bundle.main.object(forInfoDictionaryKey: "TraktClientID") as? String,
                        bundledOpenSubtitlesKey: Bundle.main.object(forInfoDictionaryKey: "OpenSubtitlesAPIKey") as? String,
                        bundledMDBListKey: Bundle.main.object(forInfoDictionaryKey: "MDBListAPIKey") as? String,

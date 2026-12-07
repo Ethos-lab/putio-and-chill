@@ -1,0 +1,16 @@
+Build 59
+
+New
+• Skip Intro. While a TV episode's opening titles play, a Skip Intro button shows. Times come from Plex or Jellyfin, the file's chapters, or TheIntroDB. If none of them knows the episode, no button shows.
+• Skip intros automatically (Settings, Playback). Off by default. When on, the app skips intros it knows about by itself and shows "Intro skipped".
+• Go to Time. Jump to an exact time instead of fast forwarding. On iPhone, iPad and Mac, tap the time under the video. On Apple TV, swipe down and choose Go to Time. Type 1:05:30, or 45 for 45 minutes.
+• IMDb in Settings now shows how many movies and shows you've watched, how many you've rated, and when it last synced. It syncs every 15 minutes and when you open the app, and Sync Now syncs right away.
+
+Fixed
+• Apple TV: the Subtitles menu no longer lags or jumps while you scroll through it.
+
+Please try
+• Play an episode of a well-known show and press Skip Intro when it shows.
+• Turn on Skip intros automatically, then resume an episode you started earlier: it should continue where you left off.
+• Go to Time with 1:00:00 and with 45.
+• On Apple TV, scroll through the Subtitles menu while a video plays.

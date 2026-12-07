@@ -56,13 +56,15 @@ public struct PersonalSettings: Codable, Sendable, Equatable {
     public var episodeAlertHour: Int
     /// After a movie or an episode was watched, ask how it was (`AppModel.shouldAskToRate`).
     public var askForRating: Bool
+    /// Skip TV episodes' intros automatically when their times are known (`IntroTracker`).
+    public var skipIntros: Bool
     /// Settings this build doesn't know (a newer build's, or the device settings older files carried), as a JSON
     /// object, written back unchanged by `ProfileFile` (not part of Codable, nor of `==`).
     public var extra: Data?
 
     public init(audioLanguage: String?, subtitleLanguage: String?, subtitleLanguages: [String] = [], subtitleStyle: SubtitleStyle,
                 autoPlayNextEpisode: Bool, autoPlayCountdown: Bool, defaultResolution: Int?, oneTapGet: Bool, smartGet: SmartGetRule,
-                episodeAlerts: Bool, episodeAlertHour: Int, askForRating: Bool = true) {
+                episodeAlerts: Bool, episodeAlertHour: Int, askForRating: Bool = true, skipIntros: Bool = false) {
         self.audioLanguage = audioLanguage
         self.subtitleLanguages = subtitleLanguages.isEmpty ? (subtitleLanguage.map { [$0] } ?? []) : subtitleLanguages
         self.subtitleLanguage = self.subtitleLanguages.first
@@ -70,12 +72,13 @@ public struct PersonalSettings: Codable, Sendable, Equatable {
         self.autoPlayNextEpisode = autoPlayNextEpisode; self.autoPlayCountdown = autoPlayCountdown
         self.defaultResolution = defaultResolution; self.oneTapGet = oneTapGet; self.smartGet = smartGet
         self.episodeAlerts = episodeAlerts; self.episodeAlertHour = episodeAlertHour; self.askForRating = askForRating
+        self.skipIntros = skipIntros
         extra = nil
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case audioLanguage, subtitleLanguage, subtitleLanguages, subtitleStyle, autoPlayNextEpisode, autoPlayCountdown, defaultResolution
-        case oneTapGet, smartGet, episodeAlerts, episodeAlertHour, askForRating
+        case oneTapGet, smartGet, episodeAlerts, episodeAlertHour, askForRating, skipIntros
     }
 
     /// The same settings; what this build doesn't know (`extra`) doesn't count.
@@ -84,7 +87,7 @@ public struct PersonalSettings: Codable, Sendable, Equatable {
             && a.autoPlayNextEpisode == b.autoPlayNextEpisode && a.autoPlayCountdown == b.autoPlayCountdown
             && a.defaultResolution == b.defaultResolution && a.oneTapGet == b.oneTapGet && a.smartGet == b.smartGet
             && a.episodeAlerts == b.episodeAlerts && a.episodeAlertHour == b.episodeAlertHour
-            && a.askForRating == b.askForRating
+            && a.askForRating == b.askForRating && a.skipIntros == b.skipIntros
     }
 }
 
@@ -108,6 +111,8 @@ extension PersonalSettings {
         episodeAlertHour = min(max(try c.decodeIfPresent(Int.self, forKey: .episodeAlertHour) ?? d.episodeAlertHour, 0), 23)
         // Added in build 55: older files don't have it, and a value this build can't read is the default.
         askForRating = (try? c.decodeIfPresent(Bool.self, forKey: .askForRating)) ?? d.askForRating
+        // Added in build 59.
+        skipIntros = (try? c.decodeIfPresent(Bool.self, forKey: .skipIntros)) ?? d.skipIntros
         extra = nil
     }
 }
@@ -121,7 +126,8 @@ extension AppSettings {
                              subtitleStyle: subtitleStyle,
                              autoPlayNextEpisode: autoPlayNextEpisode, autoPlayCountdown: autoPlayCountdown,
                              defaultResolution: defaultResolution, oneTapGet: oneTapGet, smartGet: smartGet,
-                             episodeAlerts: episodeAlerts, episodeAlertHour: episodeAlertHour, askForRating: askForRating)
+                             episodeAlerts: episodeAlerts, episodeAlertHour: episodeAlertHour, askForRating: askForRating,
+                             skipIntros: skipIntros)
         }
         set {
             audioLanguage = newValue.audioLanguage; subtitleLanguages = newValue.subtitleLanguages
@@ -130,6 +136,7 @@ extension AppSettings {
             oneTapGet = newValue.oneTapGet; smartGet = newValue.smartGet
             episodeAlerts = newValue.episodeAlerts; episodeAlertHour = newValue.episodeAlertHour
             askForRating = newValue.askForRating
+            skipIntros = newValue.skipIntros
         }
     }
 }

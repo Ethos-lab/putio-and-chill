@@ -42,6 +42,39 @@ public struct WatchedTitle: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+/// How much of the connected IMDb profile's history was read: movies and shows watched (rated or checked in, and
+/// known to TMDB), and how many of those have a rating.
+public struct IMDbWatchStats: Equatable, Sendable {
+    public let movies: Int
+    public let shows: Int
+    public let rated: Int
+
+    public init(movies: Int, shows: Int, rated: Int) { self.movies = movies; self.shows = shows; self.rated = rated }
+
+    /// "12 movies · 3 shows".
+    public var watchedText: String {
+        guard movies + shows > 0 else { return "None yet" }
+        return "\(movies) movie\(movies == 1 ? "" : "s") · \(shows) show\(shows == 1 ? "" : "s")"
+    }
+
+    /// "9 of 15" (titles with your rating, of those watched).
+    public var ratedText: String { "\(rated) of \(movies + shows)" }
+
+    /// When IMDb was last read: "Just now", "5 min ago", "3 h ago", a date; or why not.
+    public static func lastSyncedText(_ date: Date?, failed: Bool, loading: Bool, now: Date = Date()) -> String {
+        if loading { return "Syncing…" }
+        let ago: String? = date.map { date in
+            let seconds = max(0, now.timeIntervalSince(date))
+            if seconds < 60 { return "Just now" }
+            if seconds < 3600 { return "\(Int(seconds / 60)) min ago" }
+            if seconds < 24 * 3600 { return "\(Int(seconds / 3600)) h ago" }
+            return date.formatted(date: .abbreviated, time: .shortened)
+        }
+        if failed { return "Couldn't reach IMDb" + (ago.map { " (last: \($0))" } ?? "") }
+        return ago ?? "Not yet"
+    }
+}
+
 /// What the user has watched, for Surprise Me (never picks it) and Blast from the Past (picks only from it): their
 /// public IMDb ratings and check-ins from the connected profile, matched to TMDB, plus what they played here. Shown at
 /// once from the last load; IMDb is read again after `freshFor`, and each IMDb title is looked up on TMDB once.
@@ -53,8 +86,11 @@ public final class WatchHistory {
     /// Why IMDb tells less than it could (private ratings, a list link), for Settings.
     public private(set) var problem: String?
     public private(set) var lastLoaded: Date?
+    /// The last read of IMDb failed (offline, IMDb down): Settings says so; what was read before stays.
+    public private(set) var lastSyncFailed = false
 
-    public static let freshFor: TimeInterval = 6 * 3600
+    /// IMDb is read again this long after the last read (and the apps ask every 15 minutes while open).
+    public static let freshFor: TimeInterval = 15 * 60
     /// The most recent IMDb titles looked up on TMDB (the first load of a long history takes about a minute).
     public static let maxTitles = 2000
     /// TMDB lookups that found nothing are tried again after this.
@@ -93,6 +129,7 @@ public final class WatchHistory {
             imdb = []
             problem = nil
             lastLoaded = nil
+            lastSyncFailed = false
             unsaved = true
         }
         ref = newRef
@@ -129,7 +166,12 @@ public final class WatchHistory {
             return
         }
         if !force, let lastLoaded, now.timeIntervalSince(lastLoaded) < Self.freshFor { return }
-        guard let history = try? await service.watchHistory(ref, limit: 5000), self.ref == ref else { return }
+        guard let history = try? await service.watchHistory(ref, limit: 5000) else {
+            if self.ref == ref { lastSyncFailed = true }
+            return
+        }
+        guard self.ref == ref else { return }
+        lastSyncFailed = false
         problem = history.ratingsArePrivate
             ? "Your IMDb ratings are private, so only your check-ins count. Make them public on imdb.com so Surprise Me skips what you've rated."
             : nil
@@ -148,6 +190,12 @@ public final class WatchHistory {
         })
         lastLoaded = now
         unsaved = true
+    }
+
+    /// Settings' numbers for what IMDb says was watched.
+    public var stats: IMDbWatchStats {
+        let shows = imdb.filter { $0.title.kind == .tv }.count
+        return IMDbWatchStats(movies: imdb.count - shows, shows: shows, rated: imdb.filter { $0.rating != nil }.count)
     }
 
     /// Genres of titles played here (their saved match has none), at most 100 a load.

@@ -241,6 +241,11 @@ struct TVSettingsView: View {
                 Text("When ready: a video you asked for starts as soon as put.io has it. Next episode: a countdown at the end credits.")
             }
             Section {
+                Toggle("Skip intros automatically", isOn: $draft.skipIntros)
+            } footer: {
+                Text("Skips the opening titles of TV episodes when their times are known. Otherwise a Skip Intro button shows while they play.")
+            }
+            Section {
                 Toggle("Ask for a rating after watching", isOn: $draft.askForRating)
             } footer: {
                 Text("When you finish a movie or an episode, the app asks how it was, once. Your ratings stay in your profile.")
@@ -402,6 +407,22 @@ struct TVSettingsView: View {
                 LabeledContent("IMDb Watchlist", value: app.imdbWatchlist.isConnected
                     ? "\(app.imdbWatchlist.items.count) title\(app.imdbWatchlist.items.count == 1 ? "" : "s")" : "Not connected")
                 if app.imdbWatchlist.isConnected {
+                    // What IMDb says you've watched, and when it was last read (every 15 minutes while open).
+                    let history = app.watchHistory
+                    LabeledContent("Watched", value: history.isLoading && history.imdb.isEmpty ? "Loading…" : history.stats.watchedText)
+                    if history.stats.movies + history.stats.shows > 0 {
+                        LabeledContent("Rated", value: history.stats.ratedText)
+                    }
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        LabeledContent("Last synced", value: IMDbWatchStats.lastSyncedText(
+                            history.lastLoaded, failed: history.lastSyncFailed,
+                            loading: history.isLoading || app.imdbWatchlist.isLoading, now: context.date))
+                    }
+                    if let problem = history.problem {
+                        Text(problem).font(.system(size: 24)).foregroundStyle(TVMetrics.secondaryText)
+                    }
+                    Button("Sync Now") { Task { await app.syncIMDb(force: true) } }
+                        .disabled(history.isLoading || app.imdbWatchlist.isLoading)
                     Button("Disconnect IMDb", role: .destructive) { app.disconnectIMDb() }
                 } else {
                     TVIMDbConnect()

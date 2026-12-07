@@ -12,6 +12,8 @@ public struct ServiceFactory: Sendable {
     public var makeCharts: @Sendable (String) -> any ChartsService
     public var trailers: any TrailerService
     public var episodeRatings: any EpisodeRatingsService
+    /// Community intro times for TV episodes (TheIntroDB), asked while an episode plays.
+    public var introTimes: any IntroTimesService
     public var makeSubtitles: @Sendable (String) -> any SubtitleService
     /// Latest movie / show lists that need no account (MyMoviz).
     public var latestLists: [any LatestTitlesSource]
@@ -43,6 +45,7 @@ public struct ServiceFactory: Sendable {
                 },
                 trailers: any TrailerService = IMDbTrailerClient(transport: URLSessionTransport()),
                 episodeRatings: any EpisodeRatingsService = IMDbEpisodeRatingsClient(transport: URLSessionTransport()),
+                introTimes: any IntroTimesService = TheIntroDBClient(transport: URLSessionTransport()),
                 makeSubtitles: @escaping @Sendable (String) -> any SubtitleService = {
                     OpenSubtitlesClient(apiKey: $0, transport: URLSessionTransport())
                 },
@@ -78,6 +81,7 @@ public struct ServiceFactory: Sendable {
         self.makeCharts = makeCharts
         self.trailers = trailers
         self.episodeRatings = episodeRatings
+        self.introTimes = introTimes
         self.makeSubtitles = makeSubtitles
         self.latestLists = latestLists
     }
@@ -115,6 +119,7 @@ public struct ServiceFactory: Sendable {
             makeCharts: { TraktClient(clientID: $0, transport: metadata) },
             trailers: IMDbTrailerClient(transport: metadata),
             episodeRatings: IMDbEpisodeRatingsClient(transport: metadata),
+            introTimes: TheIntroDBClient(transport: metadata),
             makeSubtitles: { OpenSubtitlesClient(apiKey: $0, transport: transport) },
             makeJellyfin: { JellyfinClient(baseURL: $0, auth: $1, transport: jellyfin) },
             makePlex: { PlexClient(auth: $0, transport: plex) },
@@ -151,6 +156,10 @@ public final class AppModel {
     public let myList: MyList
     /// Where each show's credits start as learned on this device (not per profile).
     public let creditsMemory: CreditsMemory
+    /// TheIntroDB's answers, kept per episode (`IntroTracker`).
+    public let introCache: IntroCache
+    /// TheIntroDB, for `IntroTracker`.
+    public var introTimes: any IntroTimesService { factory.introTimes }
     /// MDBList charts and lists for the Movies and TV tabs.
     public let lists = MDBLists()
     public let downloads: DownloadsIndex
@@ -278,6 +287,7 @@ public final class AppModel {
 
     public init(tokens: any TokenStore, defaults: UserDefaults = .standard, store: LocalStore, factory: ServiceFactory = .live,
                 bundledTMDBToken: String? = nil, ratingsCache: RatingsCache = RatingsCache(fileURL: nil),
+                introCache: IntroCache = IntroCache(fileURL: nil),
                 bundledTraktClientID: String? = nil, bundledOpenSubtitlesKey: String? = nil, bundledMDBListKey: String? = nil,
                 subtitleCache: SubtitleFileCache = SubtitleFileCache(directory: nil),
                 libraryCache: LibraryCache = LibraryCache(fileURL: nil), latestFeedURL: URL? = nil, watchHistoryURL: URL? = nil, certificationsURL: URL? = nil,
@@ -295,6 +305,7 @@ public final class AppModel {
         self.bundledTMDBToken = (bundled?.isEmpty ?? true) ? nil : bundled
         self.usesBundledTMDB = self.bundledTMDBToken != nil
         self.ratingsCache = ratingsCache
+        self.introCache = introCache
         let subtitlesKey = bundledOpenSubtitlesKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.bundledOpenSubtitlesKey = (subtitlesKey?.isEmpty ?? true) ? nil : subtitlesKey
         self.usesBundledOpenSubtitles = self.bundledOpenSubtitlesKey != nil
@@ -529,6 +540,17 @@ public final class AppModel {
     public func loadWatchHistory(force: Bool = false) async {
         await watchHistory.load(played: library.playedTitles + library.seenTitlesNotInLibrary, force: force)
     }
+
+    /// The IMDb watchlist and watch history, read again once they're 15 minutes old (or always, with `force`: Sync
+    /// Now in Settings). The apps call it on coming back and every 15 minutes while open.
+    public func syncIMDb(force: Bool = false) async {
+        guard imdbWatchlist.isConnected else { return }
+        await imdbWatchlist.load(force: force)
+        await loadWatchHistory(force: force)
+    }
+
+    /// How often the apps call `syncIMDb` while open.
+    public static let imdbSyncEvery: Duration = .seconds(15 * 60)
 
     public func disconnectIMDb() {
         if var profile = appliedOtherProfile {

@@ -322,6 +322,12 @@ public struct PlexSource: MediaSource {
         return item?.creditsStartSeconds
     }
 
+    public func introRange(for entry: LibraryEntry) async -> ClosedRange<Double>? {
+        guard let ref = try? ref(entry) else { return nil }
+        let item = try? await withClient { try await $0.metadata(ratingKey: ref.ratingKey, includeMarkers: true) }
+        return item?.introSeconds
+    }
+
     /// SRT or WebVTT (what `SubtitleParser` reads); a file Plex names no codec for is tried too.
     static func isTextSubtitle(_ codec: String?) -> Bool {
         guard let codec = codec?.lowercased(), !codec.isEmpty else { return true }

@@ -154,6 +154,14 @@ public protocol EpisodeRatingsService: Sendable {
 
 extension IMDbEpisodeRatingsClient: EpisodeRatingsService {}
 
+/// Community intro times for TV episodes (TheIntroDB): the intro in seconds, nil when none is known; throws when the
+/// answer is unknown (rate limited, offline).
+public protocol IntroTimesService: Sendable {
+    func introRange(showTMDBID: Int, season: Int, episode: Int, durationMs: Int?) async throws -> ClosedRange<Double>?
+}
+
+extension TheIntroDBClient: IntroTimesService {}
+
 /// A public IMDb watchlist or list.
 public protocol IMDbListService: Sendable {
     func titles(_ ref: IMDbListRef, limit: Int) async throws -> [IMDbListTitle]

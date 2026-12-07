@@ -10,6 +10,21 @@ struct TVMenu: Identifiable {
     var action: (() -> Void)?
     var id: String { title }
 
+    /// The items with ids that stay the same each time the menu is rebuilt (a header or row is known by its title
+    /// unless it brings its own id), made unique where two share one (audio tracks with the same name). New ids on
+    /// every rebuild made the panel replace all its rows, so focus jumped while scrolling.
+    var rows: [TVMenuItem] {
+        var seen: [String: Int] = [:]
+        return items.map { item in
+            var item = item
+            if item.id.isEmpty { item.id = (item.action == nil ? "header:" : "row:") + item.title }
+            let count = seen[item.id, default: 0]
+            seen[item.id] = count + 1
+            if count > 0 { item.id += "#\(count)" }
+            return item
+        }
+    }
+
     @MainActor var uiElement: UIMenuElement {
         if let action {
             let run = MainThreadAction(action)
@@ -27,7 +42,8 @@ struct TVMenuItem: Identifiable {
     var symbol: String?
     var isOn = false
     var action: (() -> Void)?
-    var id: String = UUID().uuidString
+    /// Empty: `TVMenu.rows` gives it one from the title.
+    var id: String = ""
 
     static func header(_ title: String) -> TVMenuItem { TVMenuItem(title: title) }
 

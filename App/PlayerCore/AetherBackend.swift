@@ -156,6 +156,7 @@ final class AetherBackend: NSObject, PlayerBackend {
         do {
             try await player.load(url: url, startPosition: seconds > 0 ? seconds : nil, options: options)
             hasStarted = true
+            engine?.reportStartLanded()
             if rate != 1 { player.setRate(rate) }
         } catch is CancellationError {
             return

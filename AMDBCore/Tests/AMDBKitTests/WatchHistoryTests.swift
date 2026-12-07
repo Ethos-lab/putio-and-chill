@@ -52,6 +52,54 @@ import Testing
         #expect(all.first { $0.id == "movie-949" }?.title.genreIDs == [80, 53])
     }
 
+    /// Settings' numbers: movies and shows watched on IMDb, how many have a rating, and when it was read.
+    @Test func statsCountMoviesShowsAndRatings() async {
+        let history = WatchHistory(fileURL: nil)
+        history.configure(link: "ur123456", service: Self.service, catalog: Self.catalog())
+        #expect(history.stats == IMDbWatchStats(movies: 0, shows: 0, rated: 0))
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        await history.load(now: now)
+        // Locke (a movie, rated 8) and Breaking Bad (a show, unrated); the title TMDB doesn't know isn't counted.
+        #expect(history.stats == IMDbWatchStats(movies: 1, shows: 1, rated: 1))
+        #expect(history.lastLoaded == now)
+        #expect(history.lastSyncFailed == false)
+    }
+
+    /// IMDb is read again after 15 minutes, not 6 hours; a failed read is reported and keeps the last numbers.
+    @Test func readsAgainAfterFifteenMinutesAndReportsAFailedSync() async {
+        #expect(WatchHistory.freshFor == 15 * 60)
+        let history = WatchHistory(fileURL: nil)
+        history.configure(link: "ur123456", service: Self.service, catalog: Self.catalog())
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        await history.load(now: start)
+        await history.load(now: start.addingTimeInterval(10 * 60))
+        #expect(history.lastLoaded == start, "fresh: not read again after 10 min")
+        await history.load(now: start.addingTimeInterval(16 * 60))
+        #expect(history.lastLoaded == start.addingTimeInterval(16 * 60), "read again after 16 min")
+
+        var offline = Self.service
+        offline.fails = true
+        history.configure(link: "ur123456", service: offline, catalog: Self.catalog())
+        await history.load(force: true, now: start.addingTimeInterval(20 * 60))
+        #expect(history.lastSyncFailed)
+        #expect(history.stats.movies == 1, "the last numbers stay")
+    }
+
+    @Test func settingsTextForTheStatsAndTheLastSync() {
+        #expect(IMDbWatchStats(movies: 12, shows: 3, rated: 9).watchedText == "12 movies · 3 shows")
+        #expect(IMDbWatchStats(movies: 1, shows: 1, rated: 1).watchedText == "1 movie · 1 show")
+        #expect(IMDbWatchStats(movies: 0, shows: 0, rated: 0).watchedText == "None yet")
+        #expect(IMDbWatchStats(movies: 12, shows: 3, rated: 9).ratedText == "9 of 15")
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(IMDbWatchStats.lastSyncedText(nil, failed: false, loading: true, now: now) == "Syncing…")
+        #expect(IMDbWatchStats.lastSyncedText(nil, failed: false, loading: false, now: now) == "Not yet")
+        #expect(IMDbWatchStats.lastSyncedText(now.addingTimeInterval(-20), failed: false, loading: false, now: now) == "Just now")
+        #expect(IMDbWatchStats.lastSyncedText(now.addingTimeInterval(-5 * 60), failed: false, loading: false, now: now) == "5 min ago")
+        #expect(IMDbWatchStats.lastSyncedText(now.addingTimeInterval(-3 * 3600), failed: false, loading: false, now: now) == "3 h ago")
+        #expect(IMDbWatchStats.lastSyncedText(now.addingTimeInterval(-5 * 60), failed: true, loading: false, now: now)
+                == "Couldn't reach IMDb (last: 5 min ago)")
+    }
+
     @Test func privateRatingsAndListLinksAreExplained() async {
         var hidden = Self.service
         hidden.history = IMDbWatchHistory(titles: [], ratingsArePrivate: true)

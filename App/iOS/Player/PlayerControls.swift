@@ -23,6 +23,10 @@ final class PlayerChrome {
     /// Counts down and plays the next episode by itself (Settings → Auto-play next episode; not with a sleep timer).
     var nextUpAutoplay = true
     var nextUpGetting: NextUpGetting?
+    /// Inside the episode's intro: the Skip Intro pill shows (over the video, with or without the controls).
+    var skipIntroOffered = false
+    /// "Intro skipped", for 3 s after the automatic skip (Settings → Skip intros automatically).
+    var introSkippedNotice = false
     var pipSupported = false
     var pipActive = false
     var fillsScreen = false
@@ -50,6 +54,7 @@ final class PlayerChrome {
     @ObservationIgnored var onClose: () -> Void = {}
     @ObservationIgnored var onNext: () -> Void = {}
     @ObservationIgnored var onWatchCredits: () -> Void = {}
+    @ObservationIgnored var onSkipIntro: () -> Void = {}
     @ObservationIgnored var onChooseNextVersion: () -> Void = {}
     @ObservationIgnored var onTogglePiP: () -> Void = {}
     @ObservationIgnored var onFillChanged: (Bool) -> Void = { _ in }
@@ -79,6 +84,10 @@ struct PlayerControlsView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var scrubbing: Double?
     @State private var showOptions = false
+    /// Go to Time (tap the elapsed time): the alert, what's typed, and whether the last try wasn't a time.
+    @State private var goToTimeShown = false
+    @State private var goToTimeText = ""
+    @State private var goToTimeInvalid = false
     @State private var hideToken = 0
     @State private var skipFlash: (forward: Bool, id: Int)?
     /// iPhone Duo half-folded: the controls sit below the fold, off the picture, and stay.
@@ -101,6 +110,8 @@ struct PlayerControlsView: View {
             }
             .animation(.easeInOut(duration: 0.2), value: visible)
             .animation(.spring(response: 0.4, dampingFraction: 0.85), value: chrome.nextUpCard)
+            .animation(.easeInOut(duration: 0.25), value: chrome.skipIntroOffered)
+            .animation(.easeInOut(duration: 0.25), value: chrome.introSkippedNotice)
             .onChange(of: pictureFrame(stage, proxy: proxy), initial: true) { _, frame in chrome.onPictureFrameChanged(frame) }
             .onChange(of: stage.isHalfFolded, initial: true) { _, folded in halfFolded = folded }
         }
@@ -116,6 +127,16 @@ struct PlayerControlsView: View {
                 })) {}
                     .presentationDetents([.medium, .large])
             }
+        }
+        .alert("Go to Time", isPresented: $goToTimeShown) {
+            TextField("1:05:30", text: $goToTimeText)
+                .keyboardType(.numbersAndPunctuation)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            Button("Go") { goToTime() }
+            Button("Cancel", role: .cancel) { goToTimeInvalid = false; poke() }
+        } message: {
+            if goToTimeInvalid { Text("Type a time like 1:05:30, or 45 for 45 minutes.") }
         }
         .task(id: hideToken) { await autoHide() }
         .onChange(of: engine.isPlaying) { _, playing in if playing { poke() } }
@@ -175,6 +196,9 @@ struct PlayerControlsView: View {
                 NextUpCard(next: next, chrome: chrome, regular: regular, liftedBy: visible ? lift(stage) : 0)
                     .modifier(SideColumnClearance(stage: stage, width: visible ? sideClearance(stage, proxy: proxy) : 0))
                     .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                SkipIntroOverlay(chrome: chrome, regular: regular, liftedBy: visible ? lift(stage) : 0)
+                    .modifier(SideColumnClearance(stage: stage, width: visible ? sideClearance(stage, proxy: proxy) : 0))
             }
             if let notice = engine.airPlayNotice, chrome.failure == nil {
                 AirPlayNotice(text: notice, regular: regular)
@@ -333,7 +357,7 @@ struct PlayerControlsView: View {
         VStack(spacing: regular ? 14 : 10) {
             scrubber
             HStack(spacing: regular ? 12 : 8) {
-                Text(timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.8))
+                goToTimeButton { Text(timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.8)) }
                 Spacer(minLength: 8)
                 sleepMenu
                 speedMenu
@@ -479,6 +503,25 @@ struct PlayerControlsView: View {
         poke()
     }
 
+    /// Go to Time's Go: a time (`TimeEntry`: "1:05:30", "65:30", "45" for minutes, "1h 5m") jumps there, kept inside
+    /// the video; anything else asks again, saying how to type one.
+    private func goToTime() {
+        guard let seconds = TimeEntry.seconds(from: goToTimeText) else {
+            goToTimeInvalid = true
+            // The alert closes on any button: it comes back once it's gone, with what was typed and the hint.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                goToTimeShown = true
+            }
+            return
+        }
+        let end = engine.duration > 0 ? max(engine.duration - 1, 0) : seconds
+        engine.seek(to: min(max(seconds, 0), end))
+        goToTimeInvalid = false
+        goToTimeText = ""
+        poke()
+    }
+
     /// Any interaction restarts the auto-hide timer.
     private func poke() {
         if !chrome.controlsVisible { withAnimation(.easeInOut(duration: 0.2)) { chrome.controlsVisible = true } }
@@ -487,7 +530,7 @@ struct PlayerControlsView: View {
 
     private func autoHide() async {
         try? await Task.sleep(for: .seconds(4))
-        guard !Task.isCancelled, engine.isPlaying, scrubbing == nil, !showOptions, !halfFolded else { return }
+        guard !Task.isCancelled, engine.isPlaying, scrubbing == nil, !showOptions, !goToTimeShown, !halfFolded else { return }
         withAnimation(.easeInOut(duration: 0.3)) { chrome.controlsVisible = false }
     }
 
@@ -523,6 +566,20 @@ struct PlayerControlsView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+
+    /// The elapsed time, which opens Go to Time (every layout). VoiceOver reads "Go to Time" and the time.
+    private func goToTimeButton(@ViewBuilder label: () -> some View) -> some View {
+        let label = label()
+        return Button {
+            goToTimeInvalid = false
+            goToTimeShown = true
+        } label: {
+            label.frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Go to Time")
+        .accessibilityValue(timeLabel)
     }
 
     private var timeLabel: String {
@@ -579,7 +636,7 @@ extension PlayerControlsView {
                 VStack(spacing: 10) {
                     scrubber
                     HStack(spacing: 12) {
-                        Text(timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.8))
+                        goToTimeButton { Text(timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.8)) }
                         Spacer(minLength: 8)
                         sleepMenu
                         pillButton(chrome.fillsScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
@@ -726,6 +783,8 @@ extension PlayerControlsView {
                 if chrome.nextUpCard != .hidden, let next = chrome.nextUp {
                     NextUpCard(next: next, chrome: chrome, regular: regular, liftedBy: 0)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
+                } else {
+                    SkipIntroOverlay(chrome: chrome, regular: regular, liftedBy: 0)
                 }
             }
             .frame(width: size.width, height: fold.minY)
@@ -825,7 +884,7 @@ extension PlayerControlsView {
             VStack(spacing: 6) {
                 scrubber
                 HStack(spacing: 10) {
-                    Text(Format.clock(Int(scrubbing ?? engine.position)))
+                    goToTimeButton { Text(Format.clock(Int(scrubbing ?? engine.position))) }
                     Spacer(minLength: 8)
                     sleepMenu
                     speedMenu
@@ -1128,6 +1187,41 @@ enum NextUpGetting: Equatable {
     case searching
     case downloading(percent: Int)
     case failed(String)
+}
+
+/// Skip Intro at the bottom right over the video while playback is inside the intro, whether or not the controls show
+/// (above them when they do); "Intro skipped" in its place for 3 s after the automatic skip.
+struct SkipIntroOverlay: View {
+    let chrome: PlayerChrome
+    let regular: Bool
+    let liftedBy: CGFloat
+
+    var body: some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                if chrome.skipIntroOffered {
+                    Button { chrome.onSkipIntro() } label: {
+                        Label("Skip Intro", systemImage: "forward.fill").lineLimit(1).fixedSize()
+                    }
+                    .buttonStyle(.glassPill)
+                    .accessibilityLabel("Skip Intro")
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                } else if chrome.introSkippedNotice {
+                    Label("Intro skipped", systemImage: "forward.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18).padding(.vertical, 11)
+                        .glassCapsule()
+                        .transition(.opacity)
+                }
+            }
+        }
+        .padding(.horizontal, regular ? 32 : 20)
+        .padding(.bottom, liftedBy + (regular ? 28 : 16))
+        .safeAreaPadding(.all)
+    }
 }
 
 /// Netflix-style Next Episode: a picture and title of the next episode, Watch Credits, and a Next Episode button that

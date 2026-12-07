@@ -1,7 +1,7 @@
 import Foundation
 
 /// The open-source code inside the built-in player, with the notices and license texts their licenses ask the app to
-/// carry (Settings → About → Open Source). AetherEngine is LGPL-3.0 with an App Store exception; FFmpeg is LGPL-2.1
+/// carry (Settings → About → Open Source), and the community data the app reads (TheIntroDB's intro times). AetherEngine is LGPL-3.0 with an App Store exception; FFmpeg is LGPL-2.1
 /// and ships as separate (dynamically linked) frameworks, so it can be replaced with a modified build.
 enum OpenSourceNotices {
     struct Notice: Identifiable {
@@ -36,6 +36,8 @@ enum OpenSourceNotices {
                license: "MIT", source: "https://github.com/quietvoid/dovi_tool", texts: ["libdovi-MIT"]),
         Notice(name: "zimg", detail: "Picture scaling and color conversion.", license: "WTFPL (no conditions)",
                source: "https://github.com/sekrit-twc/zimg", texts: []),
+        Notice(name: "TheIntroDB", detail: "Intro times: TheIntroDB (theintrodb.org), community data, used read-only.",
+               license: "Community data, used read-only", source: "https://theintrodb.org", texts: []),
     ]
 
     /// A bundled license text.

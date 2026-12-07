@@ -189,6 +189,11 @@ final class PlayerCoordinator {
     /// Where the credits start (the server's marker, learned timing; the video's chapters come from the engine at
     /// each tick), the hold while the server is asked, and what this play teaches.
     private let creditsTracker = CreditsTracker()
+    /// Where the intro is (the server's marker, the video's chapters, TheIntroDB), when Skip Intro shows, and the
+    /// once-per-play automatic skip. Looked up once playback has started (`updateIntro`).
+    private let introTracker: IntroTracker
+    private var introLookedUp = false
+    private var introNoticeTask: Task<Void, Never>?
     private var gettingNext: Task<Void, Never>?
     private var appliedLanguages = false
     private var inPictureInPicture = false
@@ -229,6 +234,7 @@ final class PlayerCoordinator {
         self.source = start?.source
         self.app = app
         self.router = router
+        introTracker = IntroTracker(app: app)
         watchedBefore = app.library.isWatched(fileID: request.file.id)
         // With the entry, a file the library doesn't have yet (played from Files, a new transfer) still shows in
         // Continue Watching as soon as it's been watched a little.
@@ -312,6 +318,7 @@ final class PlayerCoordinator {
             self?.chrome.nextUpCard = .hidden
         }
         chrome.onChooseNextVersion = { [weak self] in self?.chooseNextVersion() }
+        chrome.onSkipIntro = { [weak self] in self?.skipIntro() }
         chrome.onStyleChanged = { [weak app] style in app?.updateSubtitleStyle(style) }
         controller.onPiPChanged = { [weak self] active in
             guard let self else { return }
@@ -405,6 +412,7 @@ final class PlayerCoordinator {
             if position > 0 { await session.tick(seconds: position, duration: total) }
             applySleepTimer(position: position, duration: total)
             updateNextUpCard(position: position, duration: total, credits: start)
+            updateIntro(position: position, duration: total, ready: status == .ready)
         }
     }
 
@@ -617,6 +625,8 @@ final class PlayerCoordinator {
         gettingNext?.cancel()
         conversionTask?.cancel()
         creditsTracker.cancel()
+        introTracker.cancel()
+        introNoticeTask?.cancel()
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         engine.onPause = nil
         engine.onPlay = nil
@@ -779,6 +789,56 @@ final class PlayerCoordinator {
         guard let sample = creditsTracker.learn(position: position, duration: duration, chapters: engine.chapters,
                                          playStartedAt: Double(startSeconds), pressedNext: pressedNext) else { return }
         app.creditsMemory.record(showTMDBID: show, position: sample, duration: duration)
+    }
+
+    // MARK: Intro
+
+    /// Each tick: once playing (the length known by then, for TheIntroDB and the half-length check), the intro is
+    /// looked up; then Skip Intro shows inside it, or with Settings → Skip intros automatically, the first time
+    /// playback is inside it, it's skipped once and "Intro skipped" shows for 3 s.
+    private func updateIntro(position: Double, duration: Double, ready: Bool) {
+        if !introLookedUp, ready {
+            introLookedUp = true
+            introTracker.start(source: source, entry: request.entry, showTMDBID: showTMDBID,
+                               season: request.season ?? request.entry.match?.season,
+                               episode: request.episode ?? request.entry.match?.episode,
+                               duration: duration > 0 ? duration : nil, demo: DemoMode.introRange)
+        }
+        introTracker.resolve(duration: duration, chapters: engine.chapters)
+        // Until the seek to the starting point has landed, Apple's player reports 0: nothing is offered or skipped from
+        // there (an automatic skip would undo the resume).
+        guard engine.startLanded else {
+            if chrome.skipIntroOffered { chrome.skipIntroOffered = false }
+            return
+        }
+        switch introTracker.update(position: position, autoSkip: app.settings.skipIntros) {
+        case .none:
+            if chrome.skipIntroOffered { chrome.skipIntroOffered = false }
+        case .offer:
+            if !chrome.skipIntroOffered { chrome.skipIntroOffered = true }
+        case let .autoSkip(to: end):
+            chrome.skipIntroOffered = false
+            engine.seek(to: end)
+            showIntroSkipped()
+        }
+    }
+
+    /// Skip Intro: to the intro's end. It shows again if the viewer goes back into the intro.
+    private func skipIntro() {
+        guard let range = introTracker.range else { return }
+        introTracker.skipped()
+        chrome.skipIntroOffered = false
+        engine.seek(to: range.end)
+    }
+
+    private func showIntroSkipped() {
+        chrome.introSkippedNotice = true
+        introNoticeTask?.cancel()
+        introNoticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.chrome.introSkippedNotice = false
+        }
     }
 
     // MARK: Next episode
