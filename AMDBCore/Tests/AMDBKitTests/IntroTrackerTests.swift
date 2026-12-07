@@ -232,6 +232,16 @@ import Testing
         #expect(tracker.update(position: 66, autoSkip: true) == .offer)
     }
 
+    /// Decided for build 59: the one automatic skip is spent on the first entry into the intro, even when that entry is
+    /// in its last 5 s (no skip then, the button shows); coming back into the intro later offers the button too.
+    @Test func theAutoSkipIsSpentOnTheFirstEntryEvenTooLateToSkip() async {
+        let tracker = await found()
+        #expect(tracker.update(position: 66, autoSkip: true) == .offer, "too close to the end to skip: offered")
+        #expect(tracker.update(position: 75, autoSkip: true) == IntroAction.none)
+        #expect(tracker.update(position: 20, autoSkip: true) == .offer, "back in the intro: offered, not skipped")
+        #expect(tracker.update(position: 21, autoSkip: true) == .offer)
+    }
+
     @Test func autoSkipOffOnlyOffers() async {
         let tracker = await found()
         #expect(tracker.update(position: 10.5, autoSkip: false) == .offer)

@@ -25,10 +25,11 @@ struct OpenSourceView: View {
             } header: {
                 Text("Open Source")
             } footer: {
-                Text(BuiltInPlayer.isAvailable
+                Text((BuiltInPlayer.isAvailable
                      ? "The built-in player, which plays videos Apple's player can't, is made with these. Their source is public; "
                        + "FFmpeg is a separate part of the app that can be swapped for a modified build."
                      : "These are part of the iPhone, iPad and Apple TV apps' built-in player. The Mac app uses Apple's player.")
+                     + " TheIntroDB's community data gives Skip Intro its times.")
             }
         }
     }
