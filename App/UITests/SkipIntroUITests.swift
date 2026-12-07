@@ -22,6 +22,7 @@ final class SkipIntroUITests: XCTestCase {
         let app = launch()
         let skip = app.buttons["Skip Intro"]
         XCTAssertTrue(skip.waitForExistence(timeout: 40), "Skip Intro shows once playback is inside the intro")
+        sleep(1) // let it finish sliding in before the screenshot
         shot("skip-intro")
         skip.tap()
         XCTAssertTrue(skip.waitForNonExistence(timeout: 5), "Skip Intro goes once the intro is skipped")

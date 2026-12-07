@@ -1189,8 +1189,6 @@ enum NextUpGetting: Equatable {
     case failed(String)
 }
 
-/// Netflix-style Next Episode: a picture and title of the next episode, Watch Credits, and a Next Episode button that
-/// fills up as it counts down, then plays. Not in put.io yet: Get Next Episode sends it there and plays when ready.
 /// Skip Intro at the bottom right over the video while playback is inside the intro, whether or not the controls show
 /// (above them when they do); "Intro skipped" in its place for 3 s after the automatic skip.
 struct SkipIntroOverlay: View {
@@ -1226,6 +1224,8 @@ struct SkipIntroOverlay: View {
     }
 }
 
+/// Netflix-style Next Episode: a picture and title of the next episode, Watch Credits, and a Next Episode button that
+/// fills up as it counts down, then plays. Not in put.io yet: Get Next Episode sends it there and plays when ready.
 struct NextUpCard: View {
     let next: NextUp
     let chrome: PlayerChrome
