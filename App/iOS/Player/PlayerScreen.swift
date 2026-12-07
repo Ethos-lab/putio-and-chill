@@ -805,6 +805,12 @@ final class PlayerCoordinator {
                                duration: duration > 0 ? duration : nil, demo: DemoMode.introRange)
         }
         introTracker.resolve(duration: duration, chapters: engine.chapters)
+        // Until the seek to the starting point has landed, Apple's player reports 0: nothing is offered or skipped from
+        // there (an automatic skip would undo the resume).
+        guard engine.startLanded else {
+            if chrome.skipIntroOffered { chrome.skipIntroOffered = false }
+            return
+        }
         switch introTracker.update(position: position, autoSkip: app.settings.skipIntros) {
         case .none:
             if chrome.skipIntroOffered { chrome.skipIntroOffered = false }

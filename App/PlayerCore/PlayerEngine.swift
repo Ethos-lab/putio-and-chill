@@ -16,7 +16,14 @@ final class PlayerEngine {
     // Reported by the backend.
     private(set) var isPlaying = false
     private(set) var isBuffering = true
-    var position: Double = 0
+    var position: Double = 0 {
+        didSet { if !startLanded, position >= startTarget - 1 { startLanded = true } }
+    }
+    /// The seek to `start(at:)`'s point has landed. Until then Apple's player still reports 0, so nothing acts on the
+    /// position (an automatic intro skip from there would undo the resume). Also true once the position reaches the
+    /// point, so a seek that never reports back can't hold it false.
+    private(set) var startLanded = true
+    @ObservationIgnored private var startTarget = 0.0
     var duration: Double = 0
     var buffered: Double = 0
     var presentationSize: CGSize = .zero
@@ -93,6 +100,8 @@ final class PlayerEngine {
 
     func start(at seconds: Double) {
         position = seconds
+        startTarget = seconds
+        startLanded = seconds <= 0
         backend.start(at: seconds, rate: rate)
     }
 
@@ -163,6 +172,11 @@ final class PlayerEngine {
         if isPlaying != playing { isPlaying = playing }
         if isBuffering != buffering { isBuffering = buffering }
         updateNowPlaying()
+    }
+
+    /// The player is at `start(at:)`'s point (its seek finished, landed or not, or the file opened there).
+    func reportStartLanded() {
+        if !startLanded { startLanded = true }
     }
 
     func reportDuration(_ seconds: Double) {

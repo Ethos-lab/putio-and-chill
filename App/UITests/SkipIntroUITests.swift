@@ -53,14 +53,53 @@ final class SkipIntroUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(clock(app), 60, "the clock is at 1:00 or later")
     }
 
-    private func launch() -> XCUIApplication {
+    /// Skip intros automatically, resuming at 29:05 in an episode whose intro starts at 0:00, in Apple's player
+    /// (`-demoStream`): it reports 0:00 until the seek to 29:05 lands (`-demoSlowStart` holds that back 3 s after the
+    /// stream is ready, as on a slow connection), and that must not count as being inside the intro. The resume
+    /// stands, and "Intro skipped" doesn't show (watched until a few seconds past 29:05: at the credits, Next Episode
+    /// plays the next one, whose intro is skipped).
+    func testAutoSkipLeavesAResumeAlone() {
+        let app = launch(intro: "0-60", skipIntros: true, resume: true, stream: true, slowStart: true)
+        let skipped = introSkipped(app)
+        // Long enough for the stream to start, the intro lookup and the late resume seek; not for Next Episode.
+        XCTAssertFalse(skipped.waitForExistence(timeout: 9), "a resume isn't inside the intro: nothing is skipped")
+        XCTAssertGreaterThanOrEqual(clock(app), 29 * 60 + 5, "the clock stays at the resume point or later")
+        XCTAssertFalse(skipped.exists, "and \"Intro skipped\" still hasn't shown")
+    }
+
+    /// Skip intros automatically, from the start in Apple's player: the intro (0:00 to 1:00) is skipped once, "Intro
+    /// skipped" shows, and the clock is past 1:00.
+    func testAutoSkipSkipsTheIntroFromTheStart() {
+        let app = launch(intro: "0-60", skipIntros: true, stream: true)
+        let skipped = introSkipped(app)
+        XCTAssertTrue(skipped.waitForExistence(timeout: 40), "the intro is skipped automatically")
+        shot("intro-skipped")
+        XCTAssertGreaterThanOrEqual(clock(app), 60, "the clock is past the intro's end")
+    }
+
+    private func launch(intro: String = "5-40", skipIntros: Bool = false, resume: Bool = false, stream: Bool = false,
+                        slowStart: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoResetSettings", "-demoScreen", "player-episode", "-demoIntro", "5-40"]
+        app.launchArguments = ["-demo", "-demoResetSettings", "-demoScreen", "player-episode", "-demoIntro", intro]
+        if skipIntros { app.launchArguments.append("-demoSkipIntros") }
+        if stream { app.launchArguments.append("-demoStream") }
+        if slowStart { app.launchArguments.append("-demoSlowStart") }
         app.launch()
         let startOver = app.buttons["Start over"]
         XCTAssertTrue(startOver.waitForExistence(timeout: 20), "resume prompt before playback")
-        startOver.tap()
+        if resume {
+            let resumeButton = app.buttons["Resume from 29:05"]
+            XCTAssertTrue(resumeButton.exists, "the prompt offers the saved position")
+            resumeButton.tap()
+        } else {
+            startOver.tap()
+        }
         return app
+    }
+
+    /// The notice after the automatic skip (a label, not a button).
+    private func introSkipped(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Intro skipped")).firstMatch
     }
 
     /// The elapsed time, in seconds, from the Go to Time button (the controls are brought up if they're hidden).

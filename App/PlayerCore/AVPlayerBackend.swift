@@ -91,8 +91,26 @@ final class AVPlayerBackend: PlayerBackend {
     // MARK: Controls
 
     func start(at seconds: Double, rate: Float) {
-        if seconds > 0 { seek(to: seconds) {} }
+        if seconds > 0 {
+            if DemoMode.slowStartSeek {
+                Task { [weak self] in
+                    for _ in 0..<150 {
+                        guard let item = self?.player.currentItem, item.status == .unknown else { break }
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
+                    try? await Task.sleep(for: .seconds(3))
+                    self?.seekToStart(seconds)
+                }
+            } else {
+                seekToStart(seconds)
+            }
+        }
         play(rate: rate)
+    }
+
+    /// Until this seek is done the player reports 0 (`PlayerEngine.startLanded`); landed or not, it's over then.
+    private func seekToStart(_ seconds: Double) {
+        seek(to: seconds) { [weak self] in self?.engine?.reportStartLanded() }
     }
 
     func play(rate: Float) { player.playImmediately(atRate: rate) }
