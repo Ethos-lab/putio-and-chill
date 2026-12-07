@@ -530,6 +530,17 @@ public final class AppModel {
         await watchHistory.load(played: library.playedTitles + library.seenTitlesNotInLibrary, force: force)
     }
 
+    /// The IMDb watchlist and watch history, read again once they're 15 minutes old (or always, with `force`: Sync
+    /// Now in Settings). The apps call it on coming back and every 15 minutes while open.
+    public func syncIMDb(force: Bool = false) async {
+        guard imdbWatchlist.isConnected else { return }
+        await imdbWatchlist.load(force: force)
+        await loadWatchHistory(force: force)
+    }
+
+    /// How often the apps call `syncIMDb` while open.
+    public static let imdbSyncEvery: Duration = .seconds(15 * 60)
+
     public func disconnectIMDb() {
         if var profile = appliedOtherProfile {
             profile.imdbLink = nil

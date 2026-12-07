@@ -191,12 +191,21 @@ struct MainView: View {
         .onChange(of: pickerUp) { _, up in if !up { openPendingLink() } }
         // Controls (Control Center, Action button) leave the screen to open in the App Group.
         .onReceive(NotificationCenter.default.publisher(for: PendingLink.notification)) { _ in openPendingLink() }
+        // IMDb's watchlist and watch history are read again every 15 minutes while the app is open.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: AppModel.imdbSyncEvery)
+                await app.syncIMDb()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             app.appWillLeave { BackgroundSave.run($0, $1) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             openPendingLink()
             if app.reloadSyncedTokens() { Task { await app.imdbWatchlist.load(force: true) } }
+            // IMDb's watchlist and watch history, when they're 15 minutes old.
+            Task { await app.syncIMDb() }
             // Profiles that couldn't start (put.io unreachable at launch) start now; once they have, put.io's are read
             // again (at most once a minute), for changes made on other devices.
             Task {

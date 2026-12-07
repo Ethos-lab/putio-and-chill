@@ -639,9 +639,22 @@ struct SettingsView: View {
                 LabeledContent("IMDb Watchlist", value: app.imdbWatchlist.isLoading ? "Loading…"
                     : "\(app.imdbWatchlist.items.count) title\(app.imdbWatchlist.items.count == 1 ? "" : "s")")
                 if let problem = app.imdbWatchlist.problem { Text(problem).font(.footnote).foregroundStyle(Theme.okay) }
-                LabeledContent("Watched", value: app.watchHistory.isLoading && app.watchHistory.imdb.isEmpty ? "Loading…"
-                    : "\(app.watchHistory.imdb.count) title\(app.watchHistory.imdb.count == 1 ? "" : "s")")
-                if let problem = app.watchHistory.problem { Text(problem).font(.footnote).foregroundStyle(Theme.okay) }
+                // What IMDb says you've watched, and when it was last read (every 15 minutes while the app is open).
+                let history = app.watchHistory
+                LabeledContent("Watched", value: history.isLoading && history.imdb.isEmpty ? "Loading…" : history.stats.watchedText)
+                    .accessibilityIdentifier("imdb-watched")
+                if history.stats.movies + history.stats.shows > 0 {
+                    LabeledContent("Rated", value: history.stats.ratedText)
+                }
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    LabeledContent("Last synced", value: IMDbWatchStats.lastSyncedText(
+                        history.lastLoaded, failed: history.lastSyncFailed,
+                        loading: history.isLoading || app.imdbWatchlist.isLoading, now: context.date))
+                }
+                .accessibilityIdentifier("imdb-last-synced")
+                Button("Sync Now") { Task { await app.syncIMDb(force: true) } }
+                    .disabled(history.isLoading || app.imdbWatchlist.isLoading)
+                if let problem = history.problem { Text(problem).font(.footnote).foregroundStyle(Theme.okay) }
                 Button("Disconnect IMDb", role: .destructive) { app.disconnectIMDb() }
             } else {
                 TextField("IMDb profile or watchlist link", text: $imdbLink)

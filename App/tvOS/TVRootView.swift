@@ -120,6 +120,8 @@ struct TVRootView: View {
                 Task {
                     // Connections made on the iPhone (IMDb, ratings) reach the TV through iCloud Keychain.
                     if app.reloadSyncedTokens() { await app.imdbWatchlist.load(force: true) }
+                    // IMDb's watchlist and watch history, when they're 15 minutes old.
+                    Task { await app.syncIMDb() }
                     // Profiles that couldn't start (put.io unreachable at launch) start now; once they have, put.io's
                     // are read again (at most once a minute), for changes made on other devices.
                     Task {
@@ -131,6 +133,13 @@ struct TVRootView: View {
                     await app.refreshLatestFeed(force: true)
                     await app.refreshLibraryIfDue()
                 }
+            }
+        }
+        // IMDb's watchlist and watch history are read again every 15 minutes while the app is open.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: AppModel.imdbSyncEvery)
+                await app.syncIMDb()
             }
         }
         // Search sources: read from put.io at launch and after signing in, and at most hourly on coming back.
