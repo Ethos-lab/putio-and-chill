@@ -159,6 +159,17 @@ public struct JellyfinSource: MediaSource {
         return segments.filter { $0.type == "Outro" }.map(\.startSeconds).max()
     }
 
+    /// The earliest Intro segment with an end after its start.
+    public func introRange(for entry: LibraryEntry) async -> ClosedRange<Double>? {
+        guard let ref = try? ref(entry),
+              let segments = try? await client.mediaSegments(itemID: ref.itemID, types: ["Intro"]) else { return nil }
+        let intro = segments
+            .filter { $0.type == "Intro" && ($0.endSeconds ?? 0) > $0.startSeconds }
+            .min { $0.startSeconds < $1.startSeconds }
+        guard let intro, let end = intro.endSeconds else { return nil }
+        return intro.startSeconds...end
+    }
+
     private static let log = Logger(subsystem: "AMDB", category: "jellyfin")
 }
 

@@ -220,15 +220,20 @@ extension JellyfinMediaSource: Decodable {
 /// A stretch of an item the server marked (an intro, an outro); times in seconds.
 public struct JellyfinMediaSegment: Sendable, Hashable, Decodable {
     public let type: String, startSeconds: Double
+    /// Where the segment ends; nil when the server doesn't say.
+    public let endSeconds: Double?
 
-    public init(type: String, startSeconds: Double) { self.type = type; self.startSeconds = startSeconds }
+    public init(type: String, startSeconds: Double, endSeconds: Double? = nil) {
+        self.type = type; self.startSeconds = startSeconds; self.endSeconds = endSeconds
+    }
 
-    enum CodingKeys: String, CodingKey { case type = "Type", startTicks = "StartTicks" }
+    enum CodingKeys: String, CodingKey { case type = "Type", startTicks = "StartTicks", endTicks = "EndTicks" }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         type = try c.decode(String.self, forKey: .type)
         startSeconds = Double(try c.decode(Int64.self, forKey: .startTicks)) / Double(JellyfinClient.ticksPerSecond)
+        endSeconds = ((try? c.decodeIfPresent(Int64.self, forKey: .endTicks)) ?? nil).map { Double($0) / Double(JellyfinClient.ticksPerSecond) }
     }
 }
 

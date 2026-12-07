@@ -118,6 +118,46 @@ import Testing
         #expect(await source.creditsStart(for: Self.jfEntry()) == nil)
     }
 
+    // MARK: Intro markers
+
+    @Test func plexIntroMarkerInSeconds() async {
+        let (px, transport) = Self.plex("""
+        {"type":"intro","startTimeOffset":12000,"endTimeOffset":72500},
+        {"type":"credits","startTimeOffset":2580000,"endTimeOffset":2700000}
+        """)
+        #expect(await px.introRange(for: Self.plexEntry()) == 12...72.5)
+        let call = transport.calls.first { $0.url!.path == "/library/metadata/102" }
+        #expect(plexQuery(call!.url!)["includeMarkers"] == "1")
+    }
+
+    @Test func plexIntroWithoutAnEndIsNil() async {
+        let (px, _) = Self.plex(#"{"type":"intro","startTimeOffset":12000}"#)
+        #expect(await px.introRange(for: Self.plexEntry()) == nil)
+        let (credits, _) = Self.plex(#"{"type":"credits","startTimeOffset":2580000,"endTimeOffset":2700000}"#)
+        #expect(await credits.introRange(for: Self.plexEntry()) == nil)
+    }
+
+    @Test func jellyfinIntroSegmentInSeconds() async {
+        let body = #"{"Items":[{"Type":"Intro","StartTicks":100000000,"EndTicks":700000000}],"TotalRecordCount":1}"#
+        let transport = Transport { _ in (200, Data(body.utf8)) }
+        #expect(await Self.jellyfin(transport).introRange(for: Self.jfEntry()) == 10...70)
+        let request = transport.requests[0]
+        #expect(request.url!.path == "/MediaSegments/ITEM")
+        #expect(request.url!.query?.contains("includeSegmentTypes=Intro") == true)
+    }
+
+    @Test func jellyfinIntroWithoutAnEndIsNil() async {
+        let body = #"{"Items":[{"Type":"Intro","StartTicks":100000000},{"Type":"Outro","StartTicks":24000000000,"EndTicks":26000000000}]}"#
+        #expect(await Self.jellyfin(Transport { _ in (200, Data(body.utf8)) }).introRange(for: Self.jfEntry()) == nil)
+        #expect(await Self.jellyfin(Transport { _ in (404, Data()) }).introRange(for: Self.jfEntry()) == nil)
+    }
+
+    @Test func sourcesWithoutMarkersHaveNoIntro() async {
+        let file = PutioFile(id: 1, name: "x.mkv", size: 1)
+        let entry = LibraryEntry(file: file, match: nil, folderName: nil, source: nil)
+        #expect(await PutioSource(putio: FakePutio()).introRange(for: entry) == nil)
+    }
+
     @Test func sourcesWithoutMarkersAnswerNil() async {
         let file = PutioFile(id: 1, name: "x.mkv", size: 1)
         let entry = LibraryEntry(file: file, match: nil, folderName: nil, source: nil)

@@ -595,6 +595,30 @@ final class FakeSource: MediaSource, @unchecked Sendable {
     }
 
     func subtitles(for entry: LibraryEntry) async throws -> [SourceSubtitle] { subtitleTracks }
+
+    private var storedIntro: ClosedRange<Double>?
+    private var storedIntroAsks = 0
+    private var storedHoldIntro: (@Sendable () async -> Void)?
+    /// What `introRange(for:)` answers (the server's intro marker).
+    var introAnswer: ClosedRange<Double>? {
+        get { lock.withLock { storedIntro } }
+        set { lock.withLock { storedIntro = newValue } }
+    }
+    var introAsks: Int { lock.withLock { storedIntroAsks } }
+    /// A slow server: asking for the intro waits for this first.
+    var holdIntro: (@Sendable () async -> Void)? {
+        get { lock.withLock { storedHoldIntro } }
+        set { lock.withLock { storedHoldIntro = newValue } }
+    }
+
+    func introRange(for entry: LibraryEntry) async -> ClosedRange<Double>? {
+        let hold = lock.withLock { () -> (@Sendable () async -> Void)? in
+            storedIntroAsks += 1
+            return storedHoldIntro
+        }
+        if let hold { await hold() }
+        return introAnswer
+    }
 }
 
 @MainActor

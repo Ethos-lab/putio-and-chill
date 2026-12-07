@@ -109,6 +109,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var keepOneVersion = true
     /// After a movie or an episode was watched, ask how it was (a personal setting).
     public var askForRating = true
+    /// Skip the opening titles of TV episodes when their times are known (a personal setting). Off: a Skip Intro
+    /// button shows while they play.
+    public var skipIntros = false
 
     public init(sources: [SourceConfig], defaultResolution: Int?, autoPlayCountdown: Bool) {
         self.sources = sources; self.defaultResolution = defaultResolution; self.autoPlayCountdown = autoPlayCountdown
@@ -121,6 +124,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case makeRoom
         case keepOneVersion
         case askForRating
+        case skipIntros
     }
 
     /// Settings saved by older versions keep their values and pick up defaults for new options.
@@ -154,6 +158,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         makeRoom = try c.decodeIfPresent(Bool.self, forKey: .makeRoom) ?? true
         keepOneVersion = try c.decodeIfPresent(Bool.self, forKey: .keepOneVersion) ?? true
         askForRating = (try? c.decodeIfPresent(Bool.self, forKey: .askForRating)) ?? true
+        skipIntros = (try? c.decodeIfPresent(Bool.self, forKey: .skipIntros)) ?? false
     }
 
     /// No sources of its own: they come from the user's search-sources.json. `sources` only remembers which of

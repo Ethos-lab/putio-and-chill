@@ -102,6 +102,15 @@ public struct PlexItem: Sendable, Hashable {
         return pick.map { Double($0.startMs) / 1000 }
     }
 
+    /// Where the server says the intro is, in seconds: the first intro marker with an end after its start.
+    public var introSeconds: ClosedRange<Double>? {
+        for marker in markers where marker.type == "intro" {
+            guard let endMs = marker.endMs, endMs > marker.startMs else { continue }
+            return Double(marker.startMs) / 1000...Double(endMs) / 1000
+        }
+        return nil
+    }
+
     public init(ratingKey: String, title: String, type: String, year: Int? = nil, tmdbID: Int? = nil, imdbID: String? = nil,
                 showRatingKey: String? = nil, showTitle: String? = nil, season: Int? = nil, episode: Int? = nil,
                 addedAt: Date? = nil, runTimeSeconds: Int? = nil, positionSeconds: Int? = nil, viewCount: Int = 0,
@@ -118,17 +127,20 @@ public struct PlexItem: Sendable, Hashable {
 /// A server-detected marker (intro, credits) inside an item's metadata; offsets are milliseconds.
 public struct PlexMarker: Sendable, Hashable, Decodable {
     public let type: String, startMs: Int64, isFinal: Bool
+    /// Where the marker ends (`endTimeOffset`); nil when the server doesn't say.
+    public let endMs: Int64?
 
-    public init(type: String, startMs: Int64, isFinal: Bool = false) {
-        self.type = type; self.startMs = startMs; self.isFinal = isFinal
+    public init(type: String, startMs: Int64, endMs: Int64? = nil, isFinal: Bool = false) {
+        self.type = type; self.startMs = startMs; self.endMs = endMs; self.isFinal = isFinal
     }
 
-    enum CodingKeys: String, CodingKey { case type, startTimeOffset, final }
+    enum CodingKeys: String, CodingKey { case type, startTimeOffset, endTimeOffset, final }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         type = try c.decode(String.self, forKey: .type)
         startMs = try c.decode(PlexLooseInt.self, forKey: .startTimeOffset).value
+        endMs = ((try? c.decodeIfPresent(PlexLooseInt.self, forKey: .endTimeOffset)) ?? nil)?.value
         isFinal = ((try? c.decodeIfPresent(PlexLooseBool.self, forKey: .final)) ?? nil)?.value ?? false
     }
 }
