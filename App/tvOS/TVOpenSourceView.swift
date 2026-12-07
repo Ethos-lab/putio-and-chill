@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Settings → About on Apple TV: the open-source code in the built-in player, with its licenses. Shown as text
-/// (tvOS can't open web pages); each piece takes focus so the remote scrolls through it.
+/// Settings → About on Apple TV: the open-source code in the built-in player, with its licenses, and the community data
+/// the app reads (TheIntroDB). Shown as text (tvOS can't open web pages); each piece takes focus so the remote scrolls
+/// through it.
 struct TVOpenSourceView: View {
     var versionLine: String?
 
@@ -25,7 +26,8 @@ struct TVOpenSourceView: View {
                 Text("Open Source")
             } footer: {
                 Text("The built-in player, which plays videos Apple's player can't, is made with these. Their source is public; "
-                     + "FFmpeg is a separate part of the app that can be swapped for a modified build.")
+                     + "FFmpeg is a separate part of the app that can be swapped for a modified build. "
+                     + "TheIntroDB's community data gives Skip Intro its times.")
             }
         }
     }

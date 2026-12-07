@@ -518,8 +518,12 @@ struct TVRootView: View {
                 folderName: nil), resumeFrom: 0, exactStart: true)
         case "player-url":
             // `-demoPlayURL <url>`: a test video played through the player routing (see DemoMode.playURL).
+            // With `-demoIntro`, it plays as an episode (Severance S1 E1): Skip Intro is for episodes only.
             if let file = DemoMode.playFile {
-                router.player = TVPlayRequest(entry: LibraryEntry(file: file, match: nil, folderName: nil), resumeFrom: 0, exactStart: true)
+                let match = DemoMode.introRange == nil ? nil
+                    : LibraryMatch(tmdbID: DemoCatalog.shows[0].tmdbID, mediaType: .tv, season: 1, episode: 1, confidence: 1,
+                                   title: "Severance")
+                router.player = TVPlayRequest(entry: LibraryEntry(file: file, match: match, folderName: nil), resumeFrom: 0, exactStart: true)
             }
         case "player-new":
             // A download that just finished, which the library hasn't seen yet (it isn't in the demo put.io's folders).

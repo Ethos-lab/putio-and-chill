@@ -61,7 +61,8 @@ enum DemoMode {
     static var creditsAt: Double? { isEnabled ? value(after: "-demoCreditsAt").flatMap(Double.init) : nil }
 
     /// `-demoIntro <start>-<end>` (e.g. `5-40`, in seconds): where the demo's server says the playing episode's intro
-    /// is (a Plex or Jellyfin marker), for Skip Intro. Episodes only, as everywhere (`-demoScreen player-episode`).
+    /// is (a Plex or Jellyfin marker), for Skip Intro. Episodes only, as everywhere (`-demoScreen player-episode`; on
+    /// Apple TV also `player`, and `player-url`, which plays as an episode when this is given).
     static var introRange: ClosedRange<Double>? {
         guard isEnabled, let text = value(after: "-demoIntro") else { return nil }
         let parts = text.split(separator: "-").compactMap { Double($0) }

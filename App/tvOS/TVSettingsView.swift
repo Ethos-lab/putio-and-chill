@@ -241,6 +241,11 @@ struct TVSettingsView: View {
                 Text("When ready: a video you asked for starts as soon as put.io has it. Next episode: a countdown at the end credits.")
             }
             Section {
+                Toggle("Skip intros automatically", isOn: $draft.skipIntros)
+            } footer: {
+                Text("Skips the opening titles of TV episodes when their times are known. Otherwise a Skip Intro button shows while they play.")
+            }
+            Section {
                 Toggle("Ask for a rating after watching", isOn: $draft.askForRating)
             } footer: {
                 Text("When you finish a movie or an episode, the app asks how it was, once. Your ratings stay in your profile.")

@@ -16,7 +16,13 @@ final class TVBuiltInChrome {
     var barVisible = true
     /// Swiping on the remote: where playback will jump when the click comes (nil when not scrubbing).
     var scrubTarget: Double?
+    /// Inside an episode's intro: the Skip Intro pill shows, and a click skips it (built-in player; Apple's player
+    /// has its own contextual action).
+    var skipIntroOffered = false
+    /// "Intro skipped" for a few seconds after the automatic skip (both players).
+    var introSkippedNotice = false
     @ObservationIgnored var onClose: () -> Void = {}
+    @ObservationIgnored var onSkipIntro: () -> Void = {}
     @ObservationIgnored var onFocusChange: () -> Void = {}
 }
 
@@ -141,9 +147,9 @@ private final class RemoteSurface: UIView {
     override var canBecomeFocused: Bool { focusable }
 }
 
-/// The built-in player on Apple TV, with Siri Remote conventions: click or Play/Pause plays and pauses, left/right
-/// skip 10 seconds, swipe sideways to scrub (click to jump there), swipe down for Subtitles, Audio and Speed, and
-/// Menu/Back closes (or backs out of a menu or a scrub first).
+/// The built-in player on Apple TV, with Siri Remote conventions: click or Play/Pause plays and pauses (while Skip
+/// Intro shows, a click skips the intro), left/right skip 10 seconds, swipe sideways to scrub (click to jump there),
+/// swipe down for Subtitles, Audio and Speed, and Menu/Back closes (or backs out of a menu or a scrub first).
 final class TVBuiltInPlayerController: UIViewController {
     private let engine: PlayerEngine
     private let chrome: TVBuiltInChrome
@@ -225,6 +231,10 @@ final class TVBuiltInPlayerController: UIViewController {
             return
         case .playPause:
             commitScrubOrToggle()
+        case .select where onSurface && chrome.skipIntroOffered && chrome.scrubTarget == nil:
+            // The Skip Intro pill shows: a click skips the intro (Play/Pause still plays and pauses).
+            chrome.onSkipIntro()
+            showBar()
         case .select where onSurface:
             commitScrubOrToggle()
         case .leftArrow where onSurface:
@@ -366,6 +376,11 @@ struct TVBuiltInOverlay: View {
                     ProgressView().scaleEffect(2)
                 }
                 if barShowing { transportBar.transition(.opacity) }
+                // Bottom right: above the bar while it shows, near the bottom while it's hidden.
+                TVIntroBadge(chrome: chrome, showsPill: true)
+                    .padding(.trailing, 90)
+                    .padding(.bottom, barShowing ? 270 : 80)
+                    .animation(.easeInOut(duration: 0.25), value: barShowing)
                 if chrome.panelOpen { TVBuiltInPanel(chrome: chrome).transition(.move(edge: .top).combined(with: .opacity)) }
                 if let message = chrome.message { failure(message) }
             }
@@ -463,6 +478,44 @@ struct TVBuiltInOverlay: View {
         let scale = min(size.width / video.width, size.height / video.height)
         let fitted = CGSize(width: video.width * scale, height: video.height * scale)
         return CGRect(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2, width: fitted.width, height: fitted.height)
+    }
+}
+
+/// Bottom right over the video: the Skip Intro pill while the intro plays (built-in player: a click skips, so it's
+/// drawn lit, as if focused), or "Intro skipped" for a moment after the automatic skip (both players). Its own view,
+/// so it redraws when these change, not on every tick of the clock.
+struct TVIntroBadge: View {
+    let chrome: TVBuiltInChrome
+    /// Apple's player shows Skip Intro as its own contextual action: only the notice here.
+    let showsPill: Bool
+
+    var body: some View {
+        ZStack {
+            if showsPill, chrome.skipIntroOffered {
+                Label("Skip Intro", systemImage: "forward.fill")
+                    .font(.system(size: 28, weight: .semibold))
+                    .padding(.horizontal, 34).padding(.vertical, 18)
+                    .foregroundStyle(.black)
+                    .background(Capsule().fill(.white))
+                    .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Skip Intro")
+                    .accessibilityAddTraits(.isButton)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            } else if chrome.introSkippedNotice {
+                Label("Intro skipped", systemImage: "forward.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .padding(.horizontal, 30).padding(.vertical, 16)
+                    .foregroundStyle(.white)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .accessibilityElement(children: .combine)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: chrome.skipIntroOffered)
+        .animation(.easeInOut(duration: 0.25), value: chrome.introSkippedNotice)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .allowsHitTesting(false)
     }
 }
 

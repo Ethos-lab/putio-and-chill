@@ -101,6 +101,13 @@ final class TVPlaybackCoordinator {
     /// Apple's player's chapters (a file's; an HLS stream has none), and the task reading them.
     private var appleChapters: [ChapterMark] = []
     private var appleChaptersTask: Task<Void, Never>?
+    /// Where the intro is (the server's marker, the video's chapters, TheIntroDB), when Skip Intro shows, and the
+    /// once-per-play automatic skip. Looked up once a player is ready (`updateIntro`).
+    private let introTracker: IntroTracker
+    private var introLookedUp = false
+    private var introNoticeTask: Task<Void, Never>?
+    /// Skip Intro is up as Apple's player's contextual action (set only when it changes, not on every tick).
+    private var appleSkipIntroShown = false
     /// Where this play started, for learning: a resume-and-close teaches nothing.
     private var playStartedAt = 0.0
     private var countdownStarted: Date?
@@ -143,6 +150,7 @@ final class TVPlaybackCoordinator {
     init(request: TVPlayRequest, app: AppModel) {
         self.request = request
         self.app = app
+        introTracker = IntroTracker(app: app)
         watchedBefore = app.library.isWatched(fileID: request.entry.id)
         if request.entry.isPutio, let putio = app.putio {
             // With the entry, a file the library doesn't have yet (played from Files, a new transfer) still shows in
@@ -198,6 +206,15 @@ final class TVPlaybackCoordinator {
             overlay.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             content.addSubview(overlay.view)
             controller.addChild(overlay)
+            // "Intro skipped" after the automatic skip (Skip Intro itself is the player's contextual action).
+            let notice = UIHostingController(rootView: TVIntroBadge(chrome: builtInChrome, showsPill: false)
+                .padding(.trailing, 90).padding(.bottom, 80))
+            notice.view.backgroundColor = .clear
+            notice.view.isUserInteractionEnabled = false
+            notice.view.frame = content.bounds
+            notice.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            content.addSubview(notice.view)
+            controller.addChild(notice)
         }
         let metadata = AVMutableMetadataItem()
         metadata.identifier = .commonIdentifierTitle
@@ -210,6 +227,7 @@ final class TVPlaybackCoordinator {
             builtInChrome.subtitle = "Season \(season) · Episode \(episode)"
         }
         builtInChrome.onClose = { [weak self] in self?.close() }
+        builtInChrome.onSkipIntro = { [weak self] in self?.skipIntro() }
         startCreditsHints()
 
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
@@ -485,6 +503,8 @@ final class TVPlaybackCoordinator {
         engine.onPlay = { [weak self] in self?.resumedNow() }
         engine.enableNowPlaying(title: request.title)
         builtIn = engine
+        // Skip Intro moves to the built-in player's pill at the next tick.
+        setSkipIntroOffered(false)
         menusRefreshes = 0
         builtInChrome.message = nil
         endHandled = false
@@ -503,6 +523,7 @@ final class TVPlaybackCoordinator {
         builtInTicker?.cancel()
         builtIn?.tearDown()
         builtIn = nil
+        setSkipIntroOffered(false)
         // Kept for the conversion path too: Apple's player starts here once put.io's conversion is done.
         startSeconds = resumeAt
         host.setUpNext(nil)
@@ -647,6 +668,7 @@ final class TVPlaybackCoordinator {
         // A found start (never the estimate) also counts as the watched point.
         if let session, session.creditsStart != credits?.watchedFrom { session.creditsStart = credits?.watchedFrom }
         updateNextOffer(at: seconds, duration: duration, credits: credits)
+        updateIntro(position: seconds, duration: duration)
         applySleepTimer(position: seconds)
         // Either way: after seeking back, the earlier position is saved without waiting to pass the old one.
         if atStart, abs(seconds - lastSync) >= 10, let session {
@@ -673,6 +695,8 @@ final class TVPlaybackCoordinator {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         gettingTask?.cancel()
         creditsTracker.cancel()
+        introTracker.cancel()
+        introNoticeTask?.cancel()
         appleChaptersTask?.cancel()
         if let selectionObserver { NotificationCenter.default.removeObserver(selectionObserver) }
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
@@ -784,6 +808,75 @@ final class TVPlaybackCoordinator {
         paused = false
         let position = currentSeconds, duration = currentDuration
         Task { await session.resumed(seconds: position, duration: duration) }
+    }
+
+    // MARK: Intro
+
+    /// Each tick: once a player is ready (the length known by then, for TheIntroDB and the half-length check), the
+    /// intro is looked up; then Skip Intro is offered inside it, or with Settings → Skip intros automatically, the first
+    /// time playback is inside it, it's skipped once and "Intro skipped" shows for 3 s.
+    private func updateIntro(position: Double, duration: Double) {
+        if !introLookedUp {
+            let ready = if let builtIn { builtIn.status == .ready } else { player.currentItem?.status == .readyToPlay }
+            guard ready else { return }
+            introLookedUp = true
+            introTracker.start(source: source, entry: request.entry, showTMDBID: showTMDBID,
+                               season: request.entry.match?.season, episode: request.entry.match?.episode,
+                               duration: duration > 0 ? duration : nil, demo: DemoMode.introRange)
+        }
+        introTracker.resolve(duration: duration, chapters: videoChapters)
+        // Until the seek to the starting point has landed, the player reports 0: nothing is offered or skipped from
+        // there (an automatic skip would undo the resume).
+        guard atStart else { return setSkipIntroOffered(false) }
+        switch introTracker.update(position: position, autoSkip: app.settings.skipIntros) {
+        case .none:
+            setSkipIntroOffered(false)
+        case .offer:
+            setSkipIntroOffered(true)
+        case let .autoSkip(to: end):
+            setSkipIntroOffered(false)
+            seek(to: end)
+            showIntroSkipped()
+        }
+    }
+
+    /// The built-in player's pill, or Apple's player's contextual action (changed only when it changes).
+    private func setSkipIntroOffered(_ offered: Bool) {
+        if builtInChrome.skipIntroOffered != offered { builtInChrome.skipIntroOffered = offered }
+        let apple = offered && builtIn == nil
+        guard apple != appleSkipIntroShown else { return }
+        appleSkipIntroShown = apple
+        let skip = MainThreadAction { [weak self] in self?.skipIntro() }
+        controller?.contextualActions = apple
+            ? [UIAction(title: "Skip Intro", image: UIImage(systemName: "forward.fill")) { _ in skip() }]
+            : []
+    }
+
+    /// Skip Intro: to the intro's end. It's offered again if the viewer goes back into the intro.
+    private func skipIntro() {
+        guard let range = introTracker.range else { return }
+        introTracker.skipped()
+        setSkipIntroOffered(false)
+        seek(to: range.end)
+    }
+
+    private func showIntroSkipped() {
+        builtInChrome.introSkippedNotice = true
+        introNoticeTask?.cancel()
+        introNoticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.builtInChrome.introSkippedNotice = false
+        }
+    }
+
+    /// Jumps to `seconds`, whichever player plays.
+    private func seek(to seconds: Double) {
+        if let builtIn {
+            builtIn.seek(to: seconds)
+        } else {
+            player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
     }
 
     // MARK: Next episode (Netflix-style)
@@ -1102,9 +1195,9 @@ final class TVPlaybackCoordinator {
 
     // MARK: Menus (Apple's player's swipe-down bar, or the built-in player's panel)
 
-    /// One Subtitles menu grouped by language, and a Timing button beside it while one of our subtitles shows. tvOS
-    /// allows only one menu level here, so sections are gray labels and style options step through their values. The
-    /// built-in player adds Audio and Speed (Apple's player has its own).
+    /// One Subtitles menu grouped by language, a Timing button beside it while one of our subtitles shows, and a Go to
+    /// Time button. tvOS allows only one menu level here, so sections are gray labels and style options step through
+    /// their values. The built-in player adds Audio and Speed (Apple's player has its own).
     private func rebuildMenus() {
         var items: [TVMenuItem] = []
         let embeddedID = builtIn?.embeddedSubtitleID
@@ -1148,6 +1241,8 @@ final class TVPlaybackCoordinator {
         if finder.isShowing {
             menus.append(TVMenu(title: "Timing", symbol: "timer") { [weak self] in self?.showTiming() })
         }
+        // Beside Timing: a button that opens the Go to Time panel over the video.
+        menus.append(TVMenu(title: "Go to Time", symbol: "clock") { [weak self] in self?.showGoToTime() })
         if let builtIn {
             if builtIn.audioTracks.count > 1 {
                 menus.append(TVMenu(title: "Audio", symbol: "speaker.wave.2.fill", items: builtIn.audioTracks.map { track in
@@ -1273,6 +1368,43 @@ final class TVPlaybackCoordinator {
         panel.modalPresentationStyle = .overFullScreen
         panel.modalTransitionStyle = .crossDissolve
         host.present(panel, animated: true)
+    }
+
+    /// The Go to Time panel over the video (both players): a valid time goes there and closes it; Menu just closes it.
+    private func showGoToTime() {
+        builtInChrome.panelOpen = false
+        guard host.presentedViewController == nil else { return }
+        weak var shown: UIViewController?
+        let panel = UIHostingController(rootView: TVGoToTimePanel(position: { [weak self] in self?.currentSeconds ?? 0 },
+                                                                  duration: currentDuration, onGo: { [weak self] seconds in
+            guard let self else { return }
+            let duration = currentDuration
+            seek(to: duration > 0 ? min(max(0, seconds), max(0, duration - 1)) : max(0, seconds))
+            if let shown { close(goToTime: shown) }
+        }, onPlayPause: { [weak self] in
+            self?.togglePlayback()
+        }, onClose: { [weak self] in
+            self?.host.presentedViewController?.dismiss(animated: true)
+        }))
+        shown = panel
+        panel.view.backgroundColor = .clear
+        panel.modalPresentationStyle = .overFullScreen
+        panel.modalTransitionStyle = .crossDissolve
+        host.present(panel, animated: true)
+    }
+
+    /// Closes the Go to Time panel once it can be: after Done in the keyboard, the keyboard is still leaving, and a
+    /// dismiss asked for then is ignored. Tried for up to 1.5 s.
+    private func close(goToTime panel: UIViewController) {
+        Task { [weak self, weak panel] in
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard let self, !self.finished, let panel, panel.presentingViewController != nil else { return }
+                if panel.presentedViewController == nil, !panel.isBeingPresented, !panel.isBeingDismissed {
+                    panel.dismiss(animated: true)
+                }
+            }
+        }
     }
 
     /// "Size: Large" — selecting it steps to the next value; the change shows at once and is saved for next time.
