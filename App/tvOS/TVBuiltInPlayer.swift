@@ -366,7 +366,7 @@ struct TVBuiltInOverlay: View {
                     ProgressView().scaleEffect(2)
                 }
                 if barShowing { transportBar.transition(.opacity) }
-                if chrome.panelOpen { panel.transition(.move(edge: .top).combined(with: .opacity)) }
+                if chrome.panelOpen { TVBuiltInPanel(chrome: chrome).transition(.move(edge: .top).combined(with: .opacity)) }
                 if let message = chrome.message { failure(message) }
             }
             .animation(.easeInOut(duration: 0.25), value: barShowing)
@@ -433,9 +433,46 @@ struct TVBuiltInOverlay: View {
         .frame(height: 34)
     }
 
-    // MARK: Menus (swipe down)
+    private func failure(_ message: String) -> some View {
+        VStack(spacing: 30) {
+            Text(message).font(.system(size: 32, weight: .semibold)).multilineTextAlignment(.center)
+            Button("Close") { chrome.onClose() }
+        }
+        .padding(60)
+        .frame(maxWidth: 900)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 40, style: .continuous))
+    }
 
-    private var panel: some View {
+    // MARK: Picture subtitles
+
+    @ViewBuilder private func embeddedImages(in rect: CGRect) -> some View {
+        if case let .images(images)? = engine.embeddedSubtitle {
+            ForEach(images.indices, id: \.self) { index in
+                let frame = images[index].frame
+                Image(decorative: images[index].image, scale: 1)
+                    .resizable()
+                    .frame(width: rect.width * frame.width, height: rect.height * frame.height)
+                    .position(x: rect.minX + rect.width * frame.midX, y: rect.minY + rect.height * frame.midY)
+            }
+        }
+    }
+
+    private func videoRect(_ size: CGSize) -> CGRect {
+        let video = engine.presentationSize
+        guard video.width > 0, video.height > 0 else { return CGRect(origin: .zero, size: size) }
+        let scale = min(size.width / video.width, size.height / video.height)
+        let fitted = CGSize(width: video.width * scale, height: video.height * scale)
+        return CGRect(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2, width: fitted.width, height: fitted.height)
+    }
+}
+
+/// The swipe-down panel (Subtitles, Audio, Speed…). Its own view, so it redraws when the menus change, not on
+/// every tick of the clock: inside the overlay, which follows the playing position, the whole list was rebuilt
+/// several times a second and scrolling it lagged.
+private struct TVBuiltInPanel: View {
+    let chrome: TVBuiltInChrome
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             HStack(spacing: 16) {
                 ForEach(chrome.menus) { menu in
@@ -450,7 +487,7 @@ struct TVBuiltInOverlay: View {
             if let menu = chrome.menus.first(where: { $0.title == chrome.selectedMenu }), menu.action == nil {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach(menu.items) { item in
+                        ForEach(menu.rows) { item in
                             if let action = item.action {
                                 Button(action: action) {
                                     HStack(spacing: 14) {
@@ -482,38 +519,6 @@ struct TVBuiltInOverlay: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 40, style: .continuous))
         .padding(.top, 50)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    private func failure(_ message: String) -> some View {
-        VStack(spacing: 30) {
-            Text(message).font(.system(size: 32, weight: .semibold)).multilineTextAlignment(.center)
-            Button("Close") { chrome.onClose() }
-        }
-        .padding(60)
-        .frame(maxWidth: 900)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 40, style: .continuous))
-    }
-
-    // MARK: Picture subtitles
-
-    @ViewBuilder private func embeddedImages(in rect: CGRect) -> some View {
-        if case let .images(images)? = engine.embeddedSubtitle {
-            ForEach(images.indices, id: \.self) { index in
-                let frame = images[index].frame
-                Image(decorative: images[index].image, scale: 1)
-                    .resizable()
-                    .frame(width: rect.width * frame.width, height: rect.height * frame.height)
-                    .position(x: rect.minX + rect.width * frame.midX, y: rect.minY + rect.height * frame.midY)
-            }
-        }
-    }
-
-    private func videoRect(_ size: CGSize) -> CGRect {
-        let video = engine.presentationSize
-        guard video.width > 0, video.height > 0 else { return CGRect(origin: .zero, size: size) }
-        let scale = min(size.width / video.width, size.height / video.height)
-        let fitted = CGSize(width: video.width * scale, height: video.height * scale)
-        return CGRect(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2, width: fitted.width, height: fitted.height)
     }
 }
 

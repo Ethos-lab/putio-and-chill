@@ -111,6 +111,36 @@ final class TVBuiltInPlayerUITests: XCTestCase {
         XCTAssertEqual(clock(app), pausedAgain, "and paused it a second time")
     }
 
+    /// A file with no subtitles of its own: the Subtitles list holds still while you're in it. Focus on a row stays
+    /// there (it used to be rebuilt every 3 s with new rows, so focus jumped while scrolling).
+    func testSubtitlesPanelHoldsStill() throws {
+        try requireServer("h264_dts_nosubs.mkv")
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoScreen", "player-url", "-demoPlayURL", "\(base)/h264_dts_nosubs.mkv", "-demoCodecs", "h264,dts"]
+        app.launch()
+        sleep(12)
+        let remote = XCUIRemote.shared
+        remote.press(.down)
+        sleep(2)
+        let size = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Size'")).firstMatch
+        XCTAssertTrue(size.waitForExistence(timeout: 5), "the Subtitles list shows its Style rows")
+        for _ in 0..<12 where !size.hasFocus {
+            remote.press(.down)
+            usleep(400_000)
+        }
+        XCTAssertTrue(size.hasFocus, "focus reaches Size")
+        attach("tv-builtin-panel-size-focused")
+        sleep(8)
+        XCTAssertTrue(size.hasFocus, "focus is still on Size 8 s later")
+        attach("tv-builtin-panel-after-wait")
+        // Select steps the size ("Size: Large" → the next one): the row changes its title but keeps focus.
+        let before = size.label
+        remote.press(.select)
+        sleep(2)
+        XCTAssertNotEqual(size.label, before, "the size stepped")
+        XCTAssertTrue(size.hasFocus, "focus stays on the Size row")
+    }
+
     /// The elapsed time on the player's bar ("0:14").
     private func clock(_ app: XCUIApplication) -> String? {
         app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[0-9]+:[0-9]{2}(:[0-9]{2})?$'")).firstMatch.label

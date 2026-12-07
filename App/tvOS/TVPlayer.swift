@@ -485,6 +485,7 @@ final class TVPlaybackCoordinator {
         engine.onPlay = { [weak self] in self?.resumedNow() }
         engine.enableNowPlaying(title: request.title)
         builtIn = engine
+        menusRefreshes = 0
         builtInChrome.message = nil
         endHandled = false
         host.show(TVBuiltInPlayerController(engine: engine, chrome: builtInChrome, line: line))
@@ -1150,10 +1151,10 @@ final class TVPlaybackCoordinator {
         if let builtIn {
             if builtIn.audioTracks.count > 1 {
                 menus.append(TVMenu(title: "Audio", symbol: "speaker.wave.2.fill", items: builtIn.audioTracks.map { track in
-                    TVMenuItem(title: track.name, isOn: builtIn.currentAudioID == track.id) { [weak self] in
+                    TVMenuItem(title: track.name, isOn: builtIn.currentAudioID == track.id, action: { [weak self] in
                         self?.builtIn?.selectAudio(id: track.id)
                         self?.rebuildMenus()
-                    }
+                    }, id: "audio:\(track.id)")
                 }))
             }
             menus.append(TVMenu(title: "Speed", symbol: "gauge.with.dots.needle.67percent", items: [Float(0.5), 0.75, 1, 1.25, 1.5, 2].map { rate in
@@ -1174,9 +1175,13 @@ final class TVPlaybackCoordinator {
         }
         builtInChrome.menus = menus
         controller?.transportBarCustomMenuItems = menus.map(\.uiElement)
-        // The built-in player learns its tracks after loading: refresh the menus once they're known.
-        if let builtIn, builtIn.embeddedSubtitles.isEmpty || builtIn.audioTracks.isEmpty, !menusRefreshScheduled {
+        // The built-in player learns its tracks after loading: refresh the menus once they're known. A few times
+        // only: a file with no subtitles of its own never gets any, and rebuilding every 3 s for the whole film
+        // disturbed the panel while it was open.
+        if let builtIn, builtIn.embeddedSubtitles.isEmpty || builtIn.audioTracks.isEmpty, !menusRefreshScheduled,
+           menusRefreshes < 5 {
             menusRefreshScheduled = true
+            menusRefreshes += 1
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(3))
                 self?.menusRefreshScheduled = false
@@ -1186,6 +1191,8 @@ final class TVPlaybackCoordinator {
     }
 
     private var menusRefreshScheduled = false
+    /// Track refreshes so far for the built-in player on screen (back to 0 when one takes over).
+    private var menusRefreshes = 0
 
     /// Every subtitle on offer: put.io's (or the server's), the file's own (built-in player), OpenSubtitles' results,
     /// and captions in the video stream (Apple's player).
@@ -1270,14 +1277,15 @@ final class TVPlaybackCoordinator {
 
     /// "Size: Large" — selecting it steps to the next value; the change shows at once and is saved for next time.
     private func styleItem(_ label: String, _ value: String, image: String, _ change: @escaping (inout SubtitleStyle) -> Void) -> TVMenuItem {
-        TVMenuItem(title: "\(label): \(value)", symbol: image) { [weak self] in
+        // Known by its label, not "Size: Large": stepping to the next value keeps focus on the row.
+        TVMenuItem(title: "\(label): \(value)", symbol: image, action: { [weak self] in
             guard let self else { return }
             var style = line.style
             change(&style)
             line.style = style
             app.updateSubtitleStyle(style)
             rebuildMenus()
-        }
+        }, id: "style:\(label)")
     }
 
     /// The stream's own name for it ("English CC"), or "Closed Captions" when it doesn't say its language.
