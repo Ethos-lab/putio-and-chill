@@ -8,13 +8,14 @@ import Testing
     // MARK: Chapter names
 
     @Test(arguments: ["Intro", "Opening", "Opening Credits", "OP", "intro", "OPENING TITLES", "Title Sequence",
-                      "Main Titles", "Cold Open / Intro", "OP: Theme"])
+                      "Main Titles", "OP: Theme", "Opening Theme", "Opening Titles", "Opening Sequence"])
     func introNames(_ name: String) {
         #expect(Intro.isIntroName(name), "\(name)")
     }
 
     @Test(arguments: ["Recap", "Previously on", "Ending", "Outro", "Preview", "Credits", "End Credits", "Intro + Recap",
-                      "Previously On / Opening", "Introduction", "Chapter 1", "Opera", "Next Episode Preview", ""])
+                      "Previously On / Opening", "Introduction", "Chapter 1", "Opera", "Next Episode Preview", "",
+                      "Cold Open / Intro", "Opening Scene", "Teaser", "Cold Open", "Opening Act"])
     func notIntroNames(_ name: String) {
         #expect(!Intro.isIntroName(name), "\(name)")
     }

@@ -73,10 +73,13 @@ public enum Intro {
         return nil
     }
 
-    private static let introPhrases = ["intro", "opening", "opening credits", "opening titles", "title sequence",
-                                       "main titles", "op"]
-    /// A name that says any of these is something else (a recap, the end credits, a preview of the next episode).
-    private static let otherWords = ["recap", "recaps", "previously", "ending", "outro", "preview", "previews"]
+    /// "Opening" alone is the whole name only (`isIntroName`); otherwise it takes one of these after it.
+    private static let introPhrases = ["intro", "opening credits", "opening titles", "opening theme", "opening sequence",
+                                       "title sequence", "main titles", "op"]
+    /// A name that says any of these is something else (a recap, the end credits, a preview of the next episode, a
+    /// cold open, a scene, a teaser).
+    private static let otherWords = ["recap", "recaps", "previously", "ending", "outro", "preview", "previews",
+                                     "cold", "scene", "scenes", "teaser", "teasers"]
 
     private static func fold(_ text: String) -> String {
         let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
@@ -84,12 +87,15 @@ public enum Intro {
         return " " + words.joined(separator: " ") + " "
     }
 
-    /// An intro name, as the whole name or as whole words ("Intro", "OP", "Cold Open / Intro"), never one that also
-    /// says recap, previously, credits (other than "opening credits"), ending, outro or preview.
+    /// An intro name, as the whole name or as whole words ("Intro", "OP", "Opening Credits", "Opening Theme"),
+    /// "Opening" only alone or followed by credits, titles, theme or sequence; never one that also says recap,
+    /// previously, credits (other than "opening credits"), ending, outro, preview, cold, scene or teaser ("Cold Open /
+    /// Intro", "Opening Scene" are story).
     static func isIntroName(_ name: String) -> Bool {
         let text = fold(name)
         if otherWords.contains(where: { text.contains(" \($0) ") }) { return false }
         if text.contains(" credits "), !text.contains(" opening credits ") { return false }
+        if text == " opening " { return true }
         return introPhrases.contains { text.contains(" \($0) ") }
     }
 }

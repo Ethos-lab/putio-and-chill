@@ -30,6 +30,11 @@ import Testing
         #expect(try await client(stub).introRange(showTMDBID: 1, season: 1, episode: 1, durationMs: nil) == 0...45)
     }
 
+    @Test func millisecondsWithAFraction() async throws {
+        let stub = StubTransport(json: #"{"intro":[{"start_ms":12345.0,"end_ms":72500.5}]}"#)
+        #expect(try await client(stub).introRange(showTMDBID: 1, season: 1, episode: 1, durationMs: nil) == 12.345...72.5005)
+    }
+
     @Test func theFirstEntryWithAnEndIsTaken() async throws {
         let stub = StubTransport(json: #"""
         {"intro":[{"start_ms":5000,"end_ms":null},{"start_ms":8000,"end_ms":68000},{"start_ms":9000,"end_ms":70000}]}

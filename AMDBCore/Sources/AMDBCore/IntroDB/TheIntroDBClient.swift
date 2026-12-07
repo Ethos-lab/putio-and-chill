@@ -37,8 +37,8 @@ public struct TheIntroDBClient: Sendable {
         }
         for segment in body.intro ?? [] {
             guard let endMs = segment.end_ms else { continue }
-            let start = Double(segment.start_ms ?? 0) / 1000
-            let end = Double(endMs) / 1000
+            let start = (segment.start_ms ?? 0) / 1000
+            let end = endMs / 1000
             if end > start { return start...end }
         }
         return nil
@@ -46,8 +46,9 @@ public struct TheIntroDBClient: Sendable {
 
     struct Response: Decodable {
         struct Segment: Decodable {
-            let start_ms: Int?
-            let end_ms: Int?
+            /// Milliseconds; a number with a fraction too (`12345.0`).
+            let start_ms: Double?
+            let end_ms: Double?
         }
         let intro: [Segment]?
     }
