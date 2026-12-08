@@ -1,0 +1,13 @@
+Build 60
+
+Player
+• When you pause, the controls now fade after a few seconds, the same as while playing, so you can look at the still picture. Tap the video to show or hide them. On a Mac, move the pointer to bring them back.
+• Apple TV: the bar on a paused video fades too. Press any button to bring it back.
+
+Mac
+• The Mac app is up to date again. It had stopped getting new builds after build 21, so it now has everything since then, including Skip Intro and Go to Time.
+
+Please try
+• Pause a video on iPhone or iPad, wait a few seconds, then tap the video to bring the controls back and tap again to hide them.
+• On Apple TV, pause an MKV video and wait.
+• On a Mac, update from TestFlight and play something.

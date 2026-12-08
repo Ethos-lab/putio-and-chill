@@ -30,12 +30,22 @@ final class PlayerUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
 
-        // Play/pause toggles and the controls stay up while paused.
+        // Play/pause toggles. Paused, the controls fade after a few seconds (as YouTube's do), leaving the still
+        // picture; a tap brings them back (still paused), and a tap beside them hides them again.
         if app.buttons["Pause"].exists { app.buttons["Pause"].tap() }
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
         sleep(5)
-        XCTAssertTrue(app.buttons["Play"].isHittable, "controls stay visible while paused")
+        XCTAssertFalse(app.buttons["Play"].exists, "the controls fade while paused")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 3), "a tap brings them back, still paused")
+        sleep(1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.3)).tap()
+        sleep(1)
+        XCTAssertFalse(app.buttons["Play"].exists, "a tap beside them hides them")
+        sleep(1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
 
+        XCTAssertTrue(close.waitForExistence(timeout: 3))
         close.tap()
         XCTAssertTrue(app.buttons["Home"].waitForExistence(timeout: 10))
         sleep(2)
