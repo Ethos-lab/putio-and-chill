@@ -24,6 +24,8 @@ final class TVBuiltInChrome {
     @ObservationIgnored var onClose: () -> Void = {}
     @ObservationIgnored var onSkipIntro: () -> Void = {}
     @ObservationIgnored var onFocusChange: () -> Void = {}
+    /// Playing or pausing from anywhere (Siri, Control Center too) shows the bar for a few seconds.
+    @ObservationIgnored var onPlayingChanged: () -> Void = {}
 }
 
 /// Holds whichever player is on screen: Apple's (AVPlayerViewController) or the built-in one, switching when the
@@ -210,6 +212,7 @@ final class TVBuiltInPlayerController: UIViewController {
             self?.setNeedsFocusUpdate()
             self?.updateFocusIfNeeded()
         }
+        chrome.onPlayingChanged = { [weak self] in self?.showBar() }
         showBar()
     }
 
@@ -345,13 +348,15 @@ final class TVBuiltInPlayerController: UIViewController {
 
     private func clamp(_ seconds: Double) -> Double { min(max(0, seconds), max(0, engine.duration - 1)) }
 
-    /// Shows the transport bar; it hides again after a few seconds of playing.
+    /// Shows the transport bar; it fades again after a few seconds, paused or playing (as YouTube's does), except at
+    /// the end of the video or after an error.
     private func showBar() {
         chrome.barVisible = true
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
-            guard let self, !Task.isCancelled, engine.isPlaying, chrome.scrubTarget == nil, !chrome.panelOpen else { return }
+            guard let self, !Task.isCancelled, chrome.scrubTarget == nil, !chrome.panelOpen, !engine.status.isFailed,
+                  engine.isPlaying || engine.duration <= 0 || engine.position < engine.duration - 1 else { return }
             withAnimation(.easeOut(duration: 0.3)) { chrome.barVisible = false }
         }
     }
@@ -363,7 +368,7 @@ struct TVBuiltInOverlay: View {
     let chrome: TVBuiltInChrome
     let line: TVSubtitleLine
 
-    private var barShowing: Bool { chrome.barVisible || !engine.isPlaying || chrome.scrubTarget != nil }
+    private var barShowing: Bool { chrome.barVisible || chrome.scrubTarget != nil }
 
     var body: some View {
         GeometryReader { proxy in
@@ -388,6 +393,7 @@ struct TVBuiltInOverlay: View {
             .animation(.easeInOut(duration: 0.25), value: chrome.panelOpen)
         }
         .ignoresSafeArea()
+        .onChange(of: engine.isPlaying) { _, _ in chrome.onPlayingChanged() }
         // Menu while the panel or a button here has focus: close the panel first, else the player.
         .onExitCommand {
             if chrome.panelOpen { chrome.panelOpen = false } else { chrome.onClose() }

@@ -74,7 +74,8 @@ final class PlayerChrome {
 }
 
 /// The app's player controls, drawn over the video: top bar, center transport, scrubber, and option buttons.
-/// Tap toggles them (they hide while playing), double-tap a side skips 10 s, pinch fills or fits the screen.
+/// Tap toggles them, and they fade after a few seconds, paused or playing (as YouTube's do); moving the pointer
+/// shows them. Double-tap a side skips 10 s, pinch fills or fits the screen.
 struct PlayerControlsView: View {
     let engine: PlayerEngine
     let chrome: PlayerChrome
@@ -96,7 +97,7 @@ struct PlayerControlsView: View {
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     private var regular: Bool { sizeClass != .compact }
-    private var visible: Bool { chrome.controlsVisible || !engine.isPlaying || scrubbing != nil || halfFolded }
+    private var visible: Bool { chrome.controlsVisible || scrubbing != nil || halfFolded }
 
     var body: some View {
         GeometryReader { proxy in
@@ -139,7 +140,8 @@ struct PlayerControlsView: View {
             if goToTimeInvalid { Text("Type a time like 1:05:30, or 45 for 45 minutes.") }
         }
         .task(id: hideToken) { await autoHide() }
-        .onChange(of: engine.isPlaying) { _, playing in if playing { poke() } }
+        // Playing or pausing (from here, Control Center or the sleep timer) shows them for a few seconds.
+        .onChange(of: engine.isPlaying) { _, _ in poke() }
         .onChange(of: showOptions) { _, open in if !open { poke() } }
     }
 
@@ -458,6 +460,8 @@ struct PlayerControlsView: View {
                 if value.magnification > 1.1, !chrome.fillsScreen { toggleFill() }
                 if value.magnification < 0.9, chrome.fillsScreen { toggleFill() }
             })
+            // A mouse or trackpad (Mac, iPad): moving the pointer over the video shows the controls.
+            .onContinuousHover { phase in if case .active = phase { poke() } }
             .accessibilityHidden(true)
     }
 
@@ -528,11 +532,15 @@ struct PlayerControlsView: View {
         hideToken += 1
     }
 
+    /// They stay up while something is open, at the end of the video, after an error, and with VoiceOver on.
     private func autoHide() async {
-        try? await Task.sleep(for: .seconds(4))
-        guard !Task.isCancelled, engine.isPlaying, scrubbing == nil, !showOptions, !goToTimeShown, !halfFolded else { return }
+        try? await Task.sleep(for: .seconds(3))
+        guard !Task.isCancelled, scrubbing == nil, !showOptions, !goToTimeShown, !halfFolded, !atEnd,
+              !engine.status.isFailed, !UIAccessibility.isVoiceOverRunning else { return }
         withAnimation(.easeInOut(duration: 0.3)) { chrome.controlsVisible = false }
     }
+
+    private var atEnd: Bool { !engine.isPlaying && engine.duration > 0 && engine.position >= engine.duration - 1 }
 
     // MARK: Pieces
 

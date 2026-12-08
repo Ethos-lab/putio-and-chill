@@ -97,18 +97,43 @@ final class TVBuiltInPlayerUITests: XCTestCase {
         sleep(2)
         let paused = clock(app)
         sleep(3)
+        remote.press(.up) // the bar (it fades while paused too), to read the clock
+        sleep(1)
         XCTAssertEqual(clock(app), paused, "Play/Pause paused the video")
         attach("tv-builtin-playpause-paused")
         remote.press(.playPause)
         sleep(3)
-        remote.press(.up) // the bar, to read the clock while it plays
+        remote.press(.up)
         sleep(1)
         XCTAssertNotEqual(clock(app), paused, "Play/Pause played it again")
         remote.press(.playPause)
         sleep(2)
         let pausedAgain = clock(app)
         sleep(3)
+        remote.press(.up)
+        sleep(1)
         XCTAssertEqual(clock(app), pausedAgain, "and paused it a second time")
+    }
+
+    /// Paused, the bar fades after a few seconds (as YouTube's does), leaving the still picture; up brings it back,
+    /// still paused.
+    func testPausedBarFades() throws {
+        try requireServer("h264_dts.mkv")
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoScreen", "player-url", "-demoPlayURL", "\(base)/h264_dts.mkv", "-demoCodecs", "h264,dts"]
+        app.launch()
+        sleep(14)
+        let remote = XCUIRemote.shared
+        remote.press(.playPause)
+        sleep(1)
+        let paused = clock(app)
+        XCTAssertNotNil(paused, "pausing shows the bar")
+        sleep(7)
+        XCTAssertNil(clock(app), "the bar fades while paused")
+        attach("tv-builtin-paused-bar-faded")
+        remote.press(.up)
+        sleep(1)
+        XCTAssertEqual(clock(app), paused, "up brings the bar back, still paused")
     }
 
     /// A file with no subtitles of its own: the Subtitles list holds still while you're in it. Focus on a row stays
@@ -143,7 +168,8 @@ final class TVBuiltInPlayerUITests: XCTestCase {
 
     /// The elapsed time on the player's bar ("0:14").
     private func clock(_ app: XCUIApplication) -> String? {
-        app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[0-9]+:[0-9]{2}(:[0-9]{2})?$'")).firstMatch.label
+        let clock = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[0-9]+:[0-9]{2}(:[0-9]{2})?$'")).firstMatch
+        return clock.exists ? clock.label : nil
     }
 
     private func requireServer(_ file: String) throws {

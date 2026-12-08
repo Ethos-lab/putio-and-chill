@@ -29,8 +29,7 @@ final class BuiltInPlayerUITests: XCTestCase {
         app.buttons["Skip forward 10 seconds"].tap()
         app.buttons["Skip forward 10 seconds"].tap()
         sleep(2)
-        showControls(app)
-        if app.buttons["Pause"].exists { app.buttons["Pause"].tap() }
+        tapControl(app, "Pause")
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
         let after = position(app)
         XCTAssertGreaterThanOrEqual(after, before + 15, "skipped ahead (\(before) → \(after))")
@@ -47,7 +46,7 @@ final class BuiltInPlayerUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(scrubbed, 42, "scrubbed to about 48 s (at \(scrubbed))")
         shot("builtin-xvid-scrubbed")
         // Playing again carries on from the scrubbed point.
-        app.buttons["Play"].tap()
+        tapControl(app, "Play")
         sleep(3)
         showControls(app)
         XCTAssertGreaterThanOrEqual(position(app), scrubbed, "plays on from where it was scrubbed to")
@@ -67,7 +66,8 @@ final class BuiltInPlayerUITests: XCTestCase {
         let header = app.staticTexts["In the File"]
         XCTAssertTrue(header.waitForExistence(timeout: 15), "the file's own subtitle track is offered")
         shot("builtin-mkv-subtitle-menu")
-        let english = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'English'")).firstMatch
+        // The file's own track ("English", "In the File"), not put.io's copy of it ("English (from the file)").
+        let english = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'English' AND NOT (label CONTAINS 'from the file')")).firstMatch
         XCTAssertTrue(english.waitForExistence(timeout: 5))
         english.tap()
         let line = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Embedded subtitle line'")).firstMatch
@@ -101,18 +101,27 @@ final class BuiltInPlayerUITests: XCTestCase {
         if !ok { throw XCTSkip("test video server not running at \(base)") }
     }
 
+    /// Taps a control, bringing the controls back first if they've faded (after 3 s, paused or playing).
+    private func tapControl(_ app: XCUIApplication, _ label: String) {
+        let button = app.buttons[label]
+        if !button.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
+            _ = button.waitForExistence(timeout: 3)
+        }
+        button.tap()
+    }
+
     private func showControls(_ app: XCUIApplication) {
         if !app.buttons["Close"].isHittable { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap() }
         _ = app.buttons["Close"].waitForExistence(timeout: 3)
     }
 
-    /// Seconds from the "0:12 / −0:48" time label.
+    /// Seconds from the "0:12 / −0:48" time (the Go to Time button's value).
     private func position(_ app: XCUIApplication) -> Int {
-        let element = app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' / '")).firstMatch
+        let element = app.buttons["Go to Time"]
         // The controls may have just hidden themselves: bring them back.
         if !element.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap() }
-        guard element.waitForExistence(timeout: 3) else { return -1 }
-        let label = element.label
+        guard element.waitForExistence(timeout: 3), let label = element.value as? String else { return -1 }
         let clock = label.components(separatedBy: " / ").first ?? ""
         return clock.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
     }
