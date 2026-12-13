@@ -76,6 +76,7 @@ final class DownloadHousekeeping {
         let result = await app.downloads.tidyFinished(isMissing: { !fileExists($0) }, bytes: bytes, lastPlayed: played)
         for id in result.removed { app.removeOfflineSubtitles(fileID: id) }
         for record in result.dropped {
+            app.removeOfflineSubtitles(fileID: record.fileID)
             if case let .done(stored) = record.state { Self.deleteStored(stored) }
         }
     }

@@ -97,7 +97,7 @@ public enum SubtitleMenu {
         SubtitleOption(source: .track(key: track.key),
                        language: language(track.languageCode) ?? language(track.language),
                        title: track.name ?? track.language ?? "Subtitle",
-                       origin: track.source == "mkv" ? inTheFile : sourceName)
+                       origin: track.source == "mkv" ? inTheFile : track.source == OfflineSubtitlePlan.savedSource ? openSubtitles : sourceName)
     }
 
     public static func option(result: SubtitleResult) -> SubtitleOption {

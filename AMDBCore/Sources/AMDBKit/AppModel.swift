@@ -878,22 +878,58 @@ public final class AppModel {
                               hasher: hasher)
     }
 
-    /// Saves put.io's subtitles for a file on the device (offline copies play them without a connection).
-    public func cachePutioSubtitles(fileID: Int64) async {
-        guard SourceID.isPutio(fileID), let putio, let tracks = try? await putio.subtitles(fileID: fileID) else { return }
-        subtitleCache.writePutioList(tracks, fileID: fileID)
-        for track in tracks where subtitleCache.readPutio(fileID: fileID, key: track.key) == nil {
-            if let text = try? await putio.subtitleText(fileID: fileID, key: track.key) {
-                subtitleCache.writePutio(text, fileID: fileID, key: track.key)
+    /// The subtitles a download starts with: the active profile's languages (else the device's) and what finds the file.
+    public func offlineSubtitleState(fileName: String?, fileSize: Int64?) -> OfflineSubtitleState {
+        OfflineSubtitleState(languages: OfflineSubtitleState.languages(profile: settings.subtitleLanguages),
+                             fileName: fileName, fileSize: fileSize)
+    }
+
+    private static let quotaDayKey = "openSubtitlesQuotaReachedAt"
+    @ObservationIgnored private var savingSubtitles: Set<Int64> = []
+
+    /// A finished download's subtitles, saved next to it (`OfflineSubtitleSaver`): put.io's track in each of the
+    /// languages it was started with, else the best OpenSubtitles match. `retry` is the launch pass, which looks
+    /// again only when something is missing, and at most once a day per download; the first run (`retry` false) is
+    /// when the download finishes. OpenSubtitles isn't asked on a day it said the daily downloads are used up.
+    public func saveOfflineSubtitles(fileID: Int64, retry: Bool = false, now: Date = Date()) async {
+        guard !savingSubtitles.contains(fileID), let record = downloads.record(fileID: fileID),
+              case .done = record.state, let state = record.subtitles, SourceID.isPutio(fileID) else { return }
+        if retry {
+            guard !OfflineSubtitleSaver.missing(state.languages, fileID: fileID, cache: subtitleCache).isEmpty,
+                  OfflineSubtitlePlan.mayRetry(triedAt: state.triedAt, now: now) else { return }
+        }
+        savingSubtitles.insert(fileID)
+        defer { savingSubtitles.remove(fileID) }
+        let quotaAt = userDefaults.object(forKey: Self.quotaDayKey) as? Date
+        let hasher: (@Sendable () async -> String?)? = putio.flatMap { putio in
+            guard let size = state.fileSize else { return nil }
+            return {
+                guard let url = try? await putio.originalURL(fileID: fileID) else { return nil }
+                return try? await OpenSubtitlesHash.compute(url: url, size: size, transport: URLSessionTransport())
             }
         }
-        // A downloaded video comes with its subtitle switched on: the preferred language from Settings when put.io
-        // has it, else put.io's first subtitle. A pick the user already made for this file (including Off) stays.
-        guard await store.snapshot.subtitleChoices[fileID] == nil else { return }
-        let saved = tracks.filter { subtitleCache.readPutio(fileID: fileID, key: $0.key) != nil }
-        guard let pick = SubtitleFinder.bestTrack(saved, for: settings.subtitleLanguages) ?? saved.first else { return }
-        let choice = SubtitleFinder.choice(for: pick)
-        await store.update { $0.subtitleChoices[fileID] = choice }
+        let source = putio.map { putio in
+            PutioSubtitleSource(list: { try await putio.subtitles(fileID: fileID) },
+                                text: { try await putio.subtitleText(fileID: fileID, key: $0) })
+        }
+        let saver = OfflineSubtitleSaver(putio: source, service: subtitleService,
+                                         session: { [weak self] in await self?.openSubtitlesSession() }, hasher: hasher,
+                                         cache: subtitleCache, store: store)
+        let context = SubtitleContext(fileID: fileID, fileName: state.fileName ?? record.title, title: record.title,
+                                      tmdbID: record.tmdbID, kind: record.kind, season: record.season, episode: record.episode)
+        let defaults = userDefaults
+        let outcome = await saver.save(context, languages: state.languages,
+                                       askOpenSubtitles: OfflineSubtitlePlan.mayAskOpenSubtitles(quotaReachedAt: quotaAt, now: now),
+                                       onQuotaReached: { defaults.set(now, forKey: Self.quotaDayKey) })
+        // Nothing is missing any more: nothing more to try. Otherwise today counts as this download's try.
+        await downloads.update(fileID: fileID) { $0.subtitles?.triedAt = outcome.missing.isEmpty ? nil : now }
+    }
+
+    /// At launch: finished downloads still missing subtitle languages get another try (once a day each).
+    public func retryOfflineSubtitles(now: Date = Date()) async {
+        for record in downloads.finished where record.subtitles != nil {
+            await saveOfflineSubtitles(fileID: record.fileID, retry: true, now: now)
+        }
     }
 
     /// Deletes the put.io subtitles saved for a file's offline copy (the copy was deleted outside the app).

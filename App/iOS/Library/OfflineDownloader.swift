@@ -113,6 +113,8 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
                     await self.originals.restore()
                     await self.housekeeping.tidy(live: { self.live }, size: { self.size(fileID: $0) })
                     await self.startQueue()
+                    // Languages still missing from finished downloads (once a day each).
+                    await self.app.retryOfflineSubtitles()
                 }
             }
         }
@@ -200,13 +202,12 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
         let match = entry.match
         await app.downloads.upsert(DownloadRecord(
             fileID: entry.id, title: entry.displayTitle, posterPath: match?.posterPath, tmdbID: match?.tmdbID,
-            kind: match?.mediaType, season: match?.season, episode: match?.episode, state: .queued))
+            kind: match?.mediaType, season: match?.season, episode: match?.episode, state: .queued,
+            // The subtitles to save when it finishes: the profile that started it (`OfflineSubtitlePlan`).
+            subtitles: app.offlineSubtitleState(fileName: entry.file.name, fileSize: entry.file.size)))
         fresh.insert(entry.id)
         attempts[entry.id] = Attempt(entry: entry)
-        // Subtitles aren't muxed into the copy; put.io's subtitle files are saved next to it so the app's own
-        // subtitles menu works offline too.
         let fileID = entry.id
-        Task { await app.cachePutioSubtitles(fileID: fileID) }
         app.downloads.changeQueue { queue in
             queue.remove(fileID: fileID)
             queue.remove(key)
@@ -554,6 +555,9 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
                 $0.partialPath = nil
             }
             landing.remove(stored)
+            // Subtitles aren't muxed into the copy: the profile's languages are saved next to it so the app's own
+            // subtitles menu works offline too.
+            await app.saveOfflineSubtitles(fileID: fileID)
         }
         pump()
     }
@@ -721,6 +725,7 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     /// Deletes the offline copy (the put.io file is untouched).
     func remove(fileID: Int64) async {
         if let url = localURL(fileID: fileID) { try? FileManager.default.removeItem(at: url) }
+        app.removeOfflineSubtitles(fileID: fileID)
         await app.downloads.remove(fileID: fileID)
     }
 

@@ -172,11 +172,16 @@ public struct DownloadRecord: Codable, Sendable, Hashable, Identifiable {
     /// Where an unfinished stream download is being written (relative like `done`'s), so what it wrote can be deleted
     /// when it fails or is cancelled, even after the app was closed.
     public var partialPath: String?
+    /// The subtitles this download should come with (`OfflineSubtitlePlan`); nil: none are saved for it (Guest, or a
+    /// download from an earlier build).
+    public var subtitles: OfflineSubtitleState?
 
     public init(fileID: Int64, title: String, posterPath: String?, tmdbID: Int?, kind: MediaKind?,
-                season: Int?, episode: Int?, state: DownloadState, partialPath: String? = nil) {
+                season: Int?, episode: Int?, state: DownloadState, partialPath: String? = nil,
+                subtitles: OfflineSubtitleState? = nil) {
         self.fileID = fileID; self.title = title; self.posterPath = posterPath; self.tmdbID = tmdbID
         self.kind = kind; self.season = season; self.episode = episode; self.state = state; self.partialPath = partialPath
+        self.subtitles = subtitles
     }
 
     /// The title this is a copy of: one download per title.

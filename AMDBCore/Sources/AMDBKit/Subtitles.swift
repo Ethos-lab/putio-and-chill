@@ -176,6 +176,16 @@ public final class SubtitleFileCache: @unchecked Sendable {
         write(text, name: "putio-\(fileID)-list.json")
     }
 
+    /// OpenSubtitles subtitles saved with a download (listed next to put.io's tracks).
+    public func readSavedExtras(fileID: Int64) -> [PutioSubtitle] {
+        read(name: "putio-\(fileID)-saved.json").flatMap { try? JSONDecoder().decode([PutioSubtitle].self, from: Data($0.utf8)) } ?? []
+    }
+
+    public func writeSavedExtras(_ tracks: [PutioSubtitle], fileID: Int64) {
+        guard let data = try? JSONEncoder().encode(tracks), let text = String(data: data, encoding: .utf8) else { return }
+        write(text, name: "putio-\(fileID)-saved.json")
+    }
+
     /// Deletes every put.io subtitle saved for a file (its offline copy is gone).
     public func removePutio(fileID: Int64) {
         let prefix = "putio-\(fileID)-"
@@ -343,11 +353,13 @@ public final class SubtitleFinder {
 
     private func loadPutioTracks() async {
         guard let putio else { return }
+        let saved = cache.readSavedExtras(fileID: context.fileID)
         if let tracks = try? await putio.list() {
-            putioTracks = tracks
+            putioTracks = tracks + saved.filter { extra in !tracks.contains { $0.key == extra.key } }
             cache.writePutioList(tracks, fileID: context.fileID)
         } else {
-            putioTracks = cache.readPutioList(fileID: context.fileID) ?? []
+            // Offline: what's saved on the device (put.io's tracks that were saved, and OpenSubtitles').
+            putioTracks = (cache.readPutioList(fileID: context.fileID) ?? []).filter { cache.readPutio(fileID: context.fileID, key: $0.key) != nil } + saved
         }
     }
 

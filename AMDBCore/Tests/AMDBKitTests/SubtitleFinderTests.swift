@@ -133,7 +133,8 @@ private final class FakeSubtitles: SubtitleService, @unchecked Sendable {
         let offline = SubtitleFinder(context: Self.episode, service: nil, putio: Self.putioSource(failing: true),
                                      store: LocalStore(fileURL: nil), cache: cache, language: "en", preferredLanguages: ["en"])
         await offline.restore()
-        #expect(offline.putioTracks.count == 3)
+        // Offline it lists what's saved on the device: only the track that was loaded has its text here.
+        #expect(offline.putioTracks.count == 1)
         #expect(offline.text(at: 2) == "put.io mkv-en")
     }
 

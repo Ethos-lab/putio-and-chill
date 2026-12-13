@@ -194,8 +194,9 @@ public struct PutioClient: Sendable {
         return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
     }
 
-    /// The HLS stream. With `subtitles`, put.io muxes every subtitle track into it (used for offline copies);
-    /// streaming leaves them out because the app draws subtitles itself. Leaving out `subtitle_key` isn't enough: put.io
+    /// The HLS stream. With `subtitles`, put.io muxes every subtitle track into it (for callers that play it
+    /// themselves); streaming and offline copies leave them out because the app draws subtitles itself (offline
+    /// copies save the profile's languages next to the download: `OfflineSubtitlePlan`). Leaving out `subtitle_key` isn't enough: put.io
     /// still adds the account's subtitle languages (one marked default), and only `max_subtitle_count=0` drops them.
     public func hlsURL(fileID: Int64, subtitles: Bool) -> URL {
         let subtitleParam = subtitles ? "subtitle_key=all&" : "max_subtitle_count=0&"
