@@ -2,7 +2,7 @@ import AMDBCore
 import Foundation
 
 /// What a download should come with, kept on its record when it starts: the languages of the profile that started it
-/// (else the device's), when its missing ones were last tried, and what OpenSubtitles needs to find the file.
+/// (none: Off), when its missing ones were last tried, and what OpenSubtitles needs to find the file.
 public struct OfflineSubtitleState: Codable, Sendable, Hashable {
     public var languages: [String]
     /// The last time the missing languages were looked for (at most once a day per download).
@@ -27,7 +27,7 @@ public struct OfflineSubtitleState: Codable, Sendable, Hashable {
         self.tries = tries
     }
 
-    /// How many days each language was looked for (`OfflineSubtitlePlan.maxTries`).
+    /// How many days each language was looked for with an answer from OpenSubtitles (`OfflineSubtitlePlan.maxTries`).
     public var tries: [String: Int] = [:]
 
     /// The profile's subtitle languages. An empty list is Off: nothing is saved (Guest has the device language as an

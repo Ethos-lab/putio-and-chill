@@ -878,7 +878,7 @@ public final class AppModel {
                               hasher: hasher)
     }
 
-    /// The subtitles a download starts with: the active profile's languages (else the device's) and what finds the file.
+    /// The subtitles a download starts with: the active profile's languages (none: Off) and what finds the file.
     public func offlineSubtitleState(fileName: String?, fileSize: Int64?) -> OfflineSubtitleState {
         OfflineSubtitleState(languages: OfflineSubtitleState.languages(profile: settings.subtitleLanguages),
                              fileName: fileName, fileSize: fileSize)
@@ -903,12 +903,8 @@ public final class AppModel {
         if retry { guard OfflineSubtitlePlan.mayRetry(triedAt: state.triedAt, now: now) else { return } }
         savingSubtitles.insert(fileID)
         defer { savingSubtitles.remove(fileID) }
-        // Today counts as a try before the run starts: a run cut short (the app closed) isn't repeated at every launch.
-        let asking = OfflineSubtitlePlan.mayAskOpenSubtitles(quotaReachedAt: userDefaults.object(forKey: Self.quotaDayKey) as? Date, now: now)
-        await downloads.update(fileID: fileID) {
-            $0.subtitles?.triedAt = now
-            if asking { for language in wanted { $0.subtitles?.tries[OfflineSubtitlePlan.key(language), default: 0] += 1 } }
-        }
+        // Today is this download's day before the run starts: a run cut short (the app closed) isn't repeated at every launch.
+        await downloads.update(fileID: fileID) { $0.subtitles?.triedAt = now }
         let hasher: (@Sendable () async -> String?)? = putio.flatMap { putio in
             guard let size = state.fileSize else { return nil }
             return {
@@ -939,8 +935,13 @@ public final class AppModel {
             subtitleCache.removePutio(fileID: fileID)
             return
         }
-        // Nothing is missing any more: nothing more to try.
-        if outcome.missing.isEmpty { await downloads.update(fileID: fileID) { $0.subtitles?.triedAt = nil } }
+        // A try counts for a language only when OpenSubtitles answered its search; nothing missing: nothing more to try.
+        await downloads.update(fileID: fileID) {
+            for language in outcome.answered where outcome.missing.contains(where: { OfflineSubtitlePlan.key($0) == language }) {
+                $0.subtitles?.tries[language, default: 0] += 1
+            }
+            if outcome.missing.isEmpty { $0.subtitles?.triedAt = nil }
+        }
     }
 
     /// At launch: finished downloads still missing subtitle languages get another try (once a day each).

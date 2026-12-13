@@ -12,6 +12,9 @@ public struct OfflineSubtitleSaver {
         public var missing: [String]
         /// OpenSubtitles said today's downloads are used up (during this run).
         public var quotaReached: Bool
+        /// Languages (`OfflineSubtitlePlan.key`) OpenSubtitles answered a search for, found or really not found. Only
+        /// these count as a try: not a run without service or login, offline, a failed request, or a skipped one.
+        public var answered: [String]
     }
 
     let putio: PutioSubtitleSource?
@@ -61,6 +64,7 @@ public struct OfflineSubtitleSaver {
             }
         }
         var quota = false
+        var answered: [String] = []
         // Whatever is still missing: put.io has nothing, or its track came back empty.
         let toFind = Self.missing(wanted, fileID: fileID, cache: cache)
         if let service, !toFind.isEmpty, isWanted() {
@@ -70,7 +74,9 @@ public struct OfflineSubtitleSaver {
                 for language in toFind {
                     guard mayAskOpenSubtitles(), isWanted() else { break }
                     if !hashed { hash = await hasher?(); hashed = true }
-                    guard let found = await Self.find(language, context: context, hash: hash, service: service) else { continue }
+                    guard let search = await Self.find(language, context: context, hash: hash, service: service) else { continue }
+                    answered.append(OfflineSubtitlePlan.key(language))
+                    guard let found = search else { continue }
                     do {
                         guard mayAskOpenSubtitles() else { break }
                         guard let text = try await text(of: found, service: service), isWanted() else { continue }
@@ -89,23 +95,30 @@ public struct OfflineSubtitleSaver {
             }
         }
         if isWanted() { await turnOnDefault(fileID: fileID, wanted: wanted) }
-        return Outcome(missing: Self.missing(wanted, fileID: fileID, cache: cache), quotaReached: quota)
+        return Outcome(missing: Self.missing(wanted, fileID: fileID, cache: cache), quotaReached: quota,
+                       answered: answered)
     }
 
-    private static func find(_ language: String, context: SubtitleContext, hash: String?, service: any SubtitleService) async -> SubtitleResult? {
+    /// nil: OpenSubtitles couldn't be reached. Otherwise its answer: the best result, or `.some(nil)` for none.
+    private static func find(_ language: String, context: SubtitleContext, hash: String?,
+                             service: any SubtitleService) async -> SubtitleResult?? {
         let code = SubtitleFinder.openSubtitlesCode(language)
         let parsed = ReleaseNameParser.parse(context.fileName)
         let season = context.season ?? parsed.season
         let episode = context.episode ?? parsed.episode
         let byID = SubtitleSearch(tmdbID: context.tmdbID, kind: context.kind ?? (season != nil ? .tv : .movie), season: season,
                                   episode: episode, query: nil, languages: [code], movieHash: hash)
-        var found = context.tmdbID == nil ? [] : ((try? await service.search(byID)) ?? [])
-        if found.isEmpty {
-            let query = parsed.title.isEmpty ? context.title : parsed.title
-            found = (try? await service.search(SubtitleSearch(tmdbID: nil, kind: nil, season: season, episode: episode, query: query,
-                                                              languages: [code], movieHash: hash))) ?? []
+        do {
+            var found = context.tmdbID == nil ? [] : try await service.search(byID)
+            if found.isEmpty {
+                let query = parsed.title.isEmpty ? context.title : parsed.title
+                found = try await service.search(SubtitleSearch(tmdbID: nil, kind: nil, season: season, episode: episode, query: query,
+                                                                languages: [code], movieHash: hash))
+            }
+            return .some(OfflineSubtitlePlan.best(found))
+        } catch {
+            return nil
         }
-        return OfflineSubtitlePlan.best(found)
     }
 
     /// The text of a result: the copy kept from an earlier pick (no download is spent), else a download.

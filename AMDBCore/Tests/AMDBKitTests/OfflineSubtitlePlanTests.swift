@@ -68,6 +68,8 @@ private final class FakeOpenSubtitles: SubtitleService, @unchecked Sendable {
     private var searchesStore: [SubtitleSearch] = []
     private var downloadsStore: [Int] = []
     var quotaReached = false
+    /// Searches fail as when the device is offline.
+    var offline = false
     /// Runs inside a download, to change things while it is in flight.
     var duringDownload: (@MainActor () async -> Void)?
     private var attemptsStore = 0
@@ -79,6 +81,7 @@ private final class FakeOpenSubtitles: SubtitleService, @unchecked Sendable {
 
     func search(_ search: SubtitleSearch) async throws -> [SubtitleResult] {
         lock.withLock { searchesStore.append(search) }
+        if offline { throw URLError(.notConnectedToInternet) }
         guard let language = search.languages.first, let id = Self.ids[language] else { return [] }
         return [SubtitleResult(fileID: id, language: language, release: "Release.\(language)", downloads: 10)]
     }
@@ -345,6 +348,50 @@ private final class FakeOpenSubtitles: SubtitleService, @unchecked Sendable {
         await finish(app, languages: ["ja"])
         for day in 0..<10 { await app.retryOfflineSubtitles(now: Self.day.addingTimeInterval(Double(day) * 30 * 3600)) }
         #expect(service.searches.filter { $0.languages == ["ja"] }.count == 7 * 2)  // id search, then title search
+    }
+
+    @Test func noServiceMeansNoTryIsCounted() async {
+        let cache = SubtitleFileCache(directory: nil)
+        let saver = OfflineSubtitleSaver(putio: nil, service: nil, cache: cache, store: LocalStore(fileURL: nil), gate: OpenSubtitlesGate())
+        let context = SubtitleContext(fileID: 7, fileName: "a.mkv", title: "A", tmdbID: 1, kind: .movie, season: nil, episode: nil)
+        let outcome = await saver.save(context, languages: ["de"], mayAskOpenSubtitles: { true })
+        #expect(outcome.answered.isEmpty)
+        // Through the app: no OpenSubtitles key at all.
+        let factory = ServiceFactory(makePutio: { _ in FakePutio() }, makeCatalog: { _ in FakeCatalog() }, makeProvider: { _ in nil })
+        let app = AppModel(tokens: InMemoryTokenStore([.putio: "p", .tmdb: "t"]), defaults: testDefaults(), store: LocalStore(fileURL: nil),
+                           factory: factory)
+        await finish(app, languages: ["de"])
+        await app.saveOfflineSubtitles(fileID: 7, now: Self.day)
+        #expect(app.downloads.record(fileID: 7)?.subtitles?.tries.isEmpty == true)
+        #expect(app.downloads.record(fileID: 7)?.subtitles?.triedAt == Self.day)
+    }
+
+    @Test func anOfflineFailureMeansNoTryIsCounted() async {
+        let service = FakeOpenSubtitles()
+        service.offline = true
+        let app = makeApp(FakePutio(), service)
+        await finish(app, languages: ["ja"])
+        await app.saveOfflineSubtitles(fileID: 7, now: Self.day)
+        #expect(!service.searches.isEmpty)
+        #expect(app.downloads.record(fileID: 7)?.subtitles?.tries.isEmpty == true)
+        // Online again the next day: a real "not found" counts.
+        service.offline = false
+        await app.retryOfflineSubtitles(now: Self.day.addingTimeInterval(30 * 3600))
+        #expect(app.downloads.record(fileID: 7)?.subtitles?.tries["ja"] == 1)
+    }
+
+    @Test func aRunThatWaitedForAnotherDownloadsQuotaCountsNoTry() async {
+        let service = FakeOpenSubtitles()
+        service.quotaReached = true
+        let app = makeApp(FakePutio(), service)
+        await finish(app, languages: ["de"], fileID: 7)
+        await finish(app, languages: ["fr"], fileID: 8)
+        async let first: Void = app.saveOfflineSubtitles(fileID: 7, now: Self.day)
+        async let second: Void = app.saveOfflineSubtitles(fileID: 8, now: Self.day)
+        _ = await (first, second)
+        let tries = [7, 8].compactMap { app.downloads.record(fileID: Int64($0))?.subtitles?.tries.values.reduce(0, +) }
+        // One run asked OpenSubtitles (an answer to its search); the other never did.
+        #expect(tries.reduce(0, +) == 1)
     }
 
     @Test func aBuild60DownloadListsEveryTrackItSaved() async {
