@@ -238,6 +238,8 @@ struct TVPosterButton: View {
     var badge: String?
     /// Hold Select offers "Go to Movie" / "Go to Show"; off where the place builds its own menu with `tvTitleMenu`.
     var goToMenu = true
+    /// Hold Select: more menu items after Go to, e.g. Mark as Watched.
+    var extra: AnyView?
     let action: () -> Void
 
     var body: some View {
@@ -258,16 +260,17 @@ struct TVPosterButton: View {
                 }
         }
         .buttonStyle(.card)
-        .modifier(PosterGoToMenu(item: goToMenu ? item : nil))
+        .modifier(PosterGoToMenu(item: goToMenu ? item : nil, extra: extra))
         .accessibilityLabel(item.title)
     }
 }
 
 private struct PosterGoToMenu: ViewModifier {
     let item: CatalogItem?
+    let extra: AnyView?
 
     func body(content: Content) -> some View {
-        if let item { content.tvTitleMenu(item) } else { content }
+        if let item { content.tvTitleMenu(item) { if let extra { extra } } } else { content }
     }
 }
 
@@ -286,6 +289,8 @@ struct TVWideCard: View {
     /// Hold Select: "Go to Movie" / "Go to Show", first, for a card whose own action isn't opening the title page
     /// (those with `details` have it already).
     var goTo: CatalogItem?
+    /// Hold Select: more menu items after Go to (and Play), e.g. Dismiss, Cancel Download, Mark as Watched.
+    var extra: AnyView?
     let action: () -> Void
     @Environment(TVRouter.self) private var router
 
@@ -314,6 +319,7 @@ struct TVWideCard: View {
                     Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive, action: remove)
                 }
                 if let seen { Button("Seen it", systemImage: "eye", action: seen) }
+                if let extra { extra }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.system(size: 23, weight: .semibold)).lineLimit(1)

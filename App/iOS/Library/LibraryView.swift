@@ -286,6 +286,8 @@ private struct TransferCard: View {
         .padding(12)
         .frame(width: 320)
         .glassRounded(16)
+        .titleMenu(CatalogItem(tmdbID: transfer.pending.tmdbID, mediaType: transfer.pending.kind, title: transfer.pending.title,
+                               posterPath: transfer.pending.posterPath, backdropPath: transfer.pending.backdropPath))
     }
 }
 

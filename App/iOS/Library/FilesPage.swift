@@ -226,6 +226,7 @@ struct FilesPage: View {
         }
         ForEach(results) { file in
             FileRow(file: file, selected: nil, resume: resume(file)) { open(file) }
+                .titleMenu(entry(file))
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 6, leading: Metrics.gutter(sizeClass), bottom: 6, trailing: Metrics.gutter(sizeClass)))
         }

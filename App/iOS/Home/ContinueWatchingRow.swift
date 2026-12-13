@@ -30,22 +30,15 @@ struct ContinueWatchingRow: View {
 }
 
 /// The episode after the one just watched: tap plays it from the start (or opens the show on it when it isn't in
-/// put.io); touch and hold opens the show (with `remove`: a menu with that and Remove from Continue Watching).
+/// put.io); touch and hold: a menu with the show's page and Remove from Continue Watching.
 struct UpNextCardView: View {
     let card: UpNextCard
     let width: CGFloat
     var remove: (() -> Void)?
     @Environment(Router.self) private var router
-    @State private var heldAt: Date?
 
     var body: some View {
-        Button {
-            if let heldAt, Date().timeIntervalSince(heldAt) < 3 {
-                self.heldAt = nil
-                return
-            }
-            router.open(card)
-        } label: {
+        Button { router.open(card) } label: {
             VStack(alignment: .leading, spacing: 6) {
                 RemoteImage(path: card.posterPath, size: "w342", seed: card.showTitle)
                     .frame(width: width, height: width * 1.5)
@@ -64,13 +57,14 @@ struct UpNextCardView: View {
             .hoverEffect(.lift)
         }
         .buttonStyle(.lift)
-        .modifier(HoldMenu(remove: remove, item: card.titleItem, holdAction: openShow))
+        .titleMenu(card.titleItem) {
+            if let remove { Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive, action: remove) }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([card.showTitle, card.label, card.name].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint(card.isInPutio ? "Plays it. Touch and hold for the show" : "Opens the show on this episode")
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: "Show details") { openShow() }
-        .onDisappear { heldAt = nil }
+        .accessibilityAction(named: "Show details") { router.showTitle(card.titleItem) }
     }
 
     private func badge(_ text: String, symbol: String?) -> some View {
@@ -80,11 +74,5 @@ struct UpNextCardView: View {
         .font(.caption2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
         .padding(.horizontal, 7).padding(.vertical, 4)
         .background(.black.opacity(0.6), in: Capsule())
-    }
-
-    private func openShow() {
-        heldAt = Date()
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        router.showTitle(card.titleItem)
     }
 }

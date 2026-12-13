@@ -136,20 +136,23 @@ struct TVLibraryView: View {
                 let failed = if case .failed = transfer.phase { true } else { false }
                 TVWideCard(title: transfer.pending.title, subtitle: subtitle(transfer, ready: ready, failed: failed),
                            imagePath: transfer.pending.backdropPath ?? transfer.pending.posterPath,
-                           progress: ready || failed ? nil : Double(transfer.percent) / 100) {
+                           progress: ready || failed ? nil : Double(transfer.percent) / 100,
+                           goTo: CatalogItem(tmdbID: transfer.pending.tmdbID, mediaType: transfer.pending.kind,
+                                             title: transfer.pending.title, posterPath: transfer.pending.posterPath,
+                                             backdropPath: transfer.pending.backdropPath),
+                           extra: AnyView(Group {
+                               if ready || failed {
+                                   Button("Dismiss") { app.transfers.dismiss(transfer.id) }
+                               } else {
+                                   Button("Cancel Download", role: .destructive) { Task { try? await app.transfers.cancel(transfer.id) } }
+                               }
+                           })) {
                     if ready {
                         router.playTransfer(transfer)
                     } else {
                         router.open(CatalogItem(tmdbID: transfer.pending.tmdbID, mediaType: transfer.pending.kind,
                                                 title: transfer.pending.title, posterPath: transfer.pending.posterPath,
                                                 backdropPath: transfer.pending.backdropPath))
-                    }
-                }
-                .contextMenu {
-                    if ready || failed {
-                        Button("Dismiss") { app.transfers.dismiss(transfer.id) }
-                    } else {
-                        Button("Cancel Download", role: .destructive) { Task { try? await app.transfers.cancel(transfer.id) } }
                     }
                 }
             }

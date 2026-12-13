@@ -15,14 +15,19 @@ final class TitleShortcutUITests: XCTestCase {
         }
     }
 
-    /// Touch and hold a Recently Added card: its title page opens instead of the player.
-    func testHoldingACardOpensTheTitlePage() {
+    /// Touch and hold a Recently Added card: a menu with Go to Movie first, then Play; Go to Movie opens the title
+    /// page, not the player.
+    func testHoldingACardOffersTheTitlePage() {
         let app = XCUIApplication()
         app.launchArguments = ["-demo"]
         app.launch()
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Past Lives'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 20))
         card.press(forDuration: 1.0)
+        let goTo = app.buttons["Go to Movie"]
+        XCTAssertTrue(goTo.waitForExistence(timeout: 5), "hold offers Go to Movie")
+        XCTAssertTrue(app.buttons["Play"].exists || app.buttons["Resume"].exists, "and Play")
+        goTo.tap()
         XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 5), "title page opens")
         XCTAssertFalse(app.buttons["Close"].exists, "the player didn't open")
         shot("hold-title")

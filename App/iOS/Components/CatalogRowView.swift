@@ -69,59 +69,34 @@ struct EntryRowView: View {
     }
 }
 
-/// A file in put.io (Continue Watching, Recently Added): tap plays it, touch and hold opens its movie or show page
-/// (with `remove`: a menu with that and Remove from Continue Watching).
+/// A file in put.io (Continue Watching, Recently Added): tap plays it; touch and hold (right-click on the Mac) opens a
+/// menu: its movie or show page first, then Play / Resume (with `remove`, also Remove from Continue Watching).
 struct EntryCard: View {
     let entry: LibraryEntry
     let width: CGFloat
     var remove: (() -> Void)?
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
-    /// When the hold opened the title page: the button's own tap (on lifting the finger) is then ignored.
-    @State private var heldAt: Date?
 
     var body: some View {
         let resume = app.library.startSeconds(for: entry)
-        Button {
-            if let heldAt, Date().timeIntervalSince(heldAt) < 3 {
-                self.heldAt = nil
-                return
-            }
-            router.play(entry, resumeFrom: resume)
-        } label: {
+        Button { router.play(entry, resumeFrom: resume) } label: {
             LibraryPoster(entry: entry, width: width, resumeSeconds: resume,
                           watched: app.library.watchedFraction(for: entry), left: app.library.remainingSeconds(for: entry),
                           isWatched: app.library.isWatched(entry))
         }
         .buttonStyle(.lift)
-        .modifier(HoldMenu(remove: remove, item: entry.titleItem, holdAction: openDetails))
-        .accessibilityHint(entry.titleItem == nil ? "Plays it" : "Plays it. Touch and hold for details")
-        .accessibilityAction(named: entry.match?.mediaType == .tv ? "Show details" : "Movie details") { openDetails() }
-        .onDisappear { heldAt = nil }
-    }
-
-    private func openDetails() {
-        guard let item = entry.titleItem else { return }
-        heldAt = Date()
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        router.showTitle(item)
-    }
-}
-
-/// Touch and hold on a card: `holdAction` (open the title), or, when the card can be removed from Continue Watching,
-/// a menu with the title's page and Remove.
-struct HoldMenu: ViewModifier {
-    let remove: (() -> Void)?
-    let item: CatalogItem?
-    let holdAction: () -> Void
-
-    func body(content: Content) -> some View {
-        if let remove {
-            content.titleMenu(item) {
+        .titleMenu(entry) {
+            Button { router.play(entry, resumeFrom: resume) } label: {
+                Label(resume >= 30 ? "Resume" : "Play", systemImage: "play.fill")
+            }
+            if let remove {
                 Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive, action: remove)
             }
-        } else {
-            content.simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in holdAction() })
+        }
+        .accessibilityHint(entry.titleItem == nil ? "Plays it" : "Plays it. Touch and hold for details")
+        .accessibilityAction(named: entry.match?.mediaType == .tv ? "Show details" : "Movie details") {
+            if let item = entry.titleItem { router.showTitle(item) }
         }
     }
 }

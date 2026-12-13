@@ -35,6 +35,10 @@ extension View {
     }
 
     /// The same for a file in the library: its matched title, none when it isn't matched.
+    func titleMenu(_ entry: LibraryEntry) -> some View {
+        modifier(TitleMenu(item: entry.titleItem, extra: { EmptyView() }))
+    }
+
     func titleMenu<Extra: View>(_ entry: LibraryEntry, @ViewBuilder extra: @escaping () -> Extra) -> some View {
         modifier(TitleMenu(item: entry.titleItem, extra: extra))
     }

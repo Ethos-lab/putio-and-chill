@@ -186,19 +186,19 @@ struct TVTransfersView: View {
         return TVWideCard(title: pending.title, subtitle: episode + status, imagePath: pending.backdropPath ?? pending.posterPath,
                           progress: ready || failed ? nil : Double(transfer.percent) / 100,
                           goTo: CatalogItem(tmdbID: pending.tmdbID, mediaType: pending.kind, title: pending.title,
-                                            posterPath: pending.posterPath, backdropPath: pending.backdropPath)) {
+                                            posterPath: pending.posterPath, backdropPath: pending.backdropPath),
+                          extra: AnyView(Group {
+                              if ready || failed {
+                                  Button("Remove from List") { app.transfers.dismiss(transfer.id) }
+                              } else {
+                                  Button("Cancel Download", role: .destructive) { Task { try? await app.transfers.cancel(transfer.id) } }
+                              }
+                          })) {
             if ready {
                 router.playTransfer(transfer)
             } else {
                 router.open(CatalogItem(tmdbID: pending.tmdbID, mediaType: pending.kind, title: pending.title,
                                         posterPath: pending.posterPath, backdropPath: pending.backdropPath))
-            }
-        }
-        .contextMenu {
-            if ready || failed {
-                Button("Remove from List") { app.transfers.dismiss(transfer.id) }
-            } else {
-                Button("Cancel Download", role: .destructive) { Task { try? await app.transfers.cancel(transfer.id) } }
             }
         }
     }
