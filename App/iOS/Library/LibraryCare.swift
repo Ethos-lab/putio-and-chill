@@ -74,7 +74,7 @@ struct DownloadButton: View {
                 }
             }
         } label: {
-            if let record, let conversion = app.conversions.states[record.fileID], conversion != .failed, state?.isActive == true {
+            if let record, let conversion = app.conversions.states[record.fileID], conversion != .failed, Self.waitsOnConversion(state) {
                 // put.io is converting it for Apple devices; the download starts when that's done.
                 let percent = if case let .converting(value) = conversion { value } else { 0 }
                 ProgressRing(progress: Double(percent) / 100, lineWidth: 3)
@@ -120,6 +120,13 @@ struct DownloadButton: View {
         }
     }
 
+    /// On its way and not paused: a paused download says Paused, whatever put.io is doing.
+    private static func waitsOnConversion(_ state: DownloadState?) -> Bool {
+        guard let state, state.isActive else { return false }
+        if case .paused = state { return false }
+        return true
+    }
+
     private struct DownloadButtonStyle: ButtonStyle {
         let plain: Bool
         func makeBody(configuration: Configuration) -> some View {
@@ -132,7 +139,7 @@ struct DownloadButton: View {
     }
 
     private func label(_ record: DownloadRecord?, otherCopy: Bool) -> String {
-        if let record, let conversion = app.conversions.states[record.fileID], conversion != .failed, record.state.isActive {
+        if let record, let conversion = app.conversions.states[record.fileID], conversion != .failed, Self.waitsOnConversion(record.state) {
             if case let .converting(percent) = conversion {
                 return "put.io is converting this video for Apple devices, \(percent)%. Tap to cancel"
             }

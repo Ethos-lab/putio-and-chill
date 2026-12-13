@@ -118,6 +118,15 @@ public struct DownloadQueue: Codable, Equatable, Sendable {
         return .retry(after: Self.connectionRetryDelays[items[i].connectionTries - 1])
     }
 
+    /// The download made progress: refusals before it no longer count (a long download may be refused now and then).
+    /// True when that changed anything (worth saving).
+    @discardableResult
+    public mutating func madeProgress(fileID: Int64) -> Bool {
+        guard let i = items.firstIndex(where: { $0.fileID == fileID }), items[i].connectionTries > 0 else { return false }
+        items[i].connectionTries = 0
+        return true
+    }
+
     /// After a `connectionLost` wait: back in line (in its place), if it's still waiting and the device is online.
     public mutating func retry(_ key: DownloadKey) {
         guard online else { return }

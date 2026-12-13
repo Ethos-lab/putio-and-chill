@@ -135,19 +135,24 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     /// The saved queue, now that the running tasks are known: the ones the system kept running carry on (while
     /// there's room), the others stop where they got to; then whatever's next starts.
     private func startQueue() async {
-        let running = Set(tasks.keys).union(originals.runningIDs)
+        let streams = Set(tasks.keys)
+        let originalIDs = originals.runningIDs
         let online = connection.isOnline
         let records = app.downloads.records
-        let stop = app.downloads.changeQueue { queue in
-            queue.reconcile(with: records)
-            queue.restore(online: online)
-            return queue.adoptRunning(running)
+        let reported = reported
+        let plan = app.downloads.changeQueue { queue in
+            DownloadLaunch.plan(queue: &queue, records: records, streamTasks: streams, originalTasks: originalIDs,
+                                online: online, reported: reported)
         }
-        for id in stop { halt(id) }
+        for id in plan.cancel {
+            tasks.removeValue(forKey: id)?.cancel()
+            originals.cancel(fileID: id)
+        }
+        for id in plan.halt { halt(id) }
         // Kept running: a stream download re-attached suspended (paused before the app closed) carries on.
-        for id in running where app.downloads.queue.status(fileID: id) == .running { tasks[id]?.resume() }
+        for id in plan.resume { tasks[id]?.resume() }
         ready = true
-        for item in app.downloads.queue.items { await showStatus(item.fileID) }
+        for (id, state) in plan.states { await setState(id, state) }
         pump()
     }
 
@@ -263,6 +268,8 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
         starting.insert(fileID)
         Task {
             defer { starting.remove(fileID) }
+            // Paused or cancelled before this ran: it keeps saying so.
+            guard mayGo(fileID) else { return }
             await setState(fileID, .preparing)
             let entry = await attemptEntry(fileID: fileID, record: record)
             guard mayGo(fileID) else { return }
@@ -286,14 +293,9 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     /// The record says what the queue says (Waiting, Paused, Waiting for a connection); a running one says it itself.
     private func showStatus(_ fileID: Int64) async {
         guard let record = app.downloads.record(fileID: fileID),
-              let status = app.downloads.queue.status(fileID: fileID) else { return }
-        let state: DownloadState? = switch status {
-        case .waiting: .queued
-        case .waitingForConnection: .waitingForConnection
-        case .paused: .paused(progress: max(record.state.progressSoFar, reported[fileID] ?? 0))
-        case .running, .done: nil
-        }
-        if let state, record.state != state { await setState(fileID, state) }
+              let status = app.downloads.queue.status(fileID: fileID),
+              let state = DownloadLaunch.state(for: status, record: record, reported: reported[fileID] ?? 0) else { return }
+        await setState(fileID, state)
     }
 
     /// Pauses a download (running or waiting): it keeps what it downloaded and its place in line.
@@ -370,44 +372,53 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     private func run(_ entry: LibraryEntry) async {
         let fileID = entry.id
         if attempts[fileID] == nil { attempts[fileID] = Attempt(entry: entry) }
-        let route: DownloadRoute
         if let next = nextRoutes.removeValue(forKey: fileID) {
-            route = next
-        } else if OriginalFileDownloader.hasResumeData(fileID) {
-            route = .original
+            // A way after a failed one: if it's paused (or offline) before it starts, it stays the way to go.
+            await go(next, entry, keeping: true)
+            return
+        }
+        let route: DownloadRoute = if OriginalFileDownloader.hasResumeData(fileID) {
+            .original
         } else {
-            route = await BuiltInPlayer.plan(fileID: fileID, app: app).downloadRoute()
+            await BuiltInPlayer.plan(fileID: fileID, app: app).downloadRoute()
         }
         await go(route, entry)
     }
 
-    /// Tries `first`, then whatever comes after it until something is downloading or nothing is left.
-    private func go(_ first: DownloadRoute, _ entry: LibraryEntry) async {
+    /// Tries `first`, then whatever comes after it until something is downloading or nothing is left. Stopped on
+    /// the way (paused, offline) after a failed way (`keeping`, or any step past the first), the way it got to is
+    /// kept for when it carries on, so a failed way isn't tried again.
+    private func go(_ first: DownloadRoute, _ entry: LibraryEntry, keeping: Bool = false) async {
         let fileID = entry.id
         var route: DownloadRoute? = first
+        var keep = keeping
+        /// Stopped before `step` started: it's where to carry on.
+        func stop(at step: DownloadRoute) {
+            if keep, stillWanted(fileID) { nextRoutes[fileID] = step }
+        }
         while let step = route {
-            guard mayGo(fileID) else { return }
+            guard mayGo(fileID) else { return stop(at: step) }
             switch step {
             case .original:
                 await startOriginal(entry)
+                if !mayGo(fileID), !originals.isRunning(fileID: fileID) { stop(at: .original) }
                 return
             case .convert:
                 // put.io converts it to MP4 (as the Mac player has it do), then its stream, now from the MP4, downloads
                 // like any other. put.io's client has no download link for the MP4 itself.
                 await setState(fileID, .converting)
                 let ok = await app.conversions.makePlayable(fileID: fileID)
-                guard mayGo(fileID) else { return }
                 attempts[fileID, default: Attempt(entry: entry)].converted = true
-                if ok {
-                    await setState(fileID, .preparing)
-                    route = .stream
-                } else {
-                    route = next(after: .convert, fileID: fileID)
-                }
+                route = ok ? .stream : next(after: .convert, fileID: fileID)
+                keep = true
+                if ok, mayGo(fileID) { await setState(fileID, .preparing) }
             case .stream:
                 switch await startStream(entry) {
-                case .started, .stopped: return
-                case .unplayable: route = next(after: .stream, fileID: fileID)
+                case .started: return
+                case .stopped: return stop(at: .stream)
+                case .unplayable:
+                    route = next(after: .stream, fileID: fileID)
+                    keep = true
                 }
             }
         }
@@ -504,7 +515,8 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
 
     /// Downloads the original file from put.io (its download link) in the background, from where a pause left it.
     private func startOriginal(_ entry: LibraryEntry) async {
-        guard let putio = app.putio else { return }
+        // Signed out of put.io meanwhile: nothing to download from (it mustn't keep its place running).
+        guard let putio = app.putio else { return await fail(entry.id, .other) }
         let url: URL
         do {
             url = try await putio.originalURL(fileID: entry.id)
@@ -551,7 +563,10 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     private func stopped(fileID: Int64, _ failure: DownloadFailure) async {
         guard app.downloads.queue.status(fileID: fileID) != .paused else { return }
         switch failure {
-        case .cancelled: return
+        case .cancelled:
+            // Not a pause (above) nor the app's cancel (the record is gone): put.io's request was stopped. Holding its
+            // running place with nothing running would stall the queue.
+            if app.downloads.queue.status(fileID: fileID) == .running { await fail(fileID, .other) }
         case .connectionLost:
             let after = app.downloads.changeQueue { queue in queue.key(of: fileID).map { queue.connectionLost($0) } }
             switch after ?? .waitForConnection {
@@ -609,7 +624,8 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
         nextRoutes[fileID] = route
         switch app.downloads.queue.status(fileID: fileID) {
         case .running?:
-            launch(fileID)
+            // Before the launch restore, the saved queue starts it in its turn.
+            if ready { launch(fileID) }
         case nil:
             // Not in the queue (a task from before there was one): it joins it.
             app.downloads.changeQueue { $0.enqueue(record.key, fileID: fileID) }
@@ -842,16 +858,6 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
                 await self.app.downloads.flush()
                 BackgroundSessionEvents.finish(identifier)
             }
-        }
-    }
-}
-
-extension DownloadState {
-    /// How far it got (0 when it hadn't started).
-    var progressSoFar: Double {
-        switch self {
-        case let .downloading(progress), let .paused(progress): progress
-        default: 0
         }
     }
 }

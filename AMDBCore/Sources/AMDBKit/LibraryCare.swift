@@ -62,8 +62,8 @@ public final class DownloadsIndex {
     public private(set) var records: [DownloadRecord] = []
     /// The order downloads run in (3 at a time), saved with the records so it survives the app closing.
     public private(set) var queue = DownloadQueue()
-    /// Read from the store yet. Reading happens once: what changed meanwhile (a download finishing in the
-    /// background before the screens are up) is never replaced by an older copy.
+    /// Read from the store yet. Reading happens once: a download changed while it's read (one finishing in the
+    /// background before the screens are up) keeps the change rather than the older saved copy.
     public private(set) var isLoaded = false
     @ObservationIgnored private let store: LocalStore
 
@@ -74,9 +74,13 @@ public final class DownloadsIndex {
         let saved = await store.snapshot
         guard !isLoaded else { return }
         isLoaded = true
-        records = saved.downloads + records.filter { record in !saved.downloads.contains { $0.fileID == record.fileID } }
+        // Changed while it was read: those win over their saved copies (and were saved without the others, so the
+        // merged list is saved again).
+        let changed = records
+        records = changed + saved.downloads.filter { record in !changed.contains { $0.fileID == record.fileID } }
         queue = saved.downloadQueue ?? DownloadQueue()
         queue.reconcile(with: records)
+        if !changed.isEmpty { await persist() }
     }
 
     /// Changes the queue now; it's saved right after (`flush` waits for that).
@@ -112,6 +116,8 @@ public final class DownloadsIndex {
         default: return
         }
         records[index].state = .downloading(progress: value)
+        // It downloads again: put.io's earlier refusals of it no longer count.
+        queue.madeProgress(fileID: fileID)
         await persist()
     }
 

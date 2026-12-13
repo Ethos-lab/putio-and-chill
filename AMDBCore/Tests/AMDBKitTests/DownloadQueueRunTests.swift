@@ -277,3 +277,144 @@ private func key(_ id: Int64) -> DownloadKey { .movie(tmdb: Int(id)) }
                                                  streamLocations: [:], liveIDs: [5]))
     }
 }
+
+// MARK: Review fixes
+
+@Suite struct DownloadLaunchPlanTests {
+    /// (Review, Important 1) Closed while offline: the record says "Waiting for a connection" and the task was
+    /// suspended. Relaunched online, the task is adopted and resumed, so its record says it's downloading again
+    /// (progress reports never move a waiting-for-connection record).
+    @Test func anAdoptedDownloadSaysItsDownloadingAgain() {
+        var queue = DownloadQueue()
+        queue.enqueue(key(1), fileID: 1)
+        queue.started(key(1))
+        queue.connectionChanged(online: false)
+        let records = [record(1, .waitingForConnection)]
+        let plan = DownloadLaunch.plan(queue: &queue, records: records, streamTasks: [1], originalTasks: [], online: true,
+                                       reported: [1: 0.4])
+        #expect(queue.status(of: key(1)) == .running)
+        #expect(plan.resume == [1])
+        #expect(plan.halt.isEmpty)
+        #expect(plan.states == [1: .downloading(progress: 0.4)])
+    }
+
+    /// Kept running, paused, past the limit, and a task whose download is gone.
+    @Test func whatEachReattachedTaskDoes() {
+        var queue = DownloadQueue()
+        for id in Int64(1)...5 { queue.enqueue(key(id), fileID: id) }
+        queue.pause(key(2))
+        let records = [
+            record(5, .downloading(progress: 0.5)), record(4, .downloading(progress: 0.2)), record(3, .queued),
+            record(2, .paused(progress: 0.3)), record(1, .downloading(progress: 0.1)),
+        ]
+        let plan = DownloadLaunch.plan(queue: &queue, records: records, streamTasks: [1, 2, 4, 5, 9], originalTasks: [3],
+                                       online: true, reported: [:])
+        // First in line first: 1, 3 (original) and 4 run; 5 is past the limit; 2 is paused.
+        #expect(queue.items.filter { $0.status == .running }.map(\.fileID) == [1, 3, 4])
+        #expect(plan.resume == [1, 4])
+        #expect(plan.halt == [2, 5])
+        #expect(plan.cancel == [9])
+        // 5 waits ("Waiting"), 3 is downloading again (it said Waiting); 1, 2 and 4 already say the right thing.
+        #expect(plan.states == [5: .queued, 3: .downloading(progress: 0)])
+    }
+
+    @Test func offlineEverythingStopsAndSaysSo() {
+        var queue = DownloadQueue()
+        queue.enqueue(key(1), fileID: 1)
+        queue.enqueue(key(2), fileID: 2)
+        queue.started(key(1))
+        let records = [record(2, .queued), record(1, .downloading(progress: 0.7))]
+        let plan = DownloadLaunch.plan(queue: &queue, records: records, streamTasks: [1], originalTasks: [], online: false,
+                                       reported: [:])
+        #expect(plan.halt == [1])
+        #expect(plan.resume.isEmpty)
+        #expect(plan.states == [1: .waitingForConnection])
+    }
+
+    /// Downloads build 60 left (no queue saved) join it, and nothing that finished or failed does.
+    @Test func olderDownloadsJoinWithoutTasks() {
+        var queue = DownloadQueue()
+        let records = [record(3, .done(relativePath: "x")), record(2, .downloading(progress: 0.2)), record(1, .failed(.other))]
+        let plan = DownloadLaunch.plan(queue: &queue, records: records, streamTasks: [], originalTasks: [], online: true,
+                                       reported: [:])
+        #expect(queue.items.map(\.fileID) == [2])
+        #expect(plan.states == [2: .queued])
+    }
+
+    @Test func whatAStatusSays() {
+        let r = record(1, .downloading(progress: 0.3))
+        #expect(DownloadLaunch.state(for: .waiting, record: r) == .queued)
+        #expect(DownloadLaunch.state(for: .paused, record: r, reported: 0.35) == .paused(progress: 0.35))
+        #expect(DownloadLaunch.state(for: .waitingForConnection, record: r) == .waitingForConnection)
+        #expect(DownloadLaunch.state(for: .running, record: r) == nil)
+        #expect(DownloadLaunch.state(for: .waiting, record: record(1, .queued)) == nil)
+    }
+}
+
+@Suite struct DownloadQueueProgressTests {
+    /// (Review, Minor 2) A retried download that downloads again starts its count of refusals over.
+    @Test func progressAfterARetryForgetsTheRefusals() {
+        var q = DownloadQueue()
+        q.enqueue(key(1), fileID: 1)
+        q.started(key(1))
+        _ = q.connectionLost(key(1))
+        q.retry(key(1))
+        q.started(key(1))
+        let first = q.madeProgress(fileID: 1)
+        let again = q.madeProgress(fileID: 1)
+        #expect(first)
+        #expect(!again)
+        #expect(q.items[0].connectionTries == 0)
+        #expect(q.connectionLost(key(1)) == .retry(after: DownloadQueue.connectionRetryDelays[0]))
+    }
+}
+
+@MainActor
+@Suite struct DownloadsIndexLoadTests {
+    /// (Review, Minor 9) A download changed while the saved list is being read keeps the change, and the other saved
+    /// downloads stay (also in the store).
+    @Test func aChangeMadeWhileLoadingIsKept() async {
+        let store = LocalStore(fileURL: nil)
+        await store.update { $0.downloads = [record(2, .done(relativePath: "y")), record(1, .queued)] }
+        let downloads = DownloadsIndex(store: store)
+        let loading = Task { await downloads.load() }
+        await Task.yield()
+        await downloads.upsert(record(1, .downloading(progress: 0.5)))
+        await loading.value
+        #expect(downloads.record(fileID: 1)?.state == .downloading(progress: 0.5))
+        #expect(downloads.record(fileID: 2) != nil)
+        await downloads.flush()
+        let reloaded = DownloadsIndex(store: store)
+        await reloaded.load()
+        #expect(reloaded.record(fileID: 1)?.state == .downloading(progress: 0.5))
+        #expect(reloaded.record(fileID: 2) != nil)
+    }
+
+    /// Progress of a download, wherever it's reported from, resets its count of refusals (Minor 2).
+    @Test func progressResetsTheRefusals() async {
+        let downloads = DownloadsIndex(store: LocalStore(fileURL: nil))
+        await downloads.upsert(record(1, .downloading(progress: 0.1)))
+        downloads.changeQueue { q in
+            q.enqueue(key(1), fileID: 1)
+            q.started(key(1))
+            _ = q.connectionLost(key(1))
+            q.retry(key(1))
+            q.started(key(1))
+        }
+        #expect(downloads.queue.items[0].connectionTries == 1)
+        await downloads.progress(fileID: 1, 0.2)
+        #expect(downloads.queue.items[0].connectionTries == 0)
+    }
+
+    /// The same without the explicit flush: the merge is saved by the load itself.
+    @Test func theMergeIsSaved() async {
+        let store = LocalStore(fileURL: nil)
+        await store.update { $0.downloads = [record(2, .done(relativePath: "y"))] }
+        let downloads = DownloadsIndex(store: store)
+        let loading = Task { await downloads.load() }
+        await Task.yield()
+        await downloads.upsert(record(1, .queued))
+        await loading.value
+        #expect(Set(await store.snapshot.downloads.map(\.fileID)) == [1, 2])
+    }
+}

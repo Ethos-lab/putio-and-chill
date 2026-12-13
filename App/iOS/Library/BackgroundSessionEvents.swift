@@ -6,18 +6,19 @@ import UIKit
 /// downloads that finished are recorded.
 @MainActor
 enum BackgroundSessionEvents {
-    private static var handlers: [String: () -> Void] = [:]
+    /// Per session, every handler not called yet (a second wake-up before the first's events are all in adds one).
+    private static var handlers: [String: [() -> Void]] = [:]
     /// Set at launch (`AMDBApp`).
     static weak var downloader: OfflineDownloader?
 
     static func received(_ identifier: String, completion: @escaping () -> Void) {
-        handlers[identifier] = completion
+        handlers[identifier, default: []].append(completion)
         downloader?.wake(sessionIdentifier: identifier)
     }
 
     static func finish(_ identifier: String?) {
-        guard let identifier, let handler = handlers.removeValue(forKey: identifier) else { return }
-        handler()
+        guard let identifier, let waiting = handlers.removeValue(forKey: identifier) else { return }
+        for handler in waiting { handler() }
     }
 }
 
