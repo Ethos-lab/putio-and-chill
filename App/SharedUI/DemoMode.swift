@@ -88,6 +88,8 @@ enum DemoMode {
     static var removesDownload: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoRemovedDownload") }
     /// Where the seeded finished download says it is (nothing is there; demo downloads play the demo stream).
     static let seededDownloadPath = "Library/demo.movpkg"
+    /// The size a seeded demo download reports (about 1.2 GB).
+    static let seededDownloadSize: Int64 = 1_200_000_000
     /// `-demoSecondCopy`: a second copy of Severance S2 E4 (the downloaded episode) is in the demo put.io.
     static var hasSecondCopy: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoSecondCopy") }
     static let secondCopyID: Int64 = 8
@@ -191,23 +193,26 @@ enum DemoMode {
         // One finished and one running download, so the Downloads screens have something to show.
         Task {
             // The demo catalog's ids (Severance 200, Heat 107), so the downloads are of the demo library's titles.
-            await model.downloads.upsert(DownloadRecord(fileID: 2, title: "Severance", posterPath: nil, tmdbID: DemoCatalog.shows[0].tmdbID,
-                                                        kind: .tv, season: 2, episode: 4, state: .done(relativePath: seededDownloadPath)))
+            await model.downloads.upsert(DownloadRecord(fileID: 2, title: "Severance", posterPath: DemoCatalog.shows[0].posterPath, tmdbID: DemoCatalog.shows[0].tmdbID,
+                                                        kind: .tv, season: 2, episode: 4,
+                                                        // `-demoQueueOnlyDownloads`: nothing finished, only running ones.
+                                                        state: ProcessInfo.processInfo.arguments.contains("-demoQueueOnlyDownloads")
+                                                            ? .downloading(progress: 0.3) : .done(relativePath: seededDownloadPath)))
             // The queue screen asks for Heat itself (one of its five).
             guard screen != "download-queue" else { return }
             if hasDownloadGroups {
                 let show = DemoCatalog.shows[0].tmdbID
-                await model.downloads.upsert(DownloadRecord(fileID: 4, title: "Heat", posterPath: nil, tmdbID: DemoCatalog.movies[7].tmdbID,
+                await model.downloads.upsert(DownloadRecord(fileID: 4, title: "Heat", posterPath: DemoCatalog.movies[7].posterPath, tmdbID: DemoCatalog.movies[7].tmdbID,
                                                             kind: .movie, season: nil, episode: nil, state: .done(relativePath: seededDownloadPath)))
                 for (id, episode) in [(Int64(21), 5), (22, 6)] {
-                    await model.downloads.upsert(DownloadRecord(fileID: id, title: "Severance", posterPath: nil, tmdbID: show, kind: .tv,
+                    await model.downloads.upsert(DownloadRecord(fileID: id, title: "Severance", posterPath: DemoCatalog.shows[0].posterPath, tmdbID: show, kind: .tv,
                                                                 season: 2, episode: episode, state: .done(relativePath: seededDownloadPath)))
                 }
-                await model.downloads.upsert(DownloadRecord(fileID: 23, title: "Severance", posterPath: nil, tmdbID: show, kind: .tv,
+                await model.downloads.upsert(DownloadRecord(fileID: 23, title: "Severance", posterPath: DemoCatalog.shows[0].posterPath, tmdbID: show, kind: .tv,
                                                             season: 2, episode: 7, state: .queued))
                 return
             }
-            await model.downloads.upsert(DownloadRecord(fileID: 4, title: "Heat", posterPath: nil, tmdbID: DemoCatalog.movies[7].tmdbID,
+            await model.downloads.upsert(DownloadRecord(fileID: 4, title: "Heat", posterPath: DemoCatalog.movies[7].posterPath, tmdbID: DemoCatalog.movies[7].tmdbID,
                                                         kind: .movie, season: nil, episode: nil, state: .downloading(progress: 0.42)))
         }
         if getsSeason {

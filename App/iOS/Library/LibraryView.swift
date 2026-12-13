@@ -68,15 +68,17 @@ struct LibraryView: View {
                 }
                 // Offline copies play through put.io (resume, subtitles), so they show while signed in to put.io.
                 if app.putio != nil, !downloads.isEmpty {
+                    let finished = OnThisDeviceRow.hasFinished(downloads)
                     HStack {
-                        Text("On this device").font(.title3.weight(.semibold))
+                        // Only finished downloads get cards; with just a queue the header is a plain link to it.
+                        Text(finished ? "On this device" : "Downloads").font(.title3.weight(.semibold))
                         Spacer()
                         Button("Manage") { router.openDownloads() }
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.75))
                             .accessibilityLabel("Manage downloads")
                     }
-                    OnThisDeviceRow(records: downloads, allRecords: app.downloads.records, width: width)
+                    if finished { OnThisDeviceRow(records: downloads, allRecords: app.downloads.records, width: width) }
                 }
                 if !saved.isEmpty {
                     HStack {

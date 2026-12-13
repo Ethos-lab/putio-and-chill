@@ -775,6 +775,10 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
 
     /// Space the offline copy takes on this device.
     func size(fileID: Int64) -> Int64? {
+        // Demo downloads have no file: a made-up size, so the screens show one.
+        if DemoMode.isEnabled, case let .done(stored)? = app.downloads.record(fileID: fileID)?.state, !stored.hasPrefix("Library/Originals/") {
+            return DemoMode.seededDownloadSize
+        }
         guard let url = localURL(fileID: fileID) else { return nil }
         // An original file is one file; an HLS package is a folder.
         if Self.isOriginalFile(url) {

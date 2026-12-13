@@ -322,6 +322,8 @@ struct DownloadGroup: Identifiable {
     let posterPath: String?
     let tmdbID: Int?
     let isShow: Bool
+    /// nil for a file that isn't matched to a title.
+    let kind: MediaKind?
     var records: [DownloadRecord]
 
     /// "tv-<tmdb>" for every episode of a show, "file-<id>" for a movie or other file.
@@ -338,11 +340,14 @@ struct DownloadGroup: Identifiable {
                 groups[index].records.append(record)
             } else {
                 groups.append(DownloadGroup(id: key, title: record.title, posterPath: record.posterPath, tmdbID: record.tmdbID,
-                                            isShow: isShow, records: [record]))
+                                            isShow: isShow, kind: record.kind, records: [record]))
             }
         }
         return groups.map { group in
             var group = group
+            // Older builds saved no poster on some records: the first one that has one.
+            group = DownloadGroup(id: group.id, title: group.title, posterPath: group.records.lazy.compactMap(\.posterPath).first,
+                                  tmdbID: group.tmdbID, isShow: group.isShow, kind: group.kind, records: group.records)
             group.records.sort { ($0.season ?? 0, $0.episode ?? 0) < ($1.season ?? 0, $1.episode ?? 0) }
             return group
         }

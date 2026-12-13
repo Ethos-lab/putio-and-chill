@@ -11,9 +11,15 @@ struct OnThisDeviceRow: View {
     let allRecords: [DownloadRecord]
     let width: CGFloat
 
+    /// Whether there is anything finished to show (Library hides the section otherwise).
+    static func hasFinished(_ records: [DownloadRecord]) -> Bool {
+        records.contains { if case .done = $0.state { true } else { false } }
+    }
+
     private var groups: [DownloadGroup] { DownloadGroup.groups(records.filter { if case .done = $0.state { true } else { false } }) }
 
     var body: some View {
+        let groups = groups
         Shelf {
             HStack(alignment: .top, spacing: 12) {
                 ForEach(groups) { group in
@@ -37,8 +43,18 @@ private struct OnThisDeviceCard: View {
     @State private var size: Int64?
     @State private var confirmRemove = false
 
+    /// The Library's own poster for the title (as its grid shows), else the one the download saved.
+    private var poster: String? {
+        guard let id = group.tmdbID else { return group.posterPath }
+        let match = app.library.entries.lazy.compactMap(\.match).first {
+            $0.tmdbID == id && $0.mediaType == (group.isShow ? .tv : .movie) && $0.posterPath != nil
+        }
+        return match?.posterPath ?? group.posterPath
+    }
+
     private var detail: String {
-        let count = group.isShow ? "\(group.records.count) episode\(group.records.count == 1 ? "" : "s")" : "Movie"
+        let count = group.isShow ? "\(group.records.count) episode\(group.records.count == 1 ? "" : "s")"
+            : group.kind == .movie ? "Movie" : "Video"
         guard let size, size > 0 else { return count }
         return "\(count) · \(Format.bytes(size))"
     }
@@ -46,10 +62,10 @@ private struct OnThisDeviceCard: View {
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 6) {
-                RemoteImage(path: group.posterPath, size: "w342", seed: group.title)
+                RemoteImage(path: poster, size: "w342", seed: group.title)
                     .frame(width: width, height: width * 1.5)
                     .overlay(alignment: .bottomLeading) {
-                        if group.posterPath == nil { Text(group.title).font(.caption.weight(.bold)).lineLimit(3).padding(8).shadow(radius: 4) }
+                        if poster == nil { Text(group.title).font(.caption.weight(.bold)).lineLimit(3).padding(8).shadow(radius: 4) }
                     }
                     .overlay {
                         if !group.isShow {
@@ -61,6 +77,7 @@ private struct OnThisDeviceCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(group.title).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                     Text(detail).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                        .accessibilityIdentifier("on-this-device-detail-\(group.id)")
                 }
                 .frame(width: width, alignment: .leading)
             }
@@ -70,6 +87,13 @@ private struct OnThisDeviceCard: View {
         .accessibilityLabel(group.isShow ? "\(group.title), \(detail)" : "Play \(group.title) from this device, \(detail)")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("on-this-device-\(group.id)")
+        .overlay(alignment: .topLeading) {
+            // A marker for tests: this card has a real poster, not the title on a gradient.
+            if poster != nil {
+                Color.clear.frame(width: 1, height: 1).allowsHitTesting(false)
+                    .accessibilityElement().accessibilityIdentifier("on-this-device-poster-\(group.id)")
+            }
+        }
         .contextMenu {
             if let item = catalogItem {
                 Button { router.showTitle(item) } label: { Label(group.isShow ? "Go to Show" : "Go to Movie", systemImage: "info.circle") }

@@ -19,13 +19,18 @@ final class OnThisDeviceUITests: XCTestCase {
     /// 1 movie + 3 episodes of a show (and a waiting one) make two cards, not four or five.
     func testRowHasOneCardPerMovieAndShow() throws {
         let app = launch()
-        let row = app.otherElements["on-this-device-row"]
         XCTAssertTrue(app.buttons["on-this-device-tv-200"].waitForExistence(timeout: 20))
-        XCTAssertTrue(row.exists || app.scrollViews.firstMatch.exists)
-        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'on-this-device-'"))
+        let cards = app.buttons.matching(NSPredicate(format: "identifier MATCHES 'on-this-device-(tv|file)-.*'"))
         XCTAssertEqual(cards.count, 2)
         XCTAssertTrue(app.buttons["on-this-device-tv-200"].label.contains("3 episodes"))
         XCTAssertTrue(app.buttons["on-this-device-file-4"].label.contains("Movie"))
+        // A poster image (not the title-on-gradient stand-in) and a size on every card.
+        for id in ["tv-200", "file-4"] {
+            let card = app.buttons["on-this-device-\(id)"]
+            XCTAssertTrue(card.label.contains(" · "), "size in \(card.label)")
+            XCTAssertTrue(card.label.contains("GB"), "size in \(card.label)")
+            XCTAssertTrue(app.otherElements["on-this-device-poster-\(id)"].exists, "poster on \(id)")
+        }
         save("on-this-device")
     }
 
@@ -60,5 +65,17 @@ final class OnThisDeviceUITests: XCTestCase {
         let group = app.otherElements["download-group-tv-200"]
         XCTAssertTrue(group.waitForExistence(timeout: 10))
         XCTAssertTrue(group.isHittable, "scrolled to the show")
+    }
+}
+
+extension OnThisDeviceUITests {
+    /// Only a queue (nothing finished): no "On this device" cards, but Library still links to Downloads.
+    func testQueueOnlyShowsJustTheDownloadsLink() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoScreen", "library", "-demoQueueOnlyDownloads"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Manage downloads"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.staticTexts["On this device"].exists)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier MATCHES 'on-this-device-(tv|file)-.*'")).count, 0)
     }
 }
