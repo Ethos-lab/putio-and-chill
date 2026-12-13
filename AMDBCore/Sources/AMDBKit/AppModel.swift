@@ -886,6 +886,7 @@ public final class AppModel {
 
     private static let quotaDayKey = "openSubtitlesQuotaReachedAt"
     @ObservationIgnored private var savingSubtitles: Set<Int64> = []
+    @ObservationIgnored private let openSubtitlesGate = OpenSubtitlesGate()
 
     /// A finished download's subtitles, saved next to it (`OfflineSubtitleSaver`): put.io's track in each of the
     /// languages it was started with, else the best OpenSubtitles match. `retry` is the launch pass, which looks
@@ -893,14 +894,21 @@ public final class AppModel {
     /// when the download finishes. OpenSubtitles isn't asked on a day it said the daily downloads are used up.
     public func saveOfflineSubtitles(fileID: Int64, retry: Bool = false, now: Date = Date()) async {
         guard !savingSubtitles.contains(fileID), let record = downloads.record(fileID: fileID),
-              case .done = record.state, let state = record.subtitles, SourceID.isPutio(fileID) else { return }
-        if retry {
-            guard !OfflineSubtitleSaver.missing(state.languages, fileID: fileID, cache: subtitleCache).isEmpty,
-                  OfflineSubtitlePlan.mayRetry(triedAt: state.triedAt, now: now) else { return }
-        }
+              case .done = record.state, let state = record.subtitles, SourceID.isPutio(fileID),
+              !state.languages.isEmpty else { return }
+        let missing = OfflineSubtitleSaver.missing(state.languages, fileID: fileID, cache: subtitleCache)
+        // A language nobody has is looked for on a few days only.
+        let wanted = OfflineSubtitlePlan.stillTried(missing, tries: state.tries)
+        guard !wanted.isEmpty else { return }
+        if retry { guard OfflineSubtitlePlan.mayRetry(triedAt: state.triedAt, now: now) else { return } }
         savingSubtitles.insert(fileID)
         defer { savingSubtitles.remove(fileID) }
-        let quotaAt = userDefaults.object(forKey: Self.quotaDayKey) as? Date
+        // Today counts as a try before the run starts: a run cut short (the app closed) isn't repeated at every launch.
+        let asking = OfflineSubtitlePlan.mayAskOpenSubtitles(quotaReachedAt: userDefaults.object(forKey: Self.quotaDayKey) as? Date, now: now)
+        await downloads.update(fileID: fileID) {
+            $0.subtitles?.triedAt = now
+            if asking { for language in wanted { $0.subtitles?.tries[OfflineSubtitlePlan.key(language), default: 0] += 1 } }
+        }
         let hasher: (@Sendable () async -> String?)? = putio.flatMap { putio in
             guard let size = state.fileSize else { return nil }
             return {
@@ -914,15 +922,25 @@ public final class AppModel {
         }
         let saver = OfflineSubtitleSaver(putio: source, service: subtitleService,
                                          session: { [weak self] in await self?.openSubtitlesSession() }, hasher: hasher,
-                                         cache: subtitleCache, store: store)
+                                         cache: subtitleCache, store: store, gate: openSubtitlesGate)
         let context = SubtitleContext(fileID: fileID, fileName: state.fileName ?? record.title, title: record.title,
                                       tmdbID: record.tmdbID, kind: record.kind, season: record.season, episode: record.episode)
         let defaults = userDefaults
-        let outcome = await saver.save(context, languages: state.languages,
-                                       askOpenSubtitles: OfflineSubtitlePlan.mayAskOpenSubtitles(quotaReachedAt: quotaAt, now: now),
-                                       onQuotaReached: { defaults.set(now, forKey: Self.quotaDayKey) })
-        // Nothing is missing any more: nothing more to try. Otherwise today counts as this download's try.
-        await downloads.update(fileID: fileID) { $0.subtitles?.triedAt = outcome.missing.isEmpty ? nil : now }
+        // Still a finished download of this device: removed or cancelled meanwhile, nothing may be left behind.
+        let wantedStill: @MainActor () -> Bool = { [weak self] in
+            guard let record = self?.downloads.record(fileID: fileID), case .done = record.state else { return false }
+            return true
+        }
+        let outcome = await saver.save(
+            context, languages: wanted,
+            mayAskOpenSubtitles: { OfflineSubtitlePlan.mayAskOpenSubtitles(quotaReachedAt: defaults.object(forKey: Self.quotaDayKey) as? Date, now: now) },
+            isWanted: wantedStill, onQuotaReached: { defaults.set(now, forKey: Self.quotaDayKey) })
+        guard wantedStill() else {
+            subtitleCache.removePutio(fileID: fileID)
+            return
+        }
+        // Nothing is missing any more: nothing more to try.
+        if outcome.missing.isEmpty { await downloads.update(fileID: fileID) { $0.subtitles?.triedAt = nil } }
     }
 
     /// At launch: finished downloads still missing subtitle languages get another try (once a day each).

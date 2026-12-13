@@ -24,10 +24,15 @@ import Testing
         #expect(plan.fromOpenSubtitles == ["fr", "pt"])
     }
 
-    @Test func deviceLanguageWhenTheProfileHasNone() {
-        #expect(OfflineSubtitleState.languages(profile: [], device: "nl") == ["nl"])
-        #expect(OfflineSubtitleState.languages(profile: ["fa", " "], device: "nl") == ["fa"])
-        #expect(OfflineSubtitleState.languages(profile: [], device: nil).isEmpty)
+    @Test func noLanguagesMeansOff() {
+        #expect(OfflineSubtitleState.languages(profile: []).isEmpty)
+        #expect(OfflineSubtitleState.languages(profile: [" "]).isEmpty)
+        #expect(OfflineSubtitleState.languages(profile: ["fa", " "]) == ["fa"])
+    }
+
+    @Test func aLanguageIsTriedSevenDaysThenLeftAlone() {
+        #expect(OfflineSubtitlePlan.stillTried(["de", "fr"], tries: ["de": 7, "fr": 6]) == ["fr"])
+        #expect(OfflineSubtitlePlan.stillTried(["de"], tries: [:]) == ["de"])
     }
 
     @Test func missingLanguagesAreTriedOncePerDay() {
@@ -63,6 +68,10 @@ private final class FakeOpenSubtitles: SubtitleService, @unchecked Sendable {
     private var searchesStore: [SubtitleSearch] = []
     private var downloadsStore: [Int] = []
     var quotaReached = false
+    /// Runs inside a download, to change things while it is in flight.
+    var duringDownload: (@MainActor () async -> Void)?
+    private var attemptsStore = 0
+    var downloadAttempts: Int { lock.withLock { attemptsStore } }
     var searches: [SubtitleSearch] { lock.withLock { searchesStore } }
     var downloads: [Int] { lock.withLock { downloadsStore } }
     /// Language → file id.
@@ -74,6 +83,8 @@ private final class FakeOpenSubtitles: SubtitleService, @unchecked Sendable {
         return [SubtitleResult(fileID: id, language: language, release: "Release.\(language)", downloads: 10)]
     }
     func download(fileID: Int, login: OpenSubtitlesLogin?) async throws -> SubtitleDownload {
+        lock.withLock { attemptsStore += 1 }
+        await duringDownload?()
         if quotaReached { throw OpenSubtitlesError.quotaReached }
         lock.withLock { downloadsStore.append(fileID) }
         return SubtitleDownload(link: URL(string: "https://dl.test/\(fileID).srt")!, remaining: 4)
@@ -153,10 +164,10 @@ private final class FakeOpenSubtitles: SubtitleService, @unchecked Sendable {
     @Test func theSearchCarriesTheFilesHash() async {
         let service = FakeOpenSubtitles()
         let saver = OfflineSubtitleSaver(putio: nil, service: service, hasher: { "abc123" }, cache: SubtitleFileCache(directory: nil),
-                                         store: LocalStore(fileURL: nil))
+                                         store: LocalStore(fileURL: nil), gate: OpenSubtitlesGate())
         let context = SubtitleContext(fileID: 9, fileName: "Severance.S02E03.mkv", title: "Severance", tmdbID: 95396, kind: .tv,
                                       season: 2, episode: 3)
-        let outcome = await saver.save(context, languages: ["de"], askOpenSubtitles: true)
+        let outcome = await saver.save(context, languages: ["de"], mayAskOpenSubtitles: { true })
         #expect(service.searches.first == SubtitleSearch(tmdbID: 95396, kind: .tv, season: 2, episode: 3, query: nil,
                                                          languages: ["de"], movieHash: "abc123"))
         #expect(outcome.missing.isEmpty)
@@ -239,6 +250,114 @@ private final class FakeOpenSubtitles: SubtitleService, @unchecked Sendable {
                                                   episode: nil, state: .done(relativePath: "Library/Originals/7.mkv")))
         await app.saveOfflineSubtitles(fileID: 7, now: Self.day)
         #expect(cache.readPutioList(fileID: 7) == nil)
+    }
+
+    @Test func offSavesNothingAndSpendsNoQuota() async {
+        let putio = FakePutio()
+        putio.subtitleTracks = Self.tracks
+        let cache = SubtitleFileCache(directory: nil)
+        let service = FakeOpenSubtitles()
+        let app = makeApp(putio, service, cache: cache)
+        await finish(app, languages: [])
+        await app.saveOfflineSubtitles(fileID: 7, now: Self.day)
+        #expect(cache.readPutioList(fileID: 7) == nil)
+        #expect(service.searches.isEmpty)
+        #expect(service.downloadAttempts == 0)
+        // A profile set to Off at start records no languages.
+        var settings = app.settings
+        settings.subtitleLanguages = []
+        app.updateSettings(settings)
+        #expect(app.offlineSubtitleState(fileName: nil, fileSize: nil).languages.isEmpty)
+    }
+
+    @Test func aDownloadRemovedWhileItsSubtitlesAreComingLeavesNothingBehind() async {
+        let putio = FakePutio()
+        putio.subtitleTracks = Self.tracks
+        let cache = SubtitleFileCache(directory: nil)
+        let service = FakeOpenSubtitles()
+        let app = makeApp(putio, service, cache: cache)
+        service.duringDownload = {
+            // What OfflineDownloader.remove does.
+            app.removeOfflineSubtitles(fileID: 7)
+            await app.downloads.remove(fileID: 7)
+        }
+        await finish(app, languages: ["en", "de"])
+        await app.saveOfflineSubtitles(fileID: 7, now: Self.day)
+        #expect(cache.readPutioList(fileID: 7) == nil)
+        #expect(OfflineSubtitleSaver.savedTracks(fileID: 7, cache: cache).isEmpty)
+        #expect(cache.readSavedExtras(fileID: 7).isEmpty)
+        #expect(cache.readPutio(fileID: 7, key: "ost-11") == nil)
+    }
+
+    @Test func nothingIsWrittenOnceTheDownloadIsNoLongerWanted() async {
+        final class Box: @unchecked Sendable { var wanted = true }
+        let box = Box()
+        let cache = SubtitleFileCache(directory: nil)
+        let listed = Self.tracks
+        let source = PutioSubtitleSource(list: { listed }, text: { _ in box.wanted = false; return "1\n00:00:01,000 --> 00:00:02,000\nHi\n" })
+        let saver = OfflineSubtitleSaver(putio: source, service: nil, cache: cache, store: LocalStore(fileURL: nil), gate: OpenSubtitlesGate())
+        let context = SubtitleContext(fileID: 7, fileName: "a.mkv", title: "A", tmdbID: nil, kind: nil, season: nil, episode: nil)
+        _ = await saver.save(context, languages: ["en", "fa"], mayAskOpenSubtitles: { false }, isWanted: { box.wanted })
+        #expect(cache.readPutio(fileID: 7, key: "en1") == nil)
+        #expect(cache.readPutio(fileID: 7, key: "fa1") == nil)
+    }
+
+    @Test func aSecondRunSeesTheQuotaTheFirstHit() async {
+        let putio = FakePutio()
+        let service = FakeOpenSubtitles()
+        service.quotaReached = true
+        let app = makeApp(putio, service)
+        await finish(app, languages: ["de"], fileID: 7)
+        await finish(app, languages: ["fr"], fileID: 8)
+        async let first: Void = app.saveOfflineSubtitles(fileID: 7, now: Self.day)
+        async let second: Void = app.saveOfflineSubtitles(fileID: 8, now: Self.day)
+        _ = await (first, second)
+        #expect(service.downloadAttempts == 1)
+    }
+
+    @Test func openSubtitlesIsOfferedTheLanguageWhenPutiosTrackIsEmpty() async {
+        let putio = FakePutio()
+        putio.subtitleTracks = [PutioSubtitle(key: "de1", language: "German", languageCode: "ger", source: "mkv")]
+        let cache = SubtitleFileCache(directory: nil)
+        let service = FakeOpenSubtitles()
+        let source = PutioSubtitleSource(list: { putio.subtitleTracks }, text: { _ in "" })
+        let saver = OfflineSubtitleSaver(putio: source, service: service, cache: cache, store: LocalStore(fileURL: nil),
+                                         gate: OpenSubtitlesGate())
+        let context = SubtitleContext(fileID: 7, fileName: "a.mkv", title: "A", tmdbID: 1, kind: .movie, season: nil, episode: nil)
+        let outcome = await saver.save(context, languages: ["de"], mayAskOpenSubtitles: { true })
+        #expect(service.downloads == [11])
+        #expect(outcome.missing.isEmpty)
+    }
+
+    @Test func theTryIsRecordedBeforeTheRunStarts() async {
+        let putio = FakePutio()
+        let service = FakeOpenSubtitles()
+        let app = makeApp(putio, service)
+        await finish(app, languages: ["de"])
+        service.duringDownload = { #expect(app.downloads.record(fileID: 7)?.subtitles?.triedAt == Self.day) }
+        await app.saveOfflineSubtitles(fileID: 7, now: Self.day)
+        #expect(service.downloadAttempts == 1)
+    }
+
+    @Test func aLanguageNobodyHasIsGivenUpAfterSevenDays() async {
+        let service = FakeOpenSubtitles()
+        let app = makeApp(FakePutio(), service)
+        await finish(app, languages: ["ja"])
+        for day in 0..<10 { await app.retryOfflineSubtitles(now: Self.day.addingTimeInterval(Double(day) * 30 * 3600)) }
+        #expect(service.searches.filter { $0.languages == ["ja"] }.count == 7 * 2)  // id search, then title search
+    }
+
+    @Test func aBuild60DownloadListsEveryTrackItSaved() async {
+        let cache = SubtitleFileCache(directory: nil)
+        cache.writePutioList(Self.tracks, fileID: 7)
+        for track in Self.tracks { cache.writePutio("1\n00:00:01,000 --> 00:00:02,000\nHi\n", fileID: 7, key: track.key) }
+        let offline = SubtitleFinder(context: SubtitleContext(fileID: 7, fileName: "a.mkv", title: "A", tmdbID: nil, kind: nil,
+                                                              season: nil, episode: nil),
+                                     service: nil, putio: PutioSubtitleSource(list: { throw URLError(.notConnectedToInternet) },
+                                                                              text: { _ in throw URLError(.notConnectedToInternet) }),
+                                     store: LocalStore(fileURL: nil), cache: cache, language: "en")
+        await offline.restore()
+        #expect(Set(offline.putioTracks.map(\.key)) == ["fa1", "en1"])
     }
 
     @Test func aStartedDownloadRemembersTheProfilesLanguages() {

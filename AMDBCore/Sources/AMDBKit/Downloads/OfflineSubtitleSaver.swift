@@ -20,12 +20,13 @@ public struct OfflineSubtitleSaver {
     let hasher: (@Sendable () async -> String?)?
     let cache: SubtitleFileCache
     let store: LocalStore
+    let gate: OpenSubtitlesGate
 
     public init(putio: PutioSubtitleSource?, service: (any SubtitleService)?,
                 session: @escaping @MainActor () async -> OpenSubtitlesLogin? = { nil },
-                hasher: (@Sendable () async -> String?)? = nil, cache: SubtitleFileCache, store: LocalStore) {
+                hasher: (@Sendable () async -> String?)? = nil, cache: SubtitleFileCache, store: LocalStore, gate: OpenSubtitlesGate) {
         self.putio = putio; self.service = service; self.session = session; self.hasher = hasher
-        self.cache = cache; self.store = store
+        self.cache = cache; self.store = store; self.gate = gate
     }
 
     /// The profile's languages with a subtitle saved for the file (put.io's or OpenSubtitles').
@@ -36,59 +37,59 @@ public struct OfflineSubtitleSaver {
 
     /// Languages in `wanted` with nothing saved yet.
     public static func missing(_ wanted: [String], fileID: Int64, cache: SubtitleFileCache) -> [String] {
-        let have = Set(savedTracks(fileID: fileID, cache: cache).compactMap { track in
-            (track.languageCode ?? track.language).map(LanguageMatcher.code).map(LanguageMatcher.normalize)
-        })
-        return wanted.filter { !have.contains(LanguageMatcher.normalize($0)) }
+        let have = Set(savedTracks(fileID: fileID, cache: cache).compactMap { ($0.languageCode ?? $0.language).map(OfflineSubtitlePlan.key) })
+        return wanted.filter { !have.contains(OfflineSubtitlePlan.key($0)) }
     }
 
-    /// One run for one download. `askOpenSubtitles` false: put.io's tracks only (OpenSubtitles said today's
-    /// downloads are used up).
-    public func save(_ context: SubtitleContext, languages wanted: [String], askOpenSubtitles: Bool,
-                     onQuotaReached: @MainActor () -> Void = {}) async -> Outcome {
+    /// One run for one download. `mayAskOpenSubtitles` is asked again before every OpenSubtitles call (the quota can
+    /// be hit by another download meanwhile), and OpenSubtitles work is one at a time across downloads (`gate`).
+    /// `isWanted` is asked before every write: a download removed meanwhile gets nothing saved.
+    public func save(_ context: SubtitleContext, languages wanted: [String], mayAskOpenSubtitles: @MainActor () -> Bool,
+                     isWanted: @MainActor () -> Bool = { true }, onQuotaReached: @MainActor () -> Void = {}) async -> Outcome {
         let fileID = context.fileID
         var tracks = cache.readPutioList(fileID: fileID) ?? []
         if let putio, let listed = try? await putio.list() {
             tracks = listed
-            cache.writePutioList(listed, fileID: fileID)
+            if isWanted() { cache.writePutioList(listed, fileID: fileID) }
         }
-        let saved = Self.savedTracks(fileID: fileID, cache: cache).compactMap { ($0.languageCode ?? $0.language).map(LanguageMatcher.code) }
+        let saved = Self.savedTracks(fileID: fileID, cache: cache).compactMap { ($0.languageCode ?? $0.language) }
         let plan = OfflineSubtitlePlan.languages(profile: wanted, saved: saved, putioTracks: tracks)
         if let putio {
             for track in plan.fromPutio {
-                guard let text = try? await putio.text(track.key), !text.isEmpty else { continue }
+                guard let text = try? await putio.text(track.key), !text.isEmpty, isWanted() else { continue }
                 cache.writePutio(text, fileID: fileID, key: track.key)
             }
         }
         var quota = false
-        if askOpenSubtitles, let service {
-            var hash: String?
-            var hashed = false
-            for language in Self.stillMissing(plan.fromOpenSubtitles, fileID: fileID, cache: cache) {
-                if !hashed { hash = await hasher?(); hashed = true }
-                guard let found = await Self.find(language, context: context, hash: hash, service: service) else { continue }
-                do {
-                    guard let text = try await text(of: found, service: service) else { continue }
-                    let track = PutioSubtitle(key: "ost-\(found.fileID)", language: SubtitleMenu.displayName(found.language),
-                                              languageCode: found.language, name: found.release, source: OfflineSubtitlePlan.savedSource)
-                    cache.writePutio(text, fileID: fileID, key: track.key)
-                    cache.writeSavedExtras(cache.readSavedExtras(fileID: fileID).filter { $0.key != track.key } + [track], fileID: fileID)
-                } catch OpenSubtitlesError.quotaReached {
-                    quota = true
-                    onQuotaReached()
-                    break
-                } catch {
-                    continue
+        // Whatever is still missing: put.io has nothing, or its track came back empty.
+        let toFind = Self.missing(wanted, fileID: fileID, cache: cache)
+        if let service, !toFind.isEmpty, isWanted() {
+            await gate.run {
+                var hash: String?
+                var hashed = false
+                for language in toFind {
+                    guard mayAskOpenSubtitles(), isWanted() else { break }
+                    if !hashed { hash = await hasher?(); hashed = true }
+                    guard let found = await Self.find(language, context: context, hash: hash, service: service) else { continue }
+                    do {
+                        guard mayAskOpenSubtitles() else { break }
+                        guard let text = try await text(of: found, service: service), isWanted() else { continue }
+                        let track = PutioSubtitle(key: "ost-\(found.fileID)", language: SubtitleMenu.displayName(found.language),
+                                                  languageCode: found.language, name: found.release, source: OfflineSubtitlePlan.savedSource)
+                        cache.writePutio(text, fileID: fileID, key: track.key)
+                        cache.writeSavedExtras(cache.readSavedExtras(fileID: fileID).filter { $0.key != track.key } + [track], fileID: fileID)
+                    } catch OpenSubtitlesError.quotaReached {
+                        quota = true
+                        onQuotaReached()
+                        break
+                    } catch {
+                        continue
+                    }
                 }
             }
         }
-        await turnOnDefault(fileID: fileID, wanted: wanted)
+        if isWanted() { await turnOnDefault(fileID: fileID, wanted: wanted) }
         return Outcome(missing: Self.missing(wanted, fileID: fileID, cache: cache), quotaReached: quota)
-    }
-
-    private static func stillMissing(_ languages: [String], fileID: Int64, cache: SubtitleFileCache) -> [String] {
-        let missing = Set(missing(languages, fileID: fileID, cache: cache))
-        return languages.filter { missing.contains($0) }
     }
 
     private static func find(_ language: String, context: SubtitleContext, hash: String?, service: any SubtitleService) async -> SubtitleResult? {
@@ -127,5 +128,22 @@ public struct OfflineSubtitleSaver {
         guard let pick = SubtitleFinder.bestTrack(saved, for: wanted) else { return }
         let choice = SubtitleFinder.choice(for: pick)
         await store.update { $0.subtitleChoices[fileID] = choice }
+    }
+}
+
+/// OpenSubtitles work one download at a time, so a quota answer reaches the next download before it asks, and
+/// searches and downloads from several finished downloads don't arrive at once.
+@MainActor
+public final class OpenSubtitlesGate {
+    private var busy = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    public init() {}
+
+    func run<T>(_ body: () async -> T) async -> T {
+        if busy { await withCheckedContinuation { waiting.append($0) } } else { busy = true }
+        let result = await body()
+        if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() }
+        return result
     }
 }
