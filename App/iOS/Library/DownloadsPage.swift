@@ -18,6 +18,7 @@ struct DownloadsPage: View {
         // A Kids profile: only downloads of titles rated for the child's age.
         let records = app.kidsVisible(app.downloads.records, ref: LibraryView.ref)
         let groups = DownloadGroup.groups(records)
+        ScrollViewReader { proxy in
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -74,6 +75,13 @@ struct DownloadsPage: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Metrics.gutter(sizeClass))
             .padding(.bottom, sizeClass == .compact && railEdge == nil ? Metrics.tabBarInset(sizeClass) + 30 : 40)
+        }
+        .task(id: groups.map(\.id)) {
+            // Opened from a Library card: scroll to that show (once its group is there).
+            guard let focus = router.downloadsFocus, groups.contains(where: { $0.id == focus }) else { return }
+            router.downloadsFocus = nil
+            withAnimation { proxy.scrollTo(focus, anchor: .top) }
+        }
         }
         .ambientBackground()
         .toolbar(.hidden, for: .navigationBar)
@@ -182,6 +190,7 @@ struct DownloadsPage: View {
         .glassRounded(18)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("download-group-\(group.id)")
+        .id(group.id)
     }
 
     /// Play (offline), progress (tap to pause), resume, try again or Download Again; ⋯ for pausing, streaming instead
@@ -307,7 +316,7 @@ struct DownloadsPage: View {
 }
 
 /// Downloads of one movie, or all downloaded episodes of one show (in season and episode order).
-private struct DownloadGroup: Identifiable {
+struct DownloadGroup: Identifiable {
     let id: String
     let title: String
     let posterPath: String?
@@ -315,11 +324,16 @@ private struct DownloadGroup: Identifiable {
     let isShow: Bool
     var records: [DownloadRecord]
 
+    /// "tv-<tmdb>" for every episode of a show, "file-<id>" for a movie or other file.
+    static func id(of record: DownloadRecord) -> String {
+        record.kind == .tv ? "tv-\(record.tmdbID.map(String.init) ?? record.title)" : "file-\(record.fileID)"
+    }
+
     static func groups(_ records: [DownloadRecord]) -> [DownloadGroup] {
         var groups: [DownloadGroup] = []
         for record in records {
             let isShow = record.kind == .tv
-            let key = isShow ? "tv-\(record.tmdbID.map(String.init) ?? record.title)" : "file-\(record.fileID)"
+            let key = id(of: record)
             if let index = groups.firstIndex(where: { $0.id == key }) {
                 groups[index].records.append(record)
             } else {

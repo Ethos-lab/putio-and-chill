@@ -25,14 +25,14 @@ final class DownloadsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 15), "player opens")
         app.buttons["Close"].tap()
 
-        // The Library card's ⋯ menu offers device or stream.
+        // The Library's "On this device" card is a show (one episode): the hold menu offers the title and removal.
         XCTAssertTrue(app.buttons["Home"].waitForExistence(timeout: 10))
         app.buttons["Library"].tap()
-        let more = app.buttons["More for Severance"]
-        XCTAssertTrue(more.waitForExistence(timeout: 10))
-        more.tap()
-        XCTAssertTrue(app.buttons["Stream from put.io"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Play from This Device"].exists)
+        let card = app.buttons["on-this-device-tv-200"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        card.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Go to Show"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Remove All Downloads"].exists)
         let menu = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); menu.name = "menu"; menu.lifetime = .keepAlways; add(menu)
     }
 

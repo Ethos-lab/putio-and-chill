@@ -188,7 +188,13 @@ final class Router {
     func openPerson(_ id: Int) { push(.person(id)) }
     func openCollection(_ id: Int) { push(.collection(id)) }
     func openMyList() { push(.myList) }
-    func openDownloads() { push(.downloads) }
+    /// The Downloads page's group to scroll to when it opens (a Library card's show).
+    var downloadsFocus: String?
+
+    func openDownloads(focus: String? = nil) {
+        downloadsFocus = focus
+        push(.downloads)
+    }
     func openFiles() { push(.files(.root)) }
     func openFolder(_ folder: FilesFolder) { push(.files(folder)) }
     func openTrash() { push(.trash) }

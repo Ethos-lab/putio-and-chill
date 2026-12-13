@@ -91,6 +91,9 @@ enum DemoMode {
     /// `-demoSecondCopy`: a second copy of Severance S2 E4 (the downloaded episode) is in the demo put.io.
     static var hasSecondCopy: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoSecondCopy") }
     static let secondCopyID: Int64 = 8
+    /// `-demoDownloadGroups`: finished downloads of one movie (Heat) and three episodes of Severance, plus a waiting
+    /// one that the Library row leaves out.
+    static var hasDownloadGroups: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoDownloadGroups") }
     /// `-demoSlowDownloads`: the pretend stream downloads take about a minute (2% a second), so the queue, Pause and
     /// Resume can be watched.
     static var slowDownloads: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoSlowDownloads") }
@@ -192,6 +195,18 @@ enum DemoMode {
                                                         kind: .tv, season: 2, episode: 4, state: .done(relativePath: seededDownloadPath)))
             // The queue screen asks for Heat itself (one of its five).
             guard screen != "download-queue" else { return }
+            if hasDownloadGroups {
+                let show = DemoCatalog.shows[0].tmdbID
+                await model.downloads.upsert(DownloadRecord(fileID: 4, title: "Heat", posterPath: nil, tmdbID: DemoCatalog.movies[7].tmdbID,
+                                                            kind: .movie, season: nil, episode: nil, state: .done(relativePath: seededDownloadPath)))
+                for (id, episode) in [(Int64(21), 5), (22, 6)] {
+                    await model.downloads.upsert(DownloadRecord(fileID: id, title: "Severance", posterPath: nil, tmdbID: show, kind: .tv,
+                                                                season: 2, episode: episode, state: .done(relativePath: seededDownloadPath)))
+                }
+                await model.downloads.upsert(DownloadRecord(fileID: 23, title: "Severance", posterPath: nil, tmdbID: show, kind: .tv,
+                                                            season: 2, episode: 7, state: .queued))
+                return
+            }
             await model.downloads.upsert(DownloadRecord(fileID: 4, title: "Heat", posterPath: nil, tmdbID: DemoCatalog.movies[7].tmdbID,
                                                         kind: .movie, season: nil, episode: nil, state: .downloading(progress: 0.42)))
         }

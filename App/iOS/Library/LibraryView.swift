@@ -76,9 +76,7 @@ struct LibraryView: View {
                             .foregroundStyle(.white.opacity(0.75))
                             .accessibilityLabel("Manage downloads")
                     }
-                    Shelf {
-                        HStack(spacing: 12) { ForEach(downloads) { DownloadCard(record: $0) } }
-                    }
+                    OnThisDeviceRow(records: downloads, allRecords: app.downloads.records, width: width)
                 }
                 if !saved.isEmpty {
                     HStack {
@@ -276,62 +274,6 @@ private struct TransferCard: View {
         .padding(12)
         .frame(width: 320)
         .glassRounded(16)
-    }
-}
-
-private struct DownloadCard: View {
-    let record: DownloadRecord
-    @Environment(AppModel.self) private var app
-    @Environment(Router.self) private var router
-    @Environment(OfflineDownloader.self) private var downloader
-
-    private var isDone: Bool { if case .done = record.state { true } else { false } }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Button { play(.device) } label: {
-                HStack(spacing: 12) {
-                    RemoteImage(path: record.posterPath, size: "w185", seed: record.title)
-                        .frame(width: 44, height: 66).clipShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay { if isDone { Image(systemName: "play.fill").font(.caption).padding(6).background(.black.opacity(0.55), in: Circle()) } }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(record.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(status).font(.caption).foregroundStyle(.white.opacity(0.65)).lineLimit(2)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.row)
-            .disabled(!isDone)
-            .accessibilityLabel(isDone ? "Play \(record.title) from this device" : record.title)
-            Menu {
-                DownloadPauseItem(record: record)
-                if isDone {
-                    Button { play(.device) } label: { Label("Play from This Device", systemImage: "play.fill") }
-                    Button { play(.stream) } label: { Label("Stream from put.io", systemImage: "icloud") }
-                }
-                Button(role: .destructive) { Task { await downloader.cancel(fileID: record.fileID) } } label: {
-                    Label(isDone ? "Remove Download" : "Cancel Download", systemImage: "trash")
-                }
-            } label: { Image(systemName: "ellipsis").frame(width: 32, height: 32) }
-            .accessibilityLabel("More for \(record.title)")
-        }
-        .padding(12)
-        .frame(width: 300)
-        .glassRounded(16)
-    }
-
-    private func play(_ source: PlaybackSource) {
-        let entry = downloader.entry(for: record)
-        router.play(entry, resumeFrom: app.library.resumeSeconds(for: entry), source: source)
-    }
-
-    private var status: String {
-        switch record.state {
-        case let .downloading(progress): "Downloading \(Int(progress * 100))%"
-        default: OfflineDownloader.label(record.state)
-        }
     }
 }
 
