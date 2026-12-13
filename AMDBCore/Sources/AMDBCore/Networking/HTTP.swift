@@ -172,6 +172,8 @@ public enum AppError: Error, Equatable, Sendable {
     case decoding(service: String, detail: String)
     case transport(String)
     case timeout(service: String)
+    /// The device has no usable connection (offline, connection dropped, host or DNS unreachable).
+    case offline(service: String)
     /// The answer was bigger than a search answer can be (5 MB).
     case tooLarge(service: String)
     /// The service wouldn't take what was sent (put.io refusing a torrent).
@@ -185,6 +187,7 @@ public enum AppError: Error, Equatable, Sendable {
         case let .decoding(service, _): "\(Self.name(service)) sent something the app couldn't read."
         case let .transport(detail): detail
         case let .timeout(service): "\(Self.name(service)) took too long to answer."
+        case let .offline(service): "\(Self.name(service)) can't be reached. Check your connection."
         case let .tooLarge(service): "\(Self.name(service)) sent an answer over 5 MB, so it wasn't read."
         case let .refused(service): "\(Self.name(service)) refused this version. Try another one."
         }
@@ -243,6 +246,12 @@ public struct HTTPRequester: Sendable {
         fatalError("unreachable")
     }
 
+    /// URLErrors that mean the device can't reach the network or the host right now.
+    static let connectionLost: Set<URLError.Code> = [
+        .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
+        .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+    ]
+
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let result: (Data, HTTPURLResponse)
         do {
@@ -255,6 +264,8 @@ public struct HTTPRequester: Sendable {
             throw CancellationError()
         } catch let error as URLError where error.code == .timedOut {
             throw AppError.timeout(service: service)
+        } catch let error as URLError where Self.connectionLost.contains(error.code) {
+            throw AppError.offline(service: service)
         } catch {
             throw AppError.transport("\(service): \(error.localizedDescription)")
         }

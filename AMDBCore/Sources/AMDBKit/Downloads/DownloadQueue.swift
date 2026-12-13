@@ -46,6 +46,17 @@ public struct DownloadQueue: Codable, Equatable, Sendable {
         for i in items.indices where items[i].status == .paused { items[i].status = .waiting }
     }
 
+    /// After decoding a saved queue: nothing is running any more, so running and waiting-for-connection items go back
+    /// in line (or wait for the connection when offline). Paused and done items stay as they are.
+    public mutating func restore(online: Bool) {
+        self.online = online
+        for i in items.indices where items[i].status == .running || items[i].status == .waitingForConnection {
+            items[i].status = online ? .waiting : .waitingForConnection
+        }
+    }
+
+    /// The caller must report connectivity (`NWPathMonitor`): `finished(_, .waitingForConnection)` while the queue
+    /// thinks it is online leaves the item waiting until `connectionChanged(online: true)` is called again.
     /// Running downloads wait for the connection and go back in line (in their old places) when it returns.
     public mutating func connectionChanged(online: Bool) {
         self.online = online
@@ -61,7 +72,9 @@ public struct DownloadQueue: Codable, Equatable, Sendable {
         case .done: set(key, .done, from: [.waiting, .running, .paused, .waitingForConnection])
         case .waitingForConnection: set(key, .waitingForConnection, from: [.running, .waiting])
         case .paused: set(key, .paused, from: [.running, .waiting])
-        case .failed, .removed: remove(key)
+        // A late failure or cancel for a paused (or finished) item must not drop it: pause keeps its place.
+        case .failed, .removed:
+            if let status = status(of: key), [.waiting, .running, .waitingForConnection].contains(status) { remove(key) }
         default: break
         }
     }

@@ -42,40 +42,50 @@ public enum DownloadPhase: Codable, Equatable, Sendable {
     }
 }
 
+/// What an error from a download means for the queue.
+public enum DownloadFailure: Equatable, Sendable {
+    /// Pause or cancel (not a failure): do not report it as one.
+    case cancelled
+    /// No connection: wait (`DownloadPhase.waitingForConnection`), and `DownloadQueue.connectionChanged(online:)` when it returns.
+    case connectionLost
+    case problem(DownloadProblem)
+}
+
 public enum DownloadProblemMapper {
-    /// nil means the connection was lost: wait for it (`DownloadPhase.waitingForConnection`) instead of failing.
-    public static func problem(for error: Error) -> DownloadProblem? {
+    private static let lostCodes: Set<Int> = [
+        NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut, NSURLErrorDataNotAllowed,
+        NSURLErrorInternationalRoamingOff, NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed,
+    ]
+
+    public static func failure(for error: Error) -> DownloadFailure {
+        if error is CancellationError { return .cancelled }
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain {
-            switch ns.code {
-            case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut,
-                 NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff:
-                return nil
-            default: break
-            }
+            if ns.code == NSURLErrorCancelled { return .cancelled }
+            if lostCodes.contains(ns.code) { return .connectionLost }
         }
-        if ns.domain == NSCocoaErrorDomain, ns.code == NSFileWriteOutOfSpaceError { return .noSpace }
-        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(ENOSPC) || ns.code == Int(EDQUOT) { return .noSpace }
-        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error, let inner = problem(forNested: underlying) {
-            return inner
+        if isNoSpace(ns) { return .problem(.noSpace) }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            if isNoSpace(underlying) { return .problem(.noSpace) }
+            if underlying.domain == NSURLErrorDomain, lostCodes.contains(underlying.code) { return .connectionLost }
         }
         if let app = error as? AppError {
             switch app {
-            case .timeout: return nil
-            // put.io has no link for a file it no longer has (404), or answers with something that isn't one.
-            case let .http(service, status) where service == "putio" && (status == 404 || status == 410): return .goneFromPutio
-            case let .decoding(service, detail) where service == "putio" && detail == "bad url": return .goneFromPutio
-            default: return .other
+            // HTTPClient turns URLErrors for a lost connection into .offline and a timeout into .timeout.
+            case .offline, .timeout: return .connectionLost
+            // put.io has no link for a file it no longer has (404/410), or answers with something that isn't one.
+            case let .http(service, status) where service == "putio" && (status == 404 || status == 410):
+                return .problem(.goneFromPutio)
+            case let .decoding(service, detail) where service == "putio" && detail == "bad url":
+                return .problem(.goneFromPutio)
+            default: return .problem(.other)
             }
         }
-        return .other
+        return .problem(.other)
     }
 
-    /// An underlying error only counts when it is itself a space problem.
-    private static func problem(forNested error: Error) -> DownloadProblem? {
-        let ns = error as NSError
-        if ns.domain == NSCocoaErrorDomain, ns.code == NSFileWriteOutOfSpaceError { return .noSpace }
-        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(ENOSPC) || ns.code == Int(EDQUOT) { return .noSpace }
-        return nil
+    private static func isNoSpace(_ ns: NSError) -> Bool {
+        (ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError)
+            || (ns.domain == NSPOSIXErrorDomain && (ns.code == Int(ENOSPC) || ns.code == Int(EDQUOT)))
     }
 }

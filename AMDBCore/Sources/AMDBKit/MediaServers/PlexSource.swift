@@ -207,7 +207,7 @@ public struct PlexSource: MediaSource {
     /// an error.
     static func isUnreachable(_ error: any Error) -> Bool {
         switch error {
-        case AppError.transport, AppError.timeout: true
+        case AppError.transport, AppError.timeout, AppError.offline: true
         case let error as URLError: error.code != .cancelled
         default: false
         }

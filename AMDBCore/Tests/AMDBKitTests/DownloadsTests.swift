@@ -111,6 +111,107 @@ import Testing
         #expect(q.status(of: keys(1)[0]) == .paused)
     }
 
+    @Test func restoreTurnsGhostRunningBackIntoLine() throws {
+        var q = filled(5)
+        for k in q.toStart() { q.started(k) }
+        q.connectionChanged(online: false)
+        q.connectionChanged(online: true)
+        for k in q.toStart() { q.started(k) }
+        var back = try JSONDecoder().decode(DownloadQueue.self, from: JSONEncoder().encode(q))
+        #expect(back.toStart().isEmpty)   // three ghosts block the line
+        back.restore(online: true)
+        #expect(back.toStart() == Array(keys(5).prefix(3)))
+        #expect(back.status(of: keys(5)[0]) == .waiting)
+    }
+
+    @Test func restoreOfflineWaitsForTheConnection() {
+        var q = filled(3)
+        for k in q.toStart() { q.started(k) }
+        q.restore(online: false)
+        #expect(keys(3).allSatisfy { q.status(of: $0) == .waitingForConnection })
+        #expect(q.toStart().isEmpty)
+        q.connectionChanged(online: true)
+        #expect(q.toStart() == keys(3))
+    }
+
+    @Test func restoreKeepsPausedAndDone() {
+        var q = filled(3)
+        q.started(keys(3)[0]); q.finished(keys(3)[0], phase: .done)
+        q.pause(keys(3)[1])
+        q.restore(online: true)
+        #expect(q.status(of: keys(3)[0]) == .done)
+        #expect(q.status(of: keys(3)[1]) == .paused)
+        #expect(q.status(of: keys(3)[2]) == .waiting)
+    }
+
+    @Test func lateFailureOrCancelDoesNotRemoveAPausedItem() {
+        var q = filled(2)
+        q.started(keys(2)[0])
+        q.pause(keys(2)[0])
+        q.finished(keys(2)[0], phase: .failed(.other))
+        q.finished(keys(2)[0], phase: .removed)
+        #expect(q.status(of: keys(2)[0]) == .paused)
+        #expect(q.items.map(\.key) == keys(2))
+    }
+
+    @Test func finishedDoesNotUndoDone() {
+        var q = filled(1)
+        q.started(keys(1)[0]); q.finished(keys(1)[0], phase: .done)
+        q.finished(keys(1)[0], phase: .failed(.other))
+        #expect(q.status(of: keys(1)[0]) == .done)
+    }
+
+    @Test func finishedWaitingForConnectionAndPaused() {
+        var q = filled(2)
+        q.started(keys(2)[0]); q.started(keys(2)[1])
+        q.finished(keys(2)[0], phase: .waitingForConnection)
+        q.finished(keys(2)[1], phase: .paused)
+        #expect(q.status(of: keys(2)[0]) == .waitingForConnection)
+        #expect(q.status(of: keys(2)[1]) == .paused)
+        q.connectionChanged(online: true)
+        #expect(q.status(of: keys(2)[0]) == .waiting)
+    }
+
+    @Test func removeDropsTheItem() {
+        var q = filled(3)
+        q.remove(keys(3)[1])
+        #expect(q.items.map(\.key) == [keys(3)[0], keys(3)[2]])
+        #expect(q.status(of: keys(3)[1]) == nil)
+        let again = q.enqueue(keys(3)[1], fileID: 2)
+        #expect(again)
+    }
+
+    @Test func enqueueWhileOfflineWaitsButDoesNotStart() {
+        var q = DownloadQueue()
+        q.connectionChanged(online: false)
+        let ok = q.enqueue(.movie(tmdb: 1), fileID: 1)
+        #expect(ok)
+        #expect(q.status(of: .movie(tmdb: 1)) == .waiting)
+        #expect(q.toStart().isEmpty)
+        q.connectionChanged(online: true)
+        #expect(q.toStart() == [.movie(tmdb: 1)])
+    }
+
+    @Test func invalidTransitionsAreNoOps() {
+        var q = filled(2)
+        q.started(keys(2)[0])
+        q.started(keys(2)[0])                      // already running
+        q.resume(keys(2)[1])                       // not paused
+        q.started(.movie(tmdb: 99))                // unknown
+        q.pause(.movie(tmdb: 99)); q.resume(.movie(tmdb: 99))
+        #expect(q.status(of: keys(2)[0]) == .running)
+        #expect(q.status(of: keys(2)[1]) == .waiting)
+        q.finished(keys(2)[0], phase: .done)
+        q.started(keys(2)[0]); q.pause(keys(2)[0])  // done stays done
+        #expect(q.status(of: keys(2)[0]) == .done)
+    }
+
+    @Test func fileIDLookup() {
+        let q = filled(2)
+        #expect(q.fileID(of: keys(2)[1]) == 2)
+        #expect(q.fileID(of: .movie(tmdb: 50)) == nil)
+    }
+
     @Test func codableRoundTrip() throws {
         var q = filled(4)
         for k in q.toStart() { q.started(k) }
@@ -128,30 +229,69 @@ import Testing
 }
 
 @Suite struct DownloadProblemTests {
+    private func failure(_ e: Error) -> DownloadFailure { DownloadProblemMapper.failure(for: e) }
+
+    @Test func theAppsRealOfflineErrorWaitsForTheConnection() async throws {
+        // What HTTPClient throws when the device is offline (a URLError other than timeout/cancel).
+        struct Offline: HTTPTransport {
+            let code: URLError.Code
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw URLError(code) }
+        }
+        for code in [URLError.Code.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .cannotFindHost,
+                     .cannotConnectToHost, .dnsLookupFailed, .internationalRoamingOff] {
+            let client = HTTPRequester(service: "putio", transport: Offline(code: code))
+            do {
+                _ = try await client.data(URLRequest(url: URL(string: "https://api.put.io/x")!))
+                Issue.record("should throw")
+            } catch {
+                #expect(error as? AppError == .offline(service: "putio"))
+                #expect(failure(error) == .connectionLost)
+            }
+        }
+    }
+
+    @Test func cancellationIsItsOwnResult() async {
+        #expect(failure(CancellationError()) == .cancelled)
+        #expect(failure(URLError(.cancelled)) == .cancelled)
+        #expect(failure(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)) == .cancelled)
+    }
+
+    @Test func hostFailuresAreConnectionLoss() {
+        for code in [NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed] {
+            #expect(failure(NSError(domain: NSURLErrorDomain, code: code)) == .connectionLost)
+        }
+    }
+
+    @Test func failureWrapsProblems() {
+        #expect(failure(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))) == .problem(.noSpace))
+        #expect(failure(AppError.http(service: "putio", status: 404)) == .problem(.goneFromPutio))
+        #expect(failure(NSError(domain: "x", code: 1)) == .problem(.other))
+    }
+
     @Test func connectionLossIsNil() {
         for code in [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut] {
-            #expect(DownloadProblemMapper.problem(for: NSError(domain: NSURLErrorDomain, code: code)) == nil)
+            #expect(failure(NSError(domain: NSURLErrorDomain, code: code)) == .connectionLost)
         }
-        #expect(DownloadProblemMapper.problem(for: AppError.timeout(service: "putio")) == nil)
+        #expect(failure(AppError.timeout(service: "putio")) == .connectionLost)
     }
 
     @Test func outOfSpace() {
-        #expect(DownloadProblemMapper.problem(for: NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)) == .noSpace)
-        #expect(DownloadProblemMapper.problem(for: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))) == .noSpace)
+        #expect(failure(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)) == .problem(.noSpace))
+        #expect(failure(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))) == .problem(.noSpace))
         let wrapped = NSError(domain: "AVFoundationErrorDomain", code: -11800,
                               userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])
-        #expect(DownloadProblemMapper.problem(for: wrapped) == .noSpace)
+        #expect(failure(wrapped) == .problem(.noSpace))
     }
 
     @Test func noLinkFromPutio() {
-        #expect(DownloadProblemMapper.problem(for: AppError.http(service: "putio", status: 404)) == .goneFromPutio)
-        #expect(DownloadProblemMapper.problem(for: AppError.decoding(service: "putio", detail: "bad url")) == .goneFromPutio)
+        #expect(failure(AppError.http(service: "putio", status: 404)) == .problem(.goneFromPutio))
+        #expect(failure(AppError.decoding(service: "putio", detail: "bad url")) == .problem(.goneFromPutio))
     }
 
     @Test func everythingElseIsOther() {
-        #expect(DownloadProblemMapper.problem(for: AppError.http(service: "putio", status: 500)) == .other)
-        #expect(DownloadProblemMapper.problem(for: NSError(domain: "x", code: 1)) == .other)
-        #expect(DownloadProblemMapper.problem(for: NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)) == .other)
+        #expect(failure(AppError.http(service: "putio", status: 500)) == .problem(.other))
+        #expect(failure(NSError(domain: "x", code: 1)) == .problem(.other))
+        #expect(failure(NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)) == .problem(.other))
     }
 
     @Test func exactMessages() {
@@ -180,6 +320,10 @@ import Testing
     @Test func largerWhenNonePlayed() {
         let copies = [DownloadRecordSummary(fileID: 1, bytes: 100), DownloadRecordSummary(fileID: 2, bytes: 900)]
         #expect(DownloadDuplicates.keep(copies, lastPlayed: [:]) == 2)
+    }
+
+    @Test func emptyHasNoCopyToKeep() {
+        #expect(DownloadDuplicates.keep([], lastPlayed: [:]) == nil)
     }
 
     @Test func tieIsStable() {

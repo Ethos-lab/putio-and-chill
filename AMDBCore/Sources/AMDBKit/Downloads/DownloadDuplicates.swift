@@ -9,8 +9,8 @@ public struct DownloadRecordSummary: Equatable, Sendable {
 
 public enum DownloadDuplicates {
     /// The file id of the copy to keep: the one played last, else the larger (then the lower id, so it is stable).
-    /// `lastPlayed` is by file id; copies never played are not in it.
-    public static func keep(_ copies: [DownloadRecordSummary], lastPlayed: [Int64: Date]) -> Int64 {
+    /// nil when there are no copies. `lastPlayed` is by file id; copies never played are not in it.
+    public static func keep(_ copies: [DownloadRecordSummary], lastPlayed: [Int64: Date]) -> Int64? {
         let best = copies.min { a, b in
             switch (lastPlayed[a.fileID], lastPlayed[b.fileID]) {
             case let (x?, y?) where x != y: return x > y
@@ -19,6 +19,6 @@ public enum DownloadDuplicates {
             default: return a.bytes != b.bytes ? a.bytes > b.bytes : a.fileID < b.fileID
             }
         }
-        return best?.fileID ?? 0
+        return best?.fileID
     }
 }
