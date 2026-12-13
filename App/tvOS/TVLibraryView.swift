@@ -177,10 +177,10 @@ struct TVLibraryView: View {
                 let resume = app.library.startSeconds(for: entry)
                 let badge = app.library.isWatched(entry) ? "✓ Watched"
                     : resume >= 30 ? app.library.remainingSeconds(for: entry).map(Format.left) ?? "Resume \(Format.clock(resume))" : nil
-                TVPosterButton(item: TVEntryShelf.item(match), badge: badge) {
+                TVPosterButton(item: TVEntryShelf.item(match), badge: badge, goToMenu: false) {
                     router.open(TVEntryShelf.item(match))
                 }
-                .contextMenu {
+                .tvTitleMenu(entry) {
                     Button("Play") { router.play(entry, from: resume) }
                     // Fix Match searches the whole catalog, and deleting is the parent's: neither in a Kids profile.
                     if !app.isKidsActive {
@@ -193,8 +193,8 @@ struct TVLibraryView: View {
             let item = CatalogItem(tmdbID: tmdbID, mediaType: .tv, title: title, posterPath: posterPath)
             // Every episode in put.io watched: ✓.
             let watched = !episodes.isEmpty && episodes.allSatisfy(app.library.isWatched)
-            TVPosterButton(item: item, badge: "\(episodes.count) ep" + (watched ? " · ✓" : "")) { router.open(item) }
-                .contextMenu {
+            TVPosterButton(item: item, badge: "\(episodes.count) ep" + (watched ? " · ✓" : ""), goToMenu: false) { router.open(item) }
+                .tvTitleMenu(item) {
                     if !app.isKidsActive {
                         Button("Fix Match…") { router.open(.fixMatch(.entries(episodes))) }
                         let putio = episodes.filter(\.isPutio)
@@ -216,7 +216,7 @@ struct TVLibraryView: View {
                 .background(Color(white: 0.1))
             }
             .buttonStyle(.card)
-            .contextMenu {
+            .tvTitleMenu(entry) {
                 // (Unmatched files never reach a Kids profile's grid; this is a second check.)
                 if !app.isKidsActive {
                     Button("Fix Match…") { router.open(.fixMatch(.entries([entry]))) }

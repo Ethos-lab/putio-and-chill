@@ -243,7 +243,7 @@ struct FilesPage: View {
         .listRowBackground(Color.clear)
         .listRowSeparatorTint(.white.opacity(0.08))
         .listRowInsets(EdgeInsets(top: 6, leading: Metrics.gutter(sizeClass), bottom: 6, trailing: Metrics.gutter(sizeClass)))
-        .contextMenu { if !selecting { menu(file) } }
+        .titleMenu(selecting ? nil : entry(file).titleItem) { if !selecting { menu(file) } }
         .swipeActions(edge: .trailing) {
             if !selecting {
                 Button(role: .destructive) { deleting = [file.id] } label: { Label("Delete", systemImage: "trash") }

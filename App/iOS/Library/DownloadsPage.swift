@@ -154,7 +154,7 @@ struct DownloadsPage: View {
                 if group.isShow {
                     Menu {
                         if let tmdbID = group.tmdbID {
-                            Button { router.open(CatalogItem(tmdbID: tmdbID, mediaType: .tv, title: group.title, posterPath: group.posterPath)) } label: {
+                            Button { router.showTitle(CatalogItem(tmdbID: tmdbID, mediaType: .tv, title: group.title, posterPath: group.posterPath)) } label: {
                                 Label("Go to Show", systemImage: "info.circle")
                             }
                         }
@@ -188,6 +188,7 @@ struct DownloadsPage: View {
         }
         .padding(14)
         .glassRounded(18)
+        .titleMenu(group.titleItem)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("download-group-\(group.id)")
         .id(group.id)
@@ -329,6 +330,13 @@ struct DownloadGroup: Identifiable {
     /// "tv-<tmdb>" for every episode of a show, "file-<id>" for a movie or other file.
     static func id(of record: DownloadRecord) -> String {
         record.kind == .tv ? "tv-\(record.tmdbID.map(String.init) ?? record.title)" : "file-\(record.fileID)"
+    }
+
+    /// The movie or show for "Go to"; nil for a file that isn't matched.
+    var titleItem: CatalogItem? {
+        guard let tmdbID else { return nil }
+        if isShow { return CatalogItem(tmdbID: tmdbID, mediaType: .tv, title: title, posterPath: posterPath) }
+        return records.first?.titleItem
     }
 
     static func groups(_ records: [DownloadRecord]) -> [DownloadGroup] {

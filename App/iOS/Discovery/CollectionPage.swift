@@ -204,6 +204,7 @@ private struct CollectionRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.lift)
+        .titleMenu(item)
         .accessibilityLabel("\(index). \(item.title)")
     }
 }

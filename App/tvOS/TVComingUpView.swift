@@ -81,7 +81,7 @@ struct TVComingUpView: View {
                 ForEach(episodes, id: \.1.id) { label, episode in
                     TVWideCard(title: episode.show.title,
                                subtitle: "\(label) · S\(episode.season) E\(episode.episode) · \(episode.name)",
-                               imagePath: episode.stillPath ?? episode.show.backdropPath) {
+                               imagePath: episode.stillPath ?? episode.show.backdropPath, goTo: episode.show) {
                         router.open(episode.show)
                     }
                 }

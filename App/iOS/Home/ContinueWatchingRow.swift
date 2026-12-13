@@ -64,7 +64,7 @@ struct UpNextCardView: View {
             .hoverEffect(.lift)
         }
         .buttonStyle(.lift)
-        .modifier(HoldMenu(remove: remove, details: ("Go to Show", { router.showTitle(card.titleItem) }), holdAction: openShow))
+        .modifier(HoldMenu(remove: remove, item: card.titleItem, holdAction: openShow))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([card.showTitle, card.label, card.name].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint(card.isInPutio ? "Plays it. Touch and hold for the show" : "Opens the show on this episode")

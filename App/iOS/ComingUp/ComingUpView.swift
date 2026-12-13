@@ -126,6 +126,7 @@ private struct BoxOfficeRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .titleMenu(item.item)
     }
 }
 
@@ -148,6 +149,7 @@ private struct EpisodeRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .titleMenu(episode.show)
             EpisodeBell(show: episode.show)
         }
         .padding(8)
@@ -214,6 +216,7 @@ private struct DatedRow: View {
                             }
                         }
                         .buttonStyle(.lift)
+                        .titleMenu(dated.item)
                     }
                 }
                 .padding(.horizontal, Metrics.gutter(sizeClass))

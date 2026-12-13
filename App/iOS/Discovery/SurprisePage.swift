@@ -348,7 +348,7 @@ struct SurprisePage: View {
                             }
                             .buttonStyle(.lift)
                             .accessibilityLabel(item.title)
-                            .contextMenu {
+                            .titleMenu(item) {
                                 if !blast { Button("Seen it", systemImage: "eye") { seenIt(item) } }
                             }
                         }

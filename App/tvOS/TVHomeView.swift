@@ -49,7 +49,7 @@ struct TVHomeView: View {
                 if !trending.isEmpty {
                     TVShelf(title: "Trending") {
                         ForEach(trending) { item in
-                            TVWideCard(title: item.title, subtitle: item.year.map(String.init), imagePath: item.backdropPath) { router.open(item) }
+                            TVWideCard(title: item.title, subtitle: item.year.map(String.init), imagePath: item.backdropPath, goTo: item) { router.open(item) }
                         }
                     }
                 }

@@ -66,8 +66,7 @@ struct MyListPage: View {
                     ForEach(items) { item in
                         Button { router.open(item) } label: { PosterCard(item: item, width: width) }
                             .buttonStyle(.lift)
-                            .contextMenu {
-                                Button { router.open(item) } label: { Label("Open", systemImage: "info.circle") }
+                            .titleMenu(item) {
                                 Button(role: .destructive) { Task { await app.myList.toggle(item) } } label: {
                                     Label("Remove from My List", systemImage: "minus.circle")
                                 }

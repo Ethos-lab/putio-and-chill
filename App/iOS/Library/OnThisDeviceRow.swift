@@ -94,10 +94,7 @@ private struct OnThisDeviceCard: View {
                     .accessibilityElement().accessibilityIdentifier("on-this-device-poster-\(group.id)")
             }
         }
-        .contextMenu {
-            if let item = catalogItem {
-                Button { router.showTitle(item) } label: { Label(group.isShow ? "Go to Show" : "Go to Movie", systemImage: "info.circle") }
-            }
+        .titleMenu(catalogItem) {
             Button(role: .destructive) {
                 if group.isShow { confirmRemove = true } else { remove() }
             } label: { Label(group.isShow ? "Remove All Downloads" : "Remove Download", systemImage: "trash") }

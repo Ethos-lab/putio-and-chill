@@ -184,7 +184,9 @@ struct TVTransfersView: View {
         let status = ready ? "Ready to watch" : failed ? "Didn't download"
             : transfer.isStalled ? "Stalled: no peers" : ["\(transfer.percent)%", Format.speed(transfer.transfer?.downSpeed)].compactMap { $0 }.joined(separator: " · ")
         return TVWideCard(title: pending.title, subtitle: episode + status, imagePath: pending.backdropPath ?? pending.posterPath,
-                          progress: ready || failed ? nil : Double(transfer.percent) / 100) {
+                          progress: ready || failed ? nil : Double(transfer.percent) / 100,
+                          goTo: CatalogItem(tmdbID: pending.tmdbID, mediaType: pending.kind, title: pending.title,
+                                            posterPath: pending.posterPath, backdropPath: pending.backdropPath)) {
             if ready {
                 router.playTransfer(transfer)
             } else {

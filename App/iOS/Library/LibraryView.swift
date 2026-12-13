@@ -94,6 +94,7 @@ struct LibraryView: View {
                             ForEach(saved) { item in
                                 Button { router.open(item) } label: { PosterCard(item: item, width: width * 0.8) }
                                     .buttonStyle(.lift)
+                                    .titleMenu(item)
                             }
                         }
                     }
@@ -157,9 +158,18 @@ private struct LibraryCardView: View {
 
     private var putioEntries: [LibraryEntry] { entries.filter(\.isPutio) }
 
+    /// The movie or show for "Go to": nil for a file that isn't matched.
+    private var titleItem: CatalogItem? {
+        switch card {
+        case let .movie(entry), let .file(entry): entry.titleItem
+        case let .show(tmdbID, title, posterPath, episodes):
+            CatalogItem(tmdbID: tmdbID, mediaType: .tv, title: title, posterPath: posterPath, backdropPath: episodes.first?.match?.backdropPath)
+        }
+    }
+
     var body: some View {
         content
-            .contextMenu {
+            .titleMenu(titleItem) {
                 if case let .movie(entry) = card, OfflineDownloader.isSupported {
                     // One download per title: a copy already here (or on its way) is the one to remove.
                     if let holder = app.downloads.holder(for: entry) {

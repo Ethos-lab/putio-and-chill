@@ -210,7 +210,7 @@ struct TVSurpriseView: View {
                     TVShelf(title: "Not feeling it?") {
                         ForEach(alternatives) { item in
                             TVWideCard(title: item.title, subtitle: item.year.map(String.init), imagePath: item.backdropPath,
-                                       seen: mode == .surprise ? { seenIt(item) } : nil) {
+                                       seen: mode == .surprise ? { seenIt(item) } : nil, goTo: item) {
                                 withAnimation(.easeInOut(duration: 0.35)) { model?.choose(item) }
                             }
                         }

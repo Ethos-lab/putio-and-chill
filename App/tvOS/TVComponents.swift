@@ -236,6 +236,8 @@ struct TVPosterButton: View {
     let item: CatalogItem
     var size = TVMetrics.poster
     var badge: String?
+    /// Hold Select offers "Go to Movie" / "Go to Show"; off where the place builds its own menu with `tvTitleMenu`.
+    var goToMenu = true
     let action: () -> Void
 
     var body: some View {
@@ -256,7 +258,16 @@ struct TVPosterButton: View {
                 }
         }
         .buttonStyle(.card)
+        .modifier(PosterGoToMenu(item: goToMenu ? item : nil))
         .accessibilityLabel(item.title)
+    }
+}
+
+private struct PosterGoToMenu: ViewModifier {
+    let item: CatalogItem?
+
+    func body(content: Content) -> some View {
+        if let item { content.tvTitleMenu(item) } else { content }
     }
 }
 
@@ -272,7 +283,11 @@ struct TVWideCard: View {
     var remove: (() -> Void)?
     /// Hold Select: "Seen it" (Surprise Me's alternatives).
     var seen: (() -> Void)?
+    /// Hold Select: "Go to Movie" / "Go to Show", first, for a card whose own action isn't opening the title page
+    /// (those with `details` have it already).
+    var goTo: CatalogItem?
     let action: () -> Void
+    @Environment(TVRouter.self) private var router
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -292,6 +307,7 @@ struct TVWideCard: View {
             }
             .buttonStyle(.card)
             .contextMenu {
+                if let goTo { Button(TVTitleMenu<EmptyView>.goToTitle(goTo)) { router.showTitle(goTo) } }
                 if details != nil || remove != nil { Button("Play", action: action) }
                 if let details { Button(details.title, action: details.open) }
                 if let remove {

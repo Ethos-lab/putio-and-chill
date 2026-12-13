@@ -36,6 +36,7 @@ struct CatalogRowView: View {
                     ForEach(items) { item in
                         Button { router.open(item) } label: { PosterCard(item: item, width: Metrics.poster(sizeClass)) }
                             .buttonStyle(.lift)
+                            .titleMenu(item)
                     }
                 }
                 .padding(.horizontal, Metrics.gutter(sizeClass))
@@ -93,9 +94,7 @@ struct EntryCard: View {
                           isWatched: app.library.isWatched(entry))
         }
         .buttonStyle(.lift)
-        .modifier(HoldMenu(remove: remove, details: entry.titleItem.map { item in
-            (item.mediaType == .tv ? "Go to Show" : "Go to Movie", { router.showTitle(item) })
-        }, holdAction: openDetails))
+        .modifier(HoldMenu(remove: remove, item: entry.titleItem, holdAction: openDetails))
         .accessibilityHint(entry.titleItem == nil ? "Plays it" : "Plays it. Touch and hold for details")
         .accessibilityAction(named: entry.match?.mediaType == .tv ? "Show details" : "Movie details") { openDetails() }
         .onDisappear { heldAt = nil }
@@ -113,13 +112,12 @@ struct EntryCard: View {
 /// a menu with the title's page and Remove.
 struct HoldMenu: ViewModifier {
     let remove: (() -> Void)?
-    let details: (title: String, open: () -> Void)?
+    let item: CatalogItem?
     let holdAction: () -> Void
 
     func body(content: Content) -> some View {
         if let remove {
-            content.contextMenu {
-                if let details { Button(details.title, systemImage: "info.circle", action: details.open) }
+            content.titleMenu(item) {
                 Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive, action: remove)
             }
         } else {

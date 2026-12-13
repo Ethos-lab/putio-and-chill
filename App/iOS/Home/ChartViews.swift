@@ -74,6 +74,7 @@ private struct RankedPoster: View {
             }
         }
         .buttonStyle(.lift)
+        .titleMenu(model.items[entry.id])
         .accessibilityLabel("Number \(entry.rank), \(entry.title)")
     }
 }

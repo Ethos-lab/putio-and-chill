@@ -138,7 +138,7 @@ private struct TVFilesContent: View {
             }
         }
         .tvRow()
-        .contextMenu {
+        .tvTitleMenu(titleEntry(file)) {
             if file.isVideo { Button("Play") { open(file) } }
             if file.isVideo || file.isFolder {
                 Button("Fix Match…") {
@@ -150,6 +150,11 @@ private struct TVFilesContent: View {
             Button("Copy…") { destination = DestinationRequest(action: .copy, ids: [file.id], source: folder.id) }
             Button("Delete", role: .destructive) { deleting = file }
         }
+    }
+
+    /// The library's entry for a video, for "Go to": a folder or an unmatched file has none.
+    private func titleEntry(_ file: PutioFile) -> LibraryEntry {
+        app.library.entries.first { $0.id == file.id } ?? LibraryEntry(file: file, match: nil, folderName: nil)
     }
 
     private func open(_ file: PutioFile) {
