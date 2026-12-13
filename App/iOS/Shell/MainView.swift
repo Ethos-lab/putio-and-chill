@@ -141,6 +141,7 @@ struct MainView: View {
             #if DEBUG
             if DemoMode.screen == "download-url" { await downloadAndPlayDemoFile() }
             if DemoMode.screen == "download-file" { await downloadDemoFile() }
+            if DemoMode.screen == "download-queue" { await downloadDemoQueue() }
             #endif
             openPendingLink()
             await app.transfers.restore()
@@ -472,9 +473,24 @@ struct MainView: View {
     private func downloadDemoFile() async {
         guard let file = DemoMode.playFile else { return }
         app.playbackEngines.forget(fileID: file.id)
+        OriginalFileDownloader.removeResumeData(file.id)
         router.tab = .library
         router.libraryPath = [.downloads]
         await downloader.start(LibraryEntry(file: file, match: nil, folderName: nil))
+    }
+
+    /// `-demoScreen download-queue -demoPlayURL <url>` (best with `-demoSlowDownloads`): Downloads, with five files
+    /// asked for at once: three download, two wait their turn.
+    private func downloadDemoQueue() async {
+        router.tab = .library
+        router.libraryPath = [.downloads]
+        for id in DemoMode.queueFileIDs {
+            // From scratch: what earlier runs remembered (the built-in player, a stopped download) is forgotten.
+            app.playbackEngines.forget(fileID: id)
+            OriginalFileDownloader.removeResumeData(id)
+            guard let file = try? await app.putio?.file(id: id) else { continue }
+            await downloader.start(LibraryEntry(file: file, match: nil, folderName: nil))
+        }
     }
     #endif
 

@@ -58,7 +58,9 @@ struct DownloadButton: View {
                 switch state {
                 case .done? where otherCopy:
                     withAnimation { router.toast = "Already on this device" }
-                case .done?, .downloading?, .queued?, .converting?:
+                case .paused?:
+                    if let record { await downloader.resume(fileID: record.fileID) }
+                case .done?, .downloading?, .queued?, .preparing?, .converting?:
                     if let record { await downloader.cancel(fileID: record.fileID) }
                 default:
                     guard OfflineDownloader.isSupported else {
@@ -95,8 +97,13 @@ struct DownloadButton: View {
         switch state {
         case let .downloading(progress)?:
             ProgressRing(progress: progress, lineWidth: 3).frame(width: plain ? 26 : 20, height: plain ? 26 : 20)
-        case .queued?, .converting?:
+        case .queued?, .preparing?, .converting?:
             ProgressView().controlSize(.small)
+        case let .paused(progress)?:
+            ProgressRing(progress: progress, lineWidth: 3)
+                .overlay { Image(systemName: "pause.fill").font(.system(size: plain ? 9 : 7)) }
+                .opacity(0.7)
+                .frame(width: plain ? 26 : 20, height: plain ? 26 : 20)
         case .waitingForConnection?:
             Image(systemName: "wifi.slash").font(plain ? .system(size: 22, weight: .light) : .body)
         case .done?:
@@ -134,7 +141,8 @@ struct DownloadButton: View {
         return switch record?.state {
         case .done? where otherCopy: "Already on this device"
         case .done?: "Downloaded. Tap to remove"
-        case .downloading?, .queued?, .converting?: "Downloading. Tap to cancel"
+        case .downloading?, .queued?, .preparing?, .converting?: "Downloading. Tap to cancel"
+        case .paused?: "Paused. Tap to resume"
         case .waitingForConnection?: "Waiting for a connection. Tap to try again"
         case .removed?: "Removed from this device. Download Again"
         case let .failed(problem)?: problem.message

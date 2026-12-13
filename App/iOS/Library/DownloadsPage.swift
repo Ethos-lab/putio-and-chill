@@ -27,6 +27,21 @@ struct DownloadsPage: View {
                 }
                 .padding(.top, sizeClass == .compact ? 44 : 70)
 
+                if downloader.canPauseAll || downloader.canResumeAll {
+                    HStack(spacing: 10) {
+                        if downloader.canPauseAll {
+                            Button { Task { await downloader.pauseAll() } } label: { Label("Pause All", systemImage: "pause.fill") }
+                                .buttonStyle(.glassPill)
+                        }
+                        if downloader.canResumeAll {
+                            Button { Task { await downloader.resumeAll() } } label: {
+                                Label("Resume All", systemImage: "arrow.down.circle")
+                            }
+                            .buttonStyle(.glassPill)
+                        }
+                    }
+                }
+
                 preferenceCard
 
                 if records.isEmpty {
@@ -158,6 +173,8 @@ struct DownloadsPage: View {
                         controls(record, label: "\(record.title) \(episodeLabel(record))")
                     }
                     .padding(.leading, 58)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("download-row-\(record.fileID)")
                 }
             }
         }
@@ -167,10 +184,13 @@ struct DownloadsPage: View {
         .accessibilityIdentifier("download-group-\(group.id)")
     }
 
-    /// Play (offline), progress, try again or Download Again; ⋯ for streaming instead or removing.
+    /// Play (offline), progress (tap to pause), resume, try again or Download Again; ⋯ for pausing, streaming instead
+    /// or removing.
     @ViewBuilder private func controls(_ record: DownloadRecord, label: String) -> some View {
         let done = if case .done = record.state { true } else { false }
         let removed = record.state == .removed
+        let paused = if case .paused = record.state { true } else { false }
+        let pausable = record.state.isActive && !paused
         HStack(spacing: 4) {
             switch record.state {
             case .done:
@@ -180,8 +200,25 @@ struct DownloadsPage: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Play \(record.title) from this device")
             case let .downloading(progress):
-                ProgressRing(progress: progress, lineWidth: 3).frame(width: 26, height: 26).frame(width: 44, height: 44)
-            case .queued, .converting:
+                Button { Task { await downloader.pause(fileID: record.fileID) } } label: {
+                    ProgressRing(progress: progress, lineWidth: 3)
+                        .overlay { Image(systemName: "pause.fill").font(.system(size: 9)) }
+                        .frame(width: 26, height: 26).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Pause \(label)")
+                .accessibilityValue("\(Int(progress * 100))%")
+            case let .paused(progress):
+                Button { Task { await downloader.resume(fileID: record.fileID) } } label: {
+                    ProgressRing(progress: progress, lineWidth: 3)
+                        .overlay { Image(systemName: "arrow.down").font(.system(size: 10, weight: .bold)) }
+                        .opacity(0.7)
+                        .frame(width: 26, height: 26).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Resume \(label)")
+                .accessibilityValue("\(Int(progress * 100))%")
+            case .queued, .preparing, .converting:
                 ProgressView().frame(width: 44, height: 44)
             case .removed:
                 // Deleted outside the app: one tap brings it back.
@@ -198,6 +235,14 @@ struct DownloadsPage: View {
                 .accessibilityLabel("Try downloading \(record.title) again")
             }
             Menu {
+                if pausable {
+                    Button { Task { await downloader.pause(fileID: record.fileID) } } label: { Label("Pause", systemImage: "pause") }
+                }
+                if paused {
+                    Button { Task { await downloader.resume(fileID: record.fileID) } } label: {
+                        Label("Resume", systemImage: "arrow.down.circle")
+                    }
+                }
                 if done {
                     Button { play(record, .device) } label: { Label("Play from This Device", systemImage: "play.fill") }
                 }
@@ -228,7 +273,8 @@ struct DownloadsPage: View {
         switch record.state {
         case let .downloading(progress): "Downloading \(Int(progress * 100))%"
         case .done: Format.bytes(downloader.size(fileID: record.fileID))
-        // Waiting, Converting for Mac…, Waiting for a connection, Removed from this device, or why it failed.
+        // Waiting, Preparing…, Paused, Converting for Mac…, Waiting for a connection, Removed from this device, or why
+        // it failed.
         default: OfflineDownloader.label(record.state)
         }
     }

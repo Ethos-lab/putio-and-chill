@@ -71,8 +71,14 @@ public enum DownloadState: Codable, Sendable, Hashable {
     case waitingForConnection
     /// It was finished, but its files were deleted outside the app (iPhone Storage, the system freeing space).
     case removed
+    /// Its turn came (`DownloadQueue`): put.io is being asked how to download it, before any data comes.
+    case preparing
+    /// Paused by the user; keeps what it downloaded (and how far it got).
+    case paused(progress: Double)
 
-    private enum CodingKeys: String, CodingKey { case queued, downloading, done, failed, converting, waitingForConnection, removed }
+    private enum CodingKeys: String, CodingKey {
+        case queued, downloading, done, failed, converting, waitingForConnection, removed, preparing, paused
+    }
     private enum ValueKeys: String, CodingKey { case progress, relativePath, problem }
 
     /// Same shape as Swift's own enum coding (what earlier builds saved). Their failures carried a raw message, read
@@ -94,6 +100,9 @@ public enum DownloadState: Codable, Sendable, Hashable {
         case .converting: self = .converting
         case .waitingForConnection: self = .waitingForConnection
         case .removed: self = .removed
+        case .preparing: self = .preparing
+        case .paused:
+            self = .paused(progress: (try? c.nestedContainer(keyedBy: ValueKeys.self, forKey: key).decode(Double.self, forKey: .progress)) ?? 0)
         }
     }
 
@@ -113,6 +122,10 @@ public enum DownloadState: Codable, Sendable, Hashable {
         case .converting: _ = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .converting)
         case .waitingForConnection: _ = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .waitingForConnection)
         case .removed: _ = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .removed)
+        case .preparing: _ = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .preparing)
+        case let .paused(progress):
+            var values = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .paused)
+            try values.encode(progress, forKey: .progress)
         }
     }
 
@@ -126,13 +139,15 @@ public enum DownloadState: Codable, Sendable, Hashable {
         case .converting: .converting
         case .waitingForConnection: .waitingForConnection
         case .removed: .removed
+        case .preparing: .preparing
+        case .paused: .paused
         }
     }
 
-    /// On its way: waiting, converting or downloading.
+    /// On its way: waiting, preparing, converting, downloading or paused.
     public var isActive: Bool {
         switch self {
-        case .queued, .downloading, .converting, .waitingForConnection: true
+        case .queued, .preparing, .downloading, .converting, .waitingForConnection, .paused: true
         case .done, .failed, .removed: false
         }
     }
@@ -182,6 +197,8 @@ public struct LocalState: Codable, Sendable, Equatable {
     public var myList: [SavedTitle] = []
     public var finished: [FinishedFile] = []
     public var downloads: [DownloadRecord] = []
+    /// The order downloads run in (`DownloadQueue`); nil in files saved before build 61.
+    public var downloadQueue: DownloadQueue?
     /// OpenSubtitles pick per put.io file ID.
     public var subtitleChoices: [Int64: SubtitleChoice] = [:]
     /// The IMDb watchlist as last loaded (shown at once, and offline).
@@ -220,6 +237,7 @@ public struct LocalState: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case matches, unmatched, unmatchedAt, pending, recentSearches, lastPlayed, folderIDs, myList, finished, downloads, subtitleChoices
+        case downloadQueue
         case imdbWatchlist, imdbMatches, imdbArtworkCheckedAt, followedShows, matchOverrides, badReleases, jellyfinServers
         case plexAccount, plexServers, webdavServers, folders, creditsSamples, heldRatings, signedOutRatings, ratingAsks
     }
@@ -237,6 +255,7 @@ public struct LocalState: Codable, Sendable, Equatable {
         myList = try c.decodeIfPresent([SavedTitle].self, forKey: .myList) ?? []
         finished = try c.decodeIfPresent([FinishedFile].self, forKey: .finished) ?? []
         downloads = try c.decodeIfPresent([DownloadRecord].self, forKey: .downloads) ?? []
+        downloadQueue = (try? c.decodeIfPresent(DownloadQueue.self, forKey: .downloadQueue)) ?? nil
         subtitleChoices = try c.decodeIfPresent([Int64: SubtitleChoice].self, forKey: .subtitleChoices) ?? [:]
         imdbWatchlist = try c.decodeIfPresent([SavedTitle].self, forKey: .imdbWatchlist) ?? []
         imdbMatches = try c.decodeIfPresent([String: SavedTitle].self, forKey: .imdbMatches) ?? [:]

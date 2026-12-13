@@ -35,6 +35,7 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
 
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private var session: AVAssetDownloadURLSession?
+    /// Stream download tasks, running or paused (suspended), this session's and those re-attached at launch.
     @ObservationIgnored private var tasks: [Int64: AVAssetDownloadTask] = [:]
     /// Where each running download is being written, from willDownloadTo (newer iOS reports it there).
     @ObservationIgnored private var locations: [Int64: String] = [:]
@@ -45,11 +46,23 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     @ObservationIgnored private var starting: Set<Int64> = []
     /// The file each download is of, and whether put.io already converted it (asked once per download).
     @ObservationIgnored private var attempts: [Int64: Attempt] = [:]
+    /// The way to carry on after Apple's stream failed, for when the download's turn comes (`streamFailed`).
+    @ObservationIgnored private var nextRoutes: [Int64: DownloadRoute] = [:]
+    /// Asked for since launch: not downloads the app was closed on.
+    @ObservationIgnored private var fresh: Set<Int64> = []
+    /// The queue starts downloads once the launch restore knows what the system kept running.
+    @ObservationIgnored private var ready = false
     /// Original-file downloads, for videos Apple's player can't play.
     @ObservationIgnored private let originals: OriginalFileDownloader
     @ObservationIgnored private let housekeeping: DownloadHousekeeping
+    @ObservationIgnored private let connection = ConnectionMonitor()
     /// Finished files whose records aren't updated yet (the launch sweep keeps them).
     @ObservationIgnored private var landing: Set<String> = []
+    #if targetEnvironment(simulator)
+    /// The demo's pretend stream downloads: how far each got, and which run of it is current (one at a time).
+    @ObservationIgnored private var demoProgress: [Int64: Double] = [:]
+    @ObservationIgnored private var demoRuns: [Int64: UUID] = [:]
+    #endif
 
     private struct Attempt {
         var entry: LibraryEntry
@@ -58,16 +71,21 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
 
     init(app: AppModel) {
         self.app = app
-        originals = OriginalFileDownloader(app: app, identifier: "app.amdb.downloads.originals")
+        originals = OriginalFileDownloader(app: app, identifier: Self.originalsIdentifier)
         housekeeping = DownloadHousekeeping(app: app)
         super.init()
         originals.onFinished = { [weak self] id, stored in self?.finished(fileID: id, stored: stored) }
         originals.onFailed = { [weak self] id, failure in self?.originalFailed(fileID: id, failure) }
+        originals.onInterrupted = { [weak self] id in self?.originalInterrupted(fileID: id) }
+        connection.onChange = { [weak self] online in self?.connectionChanged(online: online) }
     }
+
+    private static let streamsIdentifier = "app.amdb.downloads"
+    private static let originalsIdentifier = "app.amdb.downloads.originals"
 
     private func ensureSession() -> AVAssetDownloadURLSession {
         if let session { return session }
-        let made = AVAssetDownloadURLSession(configuration: .background(withIdentifier: "app.amdb.downloads"),
+        let made = AVAssetDownloadURLSession(configuration: .background(withIdentifier: Self.streamsIdentifier),
                                              assetDownloadDelegate: self, delegateQueue: .main)
         session = made
         return made
@@ -75,8 +93,10 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
 
     // MARK: Launch
 
-    /// Re-attaches to downloads that continued while the app was closed, then tidies up (`DownloadHousekeeping`).
+    /// Re-attaches to downloads that continued (or were paused) while the app was closed, tidies up
+    /// (`DownloadHousekeeping`), then runs the saved queue: paused downloads stay paused, the rest carry on in order.
     func restore() {
+        connection.start()
         guard Self.isSupported else {
             Task { await checkFiles() }
             return
@@ -92,9 +112,43 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
                 Task {
                     await self.originals.restore()
                     await self.housekeeping.tidy(live: { self.live }, size: { self.size(fileID: $0) })
+                    await self.startQueue()
                 }
             }
         }
+    }
+
+    /// The system woke the app for a background session's events (`BackgroundSessionEvents`): once the downloads
+    /// list is read, the session is made so they're delivered, and downloads that finished meanwhile are recorded.
+    func wake(sessionIdentifier: String) {
+        guard Self.isSupported else { return }
+        Task {
+            await app.downloads.load()
+            switch sessionIdentifier {
+            case Self.streamsIdentifier: _ = ensureSession()
+            case Self.originalsIdentifier: originals.wake()
+            default: break
+            }
+        }
+    }
+
+    /// The saved queue, now that the running tasks are known: the ones the system kept running carry on (while
+    /// there's room), the others stop where they got to; then whatever's next starts.
+    private func startQueue() async {
+        let running = Set(tasks.keys).union(originals.runningIDs)
+        let online = connection.isOnline
+        let records = app.downloads.records
+        let stop = app.downloads.changeQueue { queue in
+            queue.reconcile(with: records)
+            queue.restore(online: online)
+            return queue.adoptRunning(running)
+        }
+        for id in stop { halt(id) }
+        // Kept running: a stream download re-attached suspended (paused before the app closed) carries on.
+        for id in running where app.downloads.queue.status(fileID: id) == .running { tasks[id]?.resume() }
+        ready = true
+        for item in app.downloads.queue.items { await showStatus(item.fileID) }
+        pump()
     }
 
     /// Finished downloads deleted outside the app become "Removed from this device". At launch, on every return to
@@ -104,37 +158,56 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     /// What's running now, for the housekeeping.
     private var live: DownloadHousekeeping.Live {
         DownloadHousekeeping.Live(streamIDs: Set(tasks.keys), streamLocations: locations,
-                                  originalIDs: originals.runningIDs, settingUp: starting, landing: landing)
+                                  originalIDs: originals.runningIDs, settingUp: starting.union(fresh), landing: landing)
     }
 
     // MARK: Starting
 
     /// Saves `entry` to this device, unless its title is already here or on its way (any copy of it): every
-    /// download starts here.
+    /// download starts here. It joins the queue and returns at once; the queue starts it when its turn comes.
     @discardableResult
     func start(_ entry: LibraryEntry) async -> StartResult {
         // Offline copies are put.io's only.
         guard Self.isSupported, entry.isPutio, app.putio != nil else { return .unavailable }
-        if let holder = app.downloads.holder(for: entry),
-           !(holder.fileID == entry.id && holder.state == .waitingForConnection && !isBusy(entry.id)) {
-            return .already(holder)
+        // Its own download, paused or waiting for a connection: carry on now.
+        if let own = app.downloads.record(fileID: entry.id), app.downloads.queue.status(fileID: entry.id) != nil {
+            switch own.state {
+            case .paused:
+                await resume(fileID: entry.id)
+                return .started
+            case .waitingForConnection:
+                await retryNow(fileID: entry.id)
+                return .started
+            default:
+                break
+            }
         }
+        if let holder = app.downloads.holder(for: entry) { return .already(holder) }
         guard !isBusy(entry.id) else { return app.downloads.record(fileID: entry.id).map { .already($0) } ?? .unavailable }
+        let key = DownloadKey.of(entry)
         // One record per title: earlier failed or removed copies of it go, with whatever they left.
-        for stale in await app.downloads.dropStale(of: DownloadKey.of(entry), keeping: entry.id) {
+        for stale in await app.downloads.dropStale(of: key, keeping: entry.id) {
             discardPartial(stale)
             OriginalFileDownloader.removeResumeData(stale.fileID)
         }
         discardPartial(fileID: entry.id)
+        nextRoutes[entry.id] = nil
         let match = entry.match
         await app.downloads.upsert(DownloadRecord(
             fileID: entry.id, title: entry.displayTitle, posterPath: match?.posterPath, tmdbID: match?.tmdbID,
             kind: match?.mediaType, season: match?.season, episode: match?.episode, state: .queued))
+        fresh.insert(entry.id)
+        attempts[entry.id] = Attempt(entry: entry)
         // Subtitles aren't muxed into the copy; put.io's subtitle files are saved next to it so the app's own
         // subtitles menu works offline too.
         let fileID = entry.id
         Task { await app.cachePutioSubtitles(fileID: fileID) }
-        await run(entry)
+        app.downloads.changeQueue { queue in
+            queue.remove(fileID: fileID)
+            queue.remove(key)
+            queue.enqueue(key, fileID: fileID)
+        }
+        pump()
         return .started
     }
 
@@ -147,14 +220,164 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     /// gigabytes nobody could see or delete.
     private func stillWanted(_ fileID: Int64) -> Bool { app.downloads.record(fileID: fileID) != nil }
 
-    /// Downloads a queued record's file, the way the player would play it: Apple's stream, else the original file
-    /// (iPhone, iPad) or put.io's MP4 (Mac).
+    /// Still wanted and still its turn: not paused, cancelled or waiting for the connection meanwhile.
+    private func mayGo(_ fileID: Int64) -> Bool {
+        stillWanted(fileID) && app.downloads.queue.status(fileID: fileID) == .running
+    }
+
+    // MARK: Queue
+
+    /// Starts what the queue says is next (never more than 3 running), and stops anything running out of turn.
+    private func pump() {
+        guard ready else { return }
+        let next = app.downloads.changeQueue { queue in
+            let keys = queue.toStart()
+            for key in keys { queue.started(key) }
+            return keys.compactMap { queue.fileID(of: $0) }
+        }
+        for id in next { launch(id) }
+        // Only running downloads transfer: paused ones, and those waiting for the connection, stay where they got to.
+        let queue = app.downloads.queue
+        for (id, task) in tasks where task.state == .running {
+            if let status = queue.status(fileID: id), status != .running { task.suspend() }
+        }
+        for id in originals.runningIDs {
+            if let status = queue.status(fileID: id), status != .running { originals.pause(fileID: id) }
+        }
+    }
+
+    /// Its turn came: carry on with what the system kept (a paused stream download), else set it up.
+    private func launch(_ fileID: Int64) {
+        guard let record = app.downloads.record(fileID: fileID) else {
+            app.downloads.changeQueue { $0.remove(fileID: fileID) }
+            pump()
+            return
+        }
+        if let task = tasks[fileID] {
+            task.resume()
+            let progress = max(record.state.progressSoFar, reported[fileID] ?? 0)
+            Task { await setState(fileID, .downloading(progress: progress)) }
+            return
+        }
+        guard !starting.contains(fileID) else { return }
+        starting.insert(fileID)
+        Task {
+            defer { starting.remove(fileID) }
+            await setState(fileID, .preparing)
+            let entry = await attemptEntry(fileID: fileID, record: record)
+            guard mayGo(fileID) else { return }
+            await run(entry)
+        }
+    }
+
+    /// Stops what's running for a download, keeping what it downloaded: a stream download is suspended (resumed
+    /// later where it was), an original file keeps its resume data; one being set up stops at its next check.
+    private func halt(_ fileID: Int64) {
+        guard stillWanted(fileID) else {
+            // Running for a download nobody has any more (cancelled while the app was closed).
+            tasks.removeValue(forKey: fileID)?.cancel()
+            originals.cancel(fileID: fileID)
+            return
+        }
+        tasks[fileID]?.suspend()
+        if originals.isRunning(fileID: fileID) { originals.pause(fileID: fileID) }
+    }
+
+    /// The record says what the queue says (Waiting, Paused, Waiting for a connection); a running one says it itself.
+    private func showStatus(_ fileID: Int64) async {
+        guard let record = app.downloads.record(fileID: fileID),
+              let status = app.downloads.queue.status(fileID: fileID) else { return }
+        let state: DownloadState? = switch status {
+        case .waiting: .queued
+        case .waitingForConnection: .waitingForConnection
+        case .paused: .paused(progress: max(record.state.progressSoFar, reported[fileID] ?? 0))
+        case .running, .done: nil
+        }
+        if let state, record.state != state { await setState(fileID, state) }
+    }
+
+    /// Pauses a download (running or waiting): it keeps what it downloaded and its place in line.
+    func pause(fileID: Int64) async {
+        let paused = app.downloads.changeQueue { queue -> Bool in
+            guard let key = queue.key(of: fileID), let status = queue.status(of: key),
+                  [.waiting, .running, .waitingForConnection].contains(status) else { return false }
+            queue.pause(key)
+            return true
+        }
+        guard paused else { return }
+        halt(fileID)
+        await showStatus(fileID)
+        pump()
+    }
+
+    /// Back in line, in its place; it carries on where it stopped when its turn comes.
+    func resume(fileID: Int64) async {
+        app.downloads.changeQueue { queue in queue.key(of: fileID).map { queue.resume($0) } }
+        await showStatus(fileID)
+        pump()
+    }
+
+    /// Something to pause / resume on the Downloads page ("Pause All" / "Resume All").
+    var canPauseAll: Bool {
+        app.downloads.queue.items.contains { [.waiting, .running, .waitingForConnection].contains($0.status) }
+    }
+
+    var canResumeAll: Bool { app.downloads.queue.items.contains { $0.status == .paused } }
+
+    func pauseAll() async {
+        let ids = app.downloads.changeQueue { queue in
+            let ids = queue.items.filter { [.waiting, .running, .waitingForConnection].contains($0.status) }.map(\.fileID)
+            queue.pauseAll()
+            return ids
+        }
+        for id in ids {
+            halt(id)
+            await showStatus(id)
+        }
+        pump()
+    }
+
+    func resumeAll() async {
+        let ids = app.downloads.changeQueue { queue in
+            let ids = queue.items.filter { $0.status == .paused }.map(\.fileID)
+            queue.resumeAll()
+            return ids
+        }
+        for id in ids { await showStatus(id) }
+        pump()
+    }
+
+    /// Waiting for a connection, tapped: try again now (when the device is online).
+    private func retryNow(fileID: Int64) async {
+        app.downloads.changeQueue { queue in queue.key(of: fileID).map { queue.retry($0) } }
+        await showStatus(fileID)
+        pump()
+    }
+
+    /// Running downloads wait for the connection when it goes (stopped where they got to), and carry on by themselves
+    /// when it's back.
+    private func connectionChanged(online: Bool) {
+        let affected = app.downloads.queue.items.map(\.fileID)
+        app.downloads.changeQueue { $0.connectionChanged(online: online) }
+        pump()
+        Task { for id in affected { await showStatus(id) } }
+    }
+
+    // MARK: Setting up
+
+    /// Downloads a record's file, the way the player would play it: Apple's stream, else the original file
+    /// (iPhone, iPad) or put.io's MP4 (Mac). A paused original file carries on from what it kept.
     private func run(_ entry: LibraryEntry) async {
         let fileID = entry.id
-        starting.insert(fileID)
-        defer { starting.remove(fileID) }
-        attempts[fileID] = Attempt(entry: entry)
-        let route = await BuiltInPlayer.plan(fileID: fileID, app: app).downloadRoute()
+        if attempts[fileID] == nil { attempts[fileID] = Attempt(entry: entry) }
+        let route: DownloadRoute
+        if let next = nextRoutes.removeValue(forKey: fileID) {
+            route = next
+        } else if OriginalFileDownloader.hasResumeData(fileID) {
+            route = .original
+        } else {
+            route = await BuiltInPlayer.plan(fileID: fileID, app: app).downloadRoute()
+        }
         await go(route, entry)
     }
 
@@ -163,7 +386,7 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
         let fileID = entry.id
         var route: DownloadRoute? = first
         while let step = route {
-            guard stillWanted(fileID) else { return }
+            guard mayGo(fileID) else { return }
             switch step {
             case .original:
                 await startOriginal(entry)
@@ -173,10 +396,10 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
                 // like any other. put.io's client has no download link for the MP4 itself.
                 await setState(fileID, .converting)
                 let ok = await app.conversions.makePlayable(fileID: fileID)
-                guard stillWanted(fileID) else { return }
+                guard mayGo(fileID) else { return }
                 attempts[fileID, default: Attempt(entry: entry)].converted = true
                 if ok {
-                    await setState(fileID, .queued)
+                    await setState(fileID, .preparing)
                     route = .stream
                 } else {
                     route = next(after: .convert, fileID: fileID)
@@ -188,8 +411,7 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
                 }
             }
         }
-        attempts[fileID] = nil
-        await setState(fileID, .failed(.other))
+        await fail(fileID, .other)
     }
 
     /// The step after `failed`. Going to the original file remembers the built-in player for the file, as the
@@ -212,9 +434,12 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
             return .started
         }
         #endif
+        // A new download from the start: what an earlier try of it wrote goes.
+        discardPartial(fileID: entry.id)
+        reported[entry.id] = nil
         let asset = AVURLAsset(url: putio.hlsURL(fileID: entry.id, subtitles: false))
         let playable = await Self.within(seconds: 20, { try? await asset.load(.isPlayable) }) ?? false
-        guard stillWanted(entry.id) else { return .stopped }
+        guard mayGo(entry.id) else { return .stopped }
         guard playable else { return .unplayable }
         let configuration = AVAssetDownloadConfiguration(asset: asset, title: entry.displayTitle)
         // put.io can be slow to answer for a video it's still preparing: don't wait on it forever.
@@ -222,7 +447,7 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
             ?? nil {
             configuration.primaryContentConfiguration.mediaSelections = selections
         }
-        guard stillWanted(entry.id) else { return .stopped }
+        guard mayGo(entry.id) else { return .stopped }
         if app.settings.downloadDataSaver {
             configuration.primaryContentConfiguration.variantQualifiers = [
                 AVAssetVariantQualifier(predicate: NSPredicate(format: "peakBitRate <= 3000000")),
@@ -236,8 +461,8 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
         if let expected = await Self.within(seconds: 20, { await Self.expectedBytes(asset, dataSaver: dataSaver) }) {
             task.countOfBytesClientExpectsToReceive = expected
         }
-        // Cancelled during the last wait: the task was made but never started.
-        guard stillWanted(entry.id) else {
+        // Cancelled, paused or offline during the last wait: the task was made but never started.
+        guard mayGo(entry.id) else {
             task.cancel()
             return .stopped
         }
@@ -249,36 +474,49 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
 
     #if targetEnvironment(simulator)
     /// The Simulator can't make Apple's stream downloads: demo mode pretends, so the download screens can be tried.
-    /// `-demoStreamFails` makes it fail part-way, like a stream put.io can't serve.
+    /// It stops where it got to when paused (or offline) and carries on from there. `-demoStreamFails` makes it fail
+    /// part-way, like a stream put.io can't serve; `-demoSlowDownloads` makes it take about a minute.
     private func startDemoStream(fileID: Int64) {
+        let run = UUID()
+        demoRuns[fileID] = run
+        let (step, delay) = DemoMode.slowDownloads ? (0.02, Duration.seconds(1)) : (0.3, Duration.milliseconds(600))
         Task {
-            for progress in [0.2, 0.5, 0.8] {
-                try? await Task.sleep(for: .milliseconds(600))
-                guard stillWanted(fileID) else { return }
+            while true {
+                try? await Task.sleep(for: delay)
+                guard demoRuns[fileID] == run, mayGo(fileID) else { return }
+                let progress = (demoProgress[fileID] ?? 0) + step
+                if DemoMode.streamFails, progress >= 0.8 {
+                    demoRuns[fileID] = nil
+                    demoProgress[fileID] = nil
+                    await streamFailed(fileID: fileID, error: URLError(.cannotParseResponse))
+                    return
+                }
+                guard progress < 1 else { break }
+                demoProgress[fileID] = progress
                 report(fileID: fileID, progress)
             }
-            if DemoMode.streamFails {
-                await streamFailed(fileID: fileID, error: URLError(.cannotParseResponse))
-            } else {
-                finished(fileID: fileID, stored: "Library/demo-\(fileID).movpkg")
-            }
+            demoRuns[fileID] = nil
+            demoProgress[fileID] = nil
+            finished(fileID: fileID, stored: "Library/demo-\(fileID).movpkg")
         }
     }
     #endif
 
-    /// Downloads the original file from put.io (its download link) in the background.
+    /// Downloads the original file from put.io (its download link) in the background, from where a pause left it.
     private func startOriginal(_ entry: LibraryEntry) async {
         guard let putio = app.putio else { return }
         let url: URL
         do {
             url = try await putio.originalURL(fileID: entry.id)
         } catch {
-            guard stillWanted(entry.id) else { return }
+            guard mayGo(entry.id) else { return }
             await stopped(fileID: entry.id, DownloadProblemMapper.failure(for: error))
             return
         }
-        // Cancelled while it was asked for the link.
-        guard stillWanted(entry.id) else { return }
+        // A pause of it may still be writing what it kept.
+        await originals.settle(fileID: entry.id)
+        // Cancelled, paused or offline while it was asked for the link.
+        guard mayGo(entry.id) else { return }
         originals.start(fileID: entry.id, url: url, fileName: entry.file.name, expectedBytes: entry.file.size)
     }
 
@@ -290,12 +528,14 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
 
     private func finished(fileID: Int64, stored: String) {
         attempts[fileID] = nil
+        nextRoutes[fileID] = nil
         // Cancelled just before it arrived: nothing lists it, so it goes.
         guard stillWanted(fileID) else {
             deleteStored(stored)
             return
         }
         landing.insert(stored)
+        app.downloads.changeQueue { $0.remove(fileID: fileID) }
         _ = Task {
             await app.downloads.update(fileID: fileID) {
                 $0.state = .done(relativePath: stored)
@@ -303,45 +543,93 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
             }
             landing.remove(stored)
         }
+        pump()
     }
 
     /// A download stopped for a reason that isn't worth another way of downloading: say why (never a raw error).
+    /// A paused download isn't stopped by anything but Resume or Cancel.
     private func stopped(fileID: Int64, _ failure: DownloadFailure) async {
+        guard app.downloads.queue.status(fileID: fileID) != .paused else { return }
         switch failure {
         case .cancelled: return
-        case .connectionLost: await setState(fileID, .waitingForConnection)
+        case .connectionLost:
+            let after = app.downloads.changeQueue { queue in queue.key(of: fileID).map { queue.connectionLost($0) } }
+            switch after ?? .waitForConnection {
+            case .waitForConnection:
+                await setState(fileID, .waitingForConnection)
+            case let .retry(seconds):
+                await setState(fileID, .waitingForConnection)
+                // Online all along (put.io refused or timed out): try again in a little while.
+                Task {
+                    try? await Task.sleep(for: .seconds(seconds))
+                    await self.retryNow(fileID: fileID)
+                }
+            case .giveUp:
+                attempts[fileID] = nil
+                nextRoutes[fileID] = nil
+                await setState(fileID, .failed(.other))
+            }
+            pump()
         case let .problem(problem):
-            attempts[fileID] = nil
-            await setState(fileID, .failed(problem))
+            await fail(fileID, problem)
         }
     }
 
+    /// It can't be downloaded: it leaves the queue (tap to try again) and the next one starts.
+    private func fail(_ fileID: Int64, _ problem: DownloadProblem) async {
+        attempts[fileID] = nil
+        nextRoutes[fileID] = nil
+        app.downloads.changeQueue { $0.remove(fileID: fileID) }
+        await setState(fileID, .failed(problem))
+        pump()
+    }
+
     /// Apple's stream download failed: what it wrote goes, then the next way of downloading the file (the original
-    /// file, or put.io's MP4 on the Mac). No space, no connection or a file put.io no longer has: no other way helps.
+    /// file, or put.io's MP4 on the Mac), in the download's place in the queue: at once if it's running, else when
+    /// its turn comes. No space, no connection or a file put.io no longer has: no other way helps.
     private func streamFailed(fileID: Int64, error: Error) async {
         guard let record = app.downloads.record(fileID: fileID) else { return }
         if case .done = record.state { return }
         let failure = DownloadProblemMapper.failure(for: error)
-        if failure == .cancelled { return }
+        if failure == .cancelled {
+            // Not the app's cancel (that removes the record) nor a pause (that suspends): the system stopped it, as
+            // when the app is closed from the app switcher. It starts again if it's still its turn.
+            if ready, mayGo(fileID), !isBusy(fileID) { launch(fileID) }
+            return
+        }
         discardPartial(fileID: fileID)
         guard failure == .problem(.other) else {
             await stopped(fileID: fileID, failure)
             return
         }
         guard let route = next(after: .stream, fileID: fileID) else {
-            await stopped(fileID: fileID, .problem(.other))
+            await fail(fileID, .other)
             return
         }
-        let entry = await attemptEntry(fileID: fileID, record: record)
-        starting.insert(fileID)
-        defer { starting.remove(fileID) }
-        await setState(fileID, .queued)
-        await go(route, entry)
+        nextRoutes[fileID] = route
+        switch app.downloads.queue.status(fileID: fileID) {
+        case .running?:
+            launch(fileID)
+        case nil:
+            // Not in the queue (a task from before there was one): it joins it.
+            app.downloads.changeQueue { $0.enqueue(record.key, fileID: fileID) }
+            await setState(fileID, .queued)
+            pump()
+        default:
+            break
+        }
     }
 
     private func originalFailed(fileID: Int64, _ failure: DownloadFailure) {
         guard stillWanted(fileID) else { return }
         _ = Task { await stopped(fileID: fileID, failure) }
+    }
+
+    /// The system stopped an original-file download (the app was closed), keeping what came: it carries on from
+    /// there if it's still its turn (else when its turn comes).
+    private func originalInterrupted(fileID: Int64) {
+        guard ready, mayGo(fileID), !isBusy(fileID) else { return }
+        launch(fileID)
     }
 
     /// The file a download is of: as it was started, else what the library or put.io knows (after a relaunch).
@@ -399,12 +687,19 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
         tasks[fileID]?.cancel()
         tasks[fileID] = nil
         attempts[fileID] = nil
+        nextRoutes[fileID] = nil
+        fresh.remove(fileID)
         originals.cancel(fileID: fileID)
+        #if targetEnvironment(simulator)
+        demoRuns[fileID] = nil
+        demoProgress[fileID] = nil
+        #endif
         // Taken before the wait, so the task's own completion (which can land meanwhile) doesn't take it first.
         let partial = locations.removeValue(forKey: fileID) ?? app.downloads.record(fileID: fileID)?.partialPath
         await remove(fileID: fileID)
         // A cancelled HLS download leaves what it had written; nothing lists it any more, so it goes now.
         if let partial { deleteStored(partial) }
+        pump()
     }
 
     /// Deletes the offline copy (the put.io file is untouched).
@@ -518,6 +813,8 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         guard let id = task.taskDescription.flatMap(Int64.init) else { return }
         MainActor.assumeIsolated {
+            // An older task of this file ending late (a newer one carries on): nothing of it counts.
+            if let current = self.tasks[id], current !== task { return }
             self.tasks[id] = nil
             self.progressObservers[id] = nil
             self.reported[id] = nil
@@ -534,6 +831,27 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
             // Make sure it's marked done even if didFinishDownloadingTo never came.
             if case .done = record.state { return }
             if let location { self.finished(fileID: id, stored: location) }
+        }
+    }
+
+    /// Every event of a background wake-up is in (finished downloads recorded): the system can suspend the app again.
+    nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        let identifier = session.configuration.identifier
+        MainActor.assumeIsolated {
+            Task {
+                await self.app.downloads.flush()
+                BackgroundSessionEvents.finish(identifier)
+            }
+        }
+    }
+}
+
+extension DownloadState {
+    /// How far it got (0 when it hadn't started).
+    var progressSoFar: Double {
+        switch self {
+        case let .downloading(progress), let .paused(progress): progress
+        default: 0
         }
     }
 }

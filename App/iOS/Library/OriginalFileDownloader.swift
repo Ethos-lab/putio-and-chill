@@ -15,10 +15,16 @@ final class OriginalFileDownloader: NSObject, URLSessionDownloadDelegate {
     private var reported: [Int64: Double] = [:]
     /// Downloads that arrived but couldn't be kept (no space to move them): reported when their task completes.
     private var keepFailures: [Int64: DownloadProblem] = [:]
+    /// Tasks being paused (by `taskIdentifier`): their cancel, which produces the resume data, isn't a failure.
+    private var pausing: Set<Int> = []
+    /// Pauses still writing their resume data, so a quick Resume carries on from it.
+    private var pauses: [Int64: Task<Void, Never>] = [:]
     /// A download finished: where it is now (`DownloadPaths.stored`).
     var onFinished: ((Int64, String) -> Void)?
-    /// A download stopped (never for a cancel the app asked for).
+    /// A download stopped (never for a cancel or pause the app asked for).
     var onFailed: ((Int64, DownloadFailure) -> Void)?
+    /// The system stopped a download (the app was closed), keeping what came: it can carry on from there.
+    var onInterrupted: ((Int64) -> Void)?
 
     init(app: AppModel, identifier: String) {
         self.app = app
@@ -42,6 +48,9 @@ final class OriginalFileDownloader: NSObject, URLSessionDownloadDelegate {
         session = made
         return made
     }
+
+    /// The system woke the app for this session's events: the session has to exist for them to be delivered.
+    func wake() { _ = ensureSession() }
 
     /// Re-attaches to downloads that continued while the app was closed.
     func restore() async {
@@ -75,6 +84,33 @@ final class OriginalFileDownloader: NSObject, URLSessionDownloadDelegate {
         tasks[fileID] = nil
         reported[fileID] = nil
         try? FileManager.default.removeItem(at: Self.resumeDataURL(fileID))
+    }
+
+    /// Stops a download, keeping what came (its resume data) so `start` carries on from there.
+    func pause(fileID: Int64) {
+        guard let task = tasks.removeValue(forKey: fileID) else { return }
+        pausing.insert(task.taskIdentifier)
+        let earlier = pauses[fileID]
+        pauses[fileID] = Task {
+            await earlier?.value
+            if let data = await task.cancelByProducingResumeData() { Self.writeResumeData(data, fileID: fileID) }
+        }
+    }
+
+    /// Waits for a pause of `fileID` to finish writing its resume data.
+    func settle(fileID: Int64) async {
+        await pauses[fileID]?.value
+        pauses[fileID] = nil
+    }
+
+    /// A paused or stopped download that can carry on where it got to.
+    nonisolated static func hasResumeData(_ fileID: Int64) -> Bool {
+        FileManager.default.fileExists(atPath: resumeDataURL(fileID).path)
+    }
+
+    nonisolated private static func writeResumeData(_ data: Data, fileID: Int64) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? data.write(to: resumeDataURL(fileID))
     }
 
     nonisolated static func resumeDataURL(_ fileID: Int64) -> URL { folder.appendingPathComponent("\(fileID).resume") }
@@ -126,14 +162,10 @@ final class OriginalFileDownloader: NSObject, URLSessionDownloadDelegate {
         let status = (task.response as? HTTPURLResponse)?.statusCode ?? 200
         let nsError = error.map { $0 as NSError }
         let resumeData = nsError?.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
-        // Stopped part-way (network gone, app closed by the system): keep what came, to carry on from there.
-        if let resumeData {
-            try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-            try? resumeData.write(to: Self.resumeDataURL(id))
-        }
+        // Cancelled with something to carry on from, and not by the app: the system stopped it (the app was closed).
+        let interrupted = nsError?.code == NSURLErrorCancelled && resumeData != nil
         let failure: DownloadFailure? = if let error {
-            // Cancelled with something to carry on from: the system stopped it (the app was closed), not the user.
-            nsError?.code == NSURLErrorCancelled && resumeData != nil ? .problem(.other) : DownloadProblemMapper.failure(for: error)
+            DownloadProblemMapper.failure(for: error)
         } else if !(200..<300).contains(status) {
             // put.io's link didn't work: 404 / 410 for a file it no longer has.
             DownloadProblemMapper.failure(for: AppError.http(service: "putio", status: status))
@@ -141,13 +173,33 @@ final class OriginalFileDownloader: NSObject, URLSessionDownloadDelegate {
             nil
         }
         MainActor.assumeIsolated {
+            // An older task of this file ending late (a newer one carries on): nothing of it counts.
+            if let current = self.tasks[id], current !== task { return }
+            // Stopped part-way (network gone, paused, app closed by the system): keep what came, to carry on from there.
+            if let resumeData { Self.writeResumeData(resumeData, fileID: id) }
             self.tasks[id] = nil
-            self.reported[id] = nil
             let kept = self.keepFailures.removeValue(forKey: id)
+            if self.pausing.remove(task.taskIdentifier) != nil, kept == nil { return }
+            self.reported[id] = nil
+            if interrupted, kept == nil {
+                self.onInterrupted?(id)
+                return
+            }
             guard let failure = kept.map(DownloadFailure.problem) ?? failure, failure != .cancelled else { return }
             // Nothing to carry on from for a file put.io no longer has, or that doesn't fit.
             if case let .problem(problem) = failure, problem != .other { Self.removeResumeData(id) }
             self.onFailed?(id, failure)
+        }
+    }
+
+    /// Every event of a background wake-up is in: the system can suspend the app again.
+    nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        let identifier = session.configuration.identifier
+        MainActor.assumeIsolated {
+            Task {
+                await self.app.downloads.flush()
+                BackgroundSessionEvents.finish(identifier)
+            }
         }
     }
 

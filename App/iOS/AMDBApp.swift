@@ -11,6 +11,8 @@ struct AMDBApp: App {
     @State private var ambient = AmbientController()
     @State private var charts = ChartCenter()
     @State private var downloader: OfflineDownloader
+    /// Background download sessions wake the app through it (`BackgroundSessionEvents`).
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -34,7 +36,9 @@ struct AMDBApp: App {
                        certificationsURL: CertificationStore.defaultURL(),
                        watchLogStore: KeychainWatchLogStore(), deviceName: UIDevice.current.name)
         _model = State(initialValue: model)
-        _downloader = State(initialValue: OfflineDownloader(app: model))
+        let downloader = OfflineDownloader(app: model)
+        _downloader = State(initialValue: downloader)
+        BackgroundSessionEvents.downloader = downloader
         let router = Router()
         _router = State(initialValue: router)
         // Siri / Shortcuts intents run in this process and use the same models.

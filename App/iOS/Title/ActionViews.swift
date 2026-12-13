@@ -377,7 +377,8 @@ struct EpisodeActionButton: View {
             Button(role: .destructive) { Task { await downloader.remove(fileID: entry.id) } } label: {
                 Label("Remove Download", systemImage: "trash")
             }
-        case .downloading?, .queued?, .converting?, .waitingForConnection?:
+        case .downloading?, .queued?, .preparing?, .converting?, .waitingForConnection?, .paused?:
+            if let record { DownloadPauseItem(record: record) }
             Button(role: .destructive) { Task { if let record { await downloader.cancel(fileID: record.fileID) } } } label: {
                 Label("Cancel Download", systemImage: "xmark.circle")
             }

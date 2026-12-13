@@ -15,7 +15,7 @@ final class DownloadHousekeeping {
         /// Where this session's stream downloads write (from willDownloadTo).
         var streamLocations: [Int64: String] = [:]
         var originalIDs: Set<Int64> = []
-        /// Being set up (asking put.io, converting): no task yet.
+        /// Being set up (asking put.io, converting), or asked for since launch: no task yet.
         var settingUp: Set<Int64> = []
         /// Finished files whose records aren't updated yet.
         var landing: Set<String> = []
@@ -37,23 +37,16 @@ final class DownloadHousekeeping {
         if !DemoMode.isEnabled { sweep(live()) }
     }
 
-    /// Downloads that were waiting or running when the app was closed and didn't carry on. One that finished
-    /// meanwhile (its package plays offline, or its original file is in place) is recorded as done; the others show
-    /// as stopped (tap to try again), keeping what they wrote until they're started again or removed.
+    /// Downloads that were on their way when the app was closed and didn't carry on. One that finished meanwhile
+    /// (its package plays offline, or its original file is in place) is recorded as done; the others stay in the
+    /// queue, which starts them again in their turn (an original file from what it kept), keeping what they wrote
+    /// until then.
     private func markInterrupted(_ live: Live) async {
-        for record in app.downloads.records where !live.isLive(record.fileID) {
-            switch record.state {
-            case .queued, .downloading, .converting:
-                if let landed = Self.landedCopy(of: record) {
-                    await app.downloads.update(fileID: record.fileID) {
-                        $0.state = .done(relativePath: landed)
-                        $0.partialPath = nil
-                    }
-                } else {
-                    await app.downloads.update(fileID: record.fileID) { $0.state = .failed(.other) }
-                }
-            default:
-                break
+        for record in app.downloads.records where record.state.isActive && !live.isLive(record.fileID) {
+            guard let landed = Self.landedCopy(of: record) else { continue }
+            await app.downloads.update(fileID: record.fileID) {
+                $0.state = .done(relativePath: landed)
+                $0.partialPath = nil
             }
         }
     }
@@ -121,9 +114,9 @@ final class DownloadHousekeeping {
             found.append(DownloadPaths.stored(location: item.path, home: home))
         }
         let records = app.downloads.records
-        let unknown = live.streamIDs.contains { id in
-            live.streamLocations[id] == nil && records.first(where: { $0.fileID == id })?.partialPath == nil
-        }
+        let liveIDs = live.streamIDs.union(live.originalIDs).union(live.settingUp)
+        let unknown = DownloadSweep.streamPlaceUnknown(records: records, liveStreamIDs: live.streamIDs,
+                                                       streamLocations: live.streamLocations, liveIDs: liveIDs)
         let orphans = DownloadSweep.orphans(found: found, records: records,
                                             running: Set(live.streamLocations.values).union(live.landing),
                                             liveFileIDs: live.streamIDs.union(live.originalIDs).union(live.settingUp),

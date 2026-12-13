@@ -164,6 +164,7 @@ private struct LibraryCardView: View {
                     // One download per title: a copy already here (or on its way) is the one to remove.
                     if let holder = app.downloads.holder(for: entry) {
                         let done = if case .done = holder.state { true } else { false }
+                        DownloadPauseItem(record: holder)
                         Button { Task { await downloader.cancel(fileID: holder.fileID) } } label: {
                             Label(done ? "Remove download" : "Cancel download", systemImage: "minus.circle")
                         }
@@ -305,6 +306,7 @@ private struct DownloadCard: View {
             .disabled(!isDone)
             .accessibilityLabel(isDone ? "Play \(record.title) from this device" : record.title)
             Menu {
+                DownloadPauseItem(record: record)
                 if isDone {
                     Button { play(.device) } label: { Label("Play from This Device", systemImage: "play.fill") }
                     Button { play(.stream) } label: { Label("Stream from put.io", systemImage: "icloud") }
@@ -329,6 +331,20 @@ private struct DownloadCard: View {
         switch record.state {
         case let .downloading(progress): "Downloading \(Int(progress * 100))%"
         default: OfflineDownloader.label(record.state)
+        }
+    }
+}
+
+/// "Pause" for a download on its way, "Resume" for a paused one (menus of a download).
+struct DownloadPauseItem: View {
+    let record: DownloadRecord
+    @Environment(OfflineDownloader.self) private var downloader
+
+    var body: some View {
+        if case .paused = record.state {
+            Button { Task { await downloader.resume(fileID: record.fileID) } } label: { Label("Resume", systemImage: "arrow.down.circle") }
+        } else if record.state.isActive {
+            Button { Task { await downloader.pause(fileID: record.fileID) } } label: { Label("Pause", systemImage: "pause") }
         }
     }
 }

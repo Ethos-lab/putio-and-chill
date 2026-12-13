@@ -99,6 +99,108 @@ final class DownloadsUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Removed from this device"].exists)
     }
 
+    // MARK: Build 61: the queue, Pause and Resume
+
+    /// Five files asked for at once (`-demoScreen download-queue`), each pretend download taking about a minute.
+    private func launchQueue() -> XCUIApplication {
+        let app = XCUIApplication()
+        // A play URL makes the Simulator offer downloads (the pretend stream downloads don't fetch it).
+        app.launchArguments = ["-demo", "-demoScreen", "download-queue", "-demoSlowDownloads",
+                               "-demoPlayURL", "\(media)/h264_dts_nosubs.mkv"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Pause All"].waitForExistence(timeout: 20))
+        return app
+    }
+
+    /// The demo's five files, in the order they were asked for.
+    private let queued: [Int64] = [1, 3, 4, 5, 6]
+
+    /// A movie's (or unmatched file's) card, or an episode's row in its show's card (file 6 is Severance S2 E5 once
+    /// the library has matched it).
+    private func card(_ app: XCUIApplication, _ id: Int64) -> XCUIElement {
+        let row = app.otherElements["download-row-\(id)"]
+        return row.exists ? row : app.otherElements["download-group-file-\(id)"]
+    }
+
+    /// What a download's card says: downloading (or preparing: its turn came), waiting, paused.
+    private func state(_ app: XCUIApplication, _ id: Int64) -> String {
+        let texts = texts(in: card(app, id))
+        if texts.contains(where: { $0.hasPrefix("Downloading") }) { return "downloading" }
+        if texts.contains("Preparing…") { return "preparing" }
+        if texts.contains("Waiting") { return "waiting" }
+        if texts.contains("Paused") { return "paused" }
+        return texts.joined(separator: " | ")
+    }
+
+    private func states(_ app: XCUIApplication) -> [String] { queued.map { state(app, $0) } }
+
+    private func eventually(_ timeout: TimeInterval = 20, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            sleep(1)
+        }
+        return condition()
+    }
+
+    private func percent(_ element: XCUIElement) -> Int? {
+        (element.value as? String).flatMap { Int($0.replacingOccurrences(of: "%", with: "")) }
+    }
+
+    private func button(_ app: XCUIApplication, _ id: Int64, _ prefix: String) -> XCUIElement {
+        card(app, id).buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix + " ")).firstMatch
+    }
+
+    /// Three download at a time, the other two say "Waiting". Pausing one shows "Paused" and lets the next one
+    /// start; resumed, it waits for a place (first in line), and carries on from where it stopped.
+    func testFiveDownloadsRunThreeAtATimeAndPauseAndResume() throws {
+        let app = launchQueue()
+        let threeAndTwo = ["downloading", "downloading", "downloading", "waiting", "waiting"]
+        XCTAssertTrue(eventually { states(app) == threeAndTwo }, "\(states(app))")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = "queue-3-and-2"; shot.lifetime = .keepAlways; add(shot)
+
+        // Pause the first: it says Paused, and the first waiting one starts.
+        button(app, 1, "Pause").tap()
+        XCTAssertTrue(eventually { states(app) == ["paused", "downloading", "downloading", "downloading", "waiting"] },
+                      "\(states(app))")
+        let resume = button(app, 1, "Resume")
+        XCTAssertTrue(resume.exists)
+        let pausedAt = try XCTUnwrap(percent(resume))
+        XCTAssertGreaterThan(pausedAt, 0)
+        let paused = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); paused.name = "paused"; paused.lifetime = .keepAlways; add(paused)
+
+        // Resumed: back in line, first; three are running, so it waits.
+        resume.tap()
+        XCTAssertTrue(eventually { state(app, 1) == "waiting" }, "\(states(app))")
+        XCTAssertEqual(state(app, 6), "waiting")
+        // A place frees up: it carries on from where it stopped (not from the start).
+        button(app, 3, "Pause").tap()
+        XCTAssertTrue(eventually { state(app, 1) == "downloading" }, "\(states(app))")
+        XCTAssertEqual(state(app, 3), "paused")
+        XCTAssertEqual(state(app, 6), "waiting")
+        let carriedOn = try XCTUnwrap(percent(button(app, 1, "Pause")))
+        XCTAssertGreaterThanOrEqual(carriedOn, pausedAt)
+        let resumed = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); resumed.name = "resumed"; resumed.lifetime = .keepAlways; add(resumed)
+    }
+
+    /// Pause All stops every download (all say Paused); Resume All puts them back in line in their places.
+    func testPauseAllAndResumeAll() throws {
+        let app = launchQueue()
+        let threeAndTwo = ["downloading", "downloading", "downloading", "waiting", "waiting"]
+        XCTAssertTrue(eventually { states(app) == threeAndTwo }, "\(states(app))")
+        let pauseAll = app.buttons["Pause All"]
+        XCTAssertTrue(pauseAll.exists)
+        pauseAll.tap()
+        XCTAssertTrue(eventually { states(app) == Array(repeating: "paused", count: 5) }, "\(states(app))")
+        XCTAssertFalse(app.buttons["Pause All"].exists)
+        let resumeAll = app.buttons["Resume All"]
+        XCTAssertTrue(resumeAll.exists)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = "paused-all"; shot.lifetime = .keepAlways; add(shot)
+        resumeAll.tap()
+        XCTAssertTrue(eventually { states(app) == threeAndTwo }, "\(states(app))")
+        XCTAssertFalse(app.buttons["Resume All"].exists)
+    }
+
     private func requireServer(_ file: String) throws {
         guard let url = URL(string: "\(media)/\(file)") else { throw XCTSkip("bad MEDIA_BASE") }
         var request = URLRequest(url: url)

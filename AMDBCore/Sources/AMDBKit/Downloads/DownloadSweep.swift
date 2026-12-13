@@ -4,6 +4,24 @@ import Foundation
 /// cancelled tries, written under the title's name) and original files or their resume data. Deleted at launch.
 /// When in doubt a file stays: only what provably belongs to no record and no running download goes.
 public enum DownloadSweep {
+    /// Whether some stream download may be writing (or have written) a package nobody knows the place of, so no
+    /// package can be swept: a running stream task whose place didn't come this session and wasn't saved (re-attached
+    /// at launch, started by an older build), or a download on its way with no running task and no saved place (one
+    /// build 60 started that finished while the app was closed and reports only after the sweep).
+    /// - Parameters:
+    ///   - liveStreamIDs: stream download tasks running now; `streamLocations`: their places known this session.
+    ///   - liveIDs: every file with a download running or being set up now (stream or original).
+    public static func streamPlaceUnknown(records: [DownloadRecord], liveStreamIDs: Set<Int64>, streamLocations: [Int64: String],
+                                          liveIDs: Set<Int64>) -> Bool {
+        let saved = Dictionary(records.map { ($0.fileID, $0.partialPath) }, uniquingKeysWith: { first, _ in first })
+        let runningUnknown = liveStreamIDs.contains { id in streamLocations[id] == nil && (saved[id] ?? nil) == nil }
+        let interruptedUnknown = records.contains { record in
+            record.state.isActive && record.partialPath == nil && !liveIDs.contains(record.fileID)
+                && !liveStreamIDs.contains(record.fileID)
+        }
+        return runningUnknown || interruptedUnknown
+    }
+
     /// - Parameters:
     ///   - found: what is on disk, as `DownloadPaths.stored` paths (`Library/com.apple.UserManagedAssets…/x.movpkg`,
     ///     `Library/Originals/<id>.<ext>`, `Library/Originals/<id>.resume`).

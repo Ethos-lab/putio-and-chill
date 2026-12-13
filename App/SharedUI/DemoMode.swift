@@ -91,6 +91,12 @@ enum DemoMode {
     /// `-demoSecondCopy`: a second copy of Severance S2 E4 (the downloaded episode) is in the demo put.io.
     static var hasSecondCopy: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoSecondCopy") }
     static let secondCopyID: Int64 = 8
+    /// `-demoSlowDownloads`: the pretend stream downloads take about a minute (2% a second), so the queue, Pause and
+    /// Resume can be watched.
+    static var slowDownloads: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoSlowDownloads") }
+    /// `-demoScreen download-queue` (with `-demoPlayURL`, so the Simulator offers downloads): these five files are
+    /// asked for at once, in this order, and the Downloads page opens (3 download, 2 wait).
+    static let queueFileIDs: [Int64] = [1, 3, 4, 5, 6]
 
     static var playFile: PutioFile? {
         playURL.map { PutioFile(id: playFileID, name: $0.lastPathComponent, fileType: "VIDEO", size: 50_000_000) }
@@ -184,6 +190,8 @@ enum DemoMode {
             // The demo catalog's ids (Severance 200, Heat 107), so the downloads are of the demo library's titles.
             await model.downloads.upsert(DownloadRecord(fileID: 2, title: "Severance", posterPath: nil, tmdbID: DemoCatalog.shows[0].tmdbID,
                                                         kind: .tv, season: 2, episode: 4, state: .done(relativePath: seededDownloadPath)))
+            // The queue screen asks for Heat itself (one of its five).
+            guard screen != "download-queue" else { return }
             await model.downloads.upsert(DownloadRecord(fileID: 4, title: "Heat", posterPath: nil, tmdbID: DemoCatalog.movies[7].tmdbID,
                                                         kind: .movie, season: nil, episode: nil, state: .downloading(progress: 0.42)))
         }

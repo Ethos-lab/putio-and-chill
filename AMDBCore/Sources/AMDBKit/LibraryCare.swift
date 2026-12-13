@@ -60,11 +60,35 @@ public enum DownloadPaths {
 @Observable @MainActor
 public final class DownloadsIndex {
     public private(set) var records: [DownloadRecord] = []
+    /// The order downloads run in (3 at a time), saved with the records so it survives the app closing.
+    public private(set) var queue = DownloadQueue()
+    /// Read from the store yet. Reading happens once: what changed meanwhile (a download finishing in the
+    /// background before the screens are up) is never replaced by an older copy.
+    public private(set) var isLoaded = false
     @ObservationIgnored private let store: LocalStore
 
     public init(store: LocalStore) { self.store = store }
 
-    public func load() async { records = await store.snapshot.downloads }
+    public func load() async {
+        guard !isLoaded else { return }
+        let saved = await store.snapshot
+        guard !isLoaded else { return }
+        isLoaded = true
+        records = saved.downloads + records.filter { record in !saved.downloads.contains { $0.fileID == record.fileID } }
+        queue = saved.downloadQueue ?? DownloadQueue()
+        queue.reconcile(with: records)
+    }
+
+    /// Changes the queue now; it's saved right after (`flush` waits for that).
+    @discardableResult
+    public func changeQueue<T>(_ change: (inout DownloadQueue) -> T) -> T {
+        let result = change(&queue)
+        Task { await persist() }
+        return result
+    }
+
+    /// Saves the records and the queue now.
+    public func flush() async { await persist() }
 
     public func record(fileID: Int64) -> DownloadRecord? { records.first { $0.fileID == fileID } }
 
@@ -80,10 +104,13 @@ public final class DownloadsIndex {
     }
 
     /// Download progress. Delegate callbacks can arrive out of order, so a late progress report never turns a
-    /// finished download back into a running one.
+    /// finished, paused, stopped or connection-waiting download back into a running one.
     public func progress(fileID: Int64, _ value: Double) async {
         guard let index = records.firstIndex(where: { $0.fileID == fileID }) else { return }
-        if case .done = records[index].state { return }
+        switch records[index].state {
+        case .queued, .preparing, .downloading, .converting: break
+        default: return
+        }
         records[index].state = .downloading(progress: value)
         await persist()
     }
@@ -113,6 +140,7 @@ public final class DownloadsIndex {
 
     public func remove(fileID: Int64) async {
         records.removeAll { $0.fileID == fileID }
+        queue.remove(fileID: fileID)
         await persist()
     }
 
@@ -182,7 +210,11 @@ public final class DownloadsIndex {
 
     private func persist() async {
         let snapshot = records
-        await store.update { $0.downloads = snapshot }
+        let queue = queue
+        await store.update {
+            $0.downloads = snapshot
+            $0.downloadQueue = queue
+        }
     }
 }
 
