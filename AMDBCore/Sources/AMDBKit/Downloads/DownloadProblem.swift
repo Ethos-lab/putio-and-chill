@@ -40,6 +40,13 @@ public enum DownloadPhase: Codable, Equatable, Sendable {
         case let .failed(problem): problem.message
         }
     }
+
+    /// `label`, except that put.io's conversion only says "for Mac" on the Mac (on iPhone and iPad it happens with
+    /// "Convert with put.io" in Settings).
+    public func label(onMac: Bool) -> String {
+        if self == .converting, !onMac { return "Converting with put.io…" }
+        return label
+    }
 }
 
 /// What an error from a download means for the queue.

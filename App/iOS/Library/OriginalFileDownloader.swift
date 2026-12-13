@@ -32,6 +32,7 @@ final class OriginalFileDownloader: NSObject, URLSessionDownloadDelegate {
     }
 
     func isRunning(fileID: Int64) -> Bool { tasks[fileID] != nil }
+    var runningIDs: Set<Int64> { Set(tasks.keys) }
 
     private func ensureSession() -> URLSession {
         if let session { return session }

@@ -390,8 +390,7 @@ struct FilesPage: View {
             Task {
                 // One download per title: another copy of it may already be here.
                 if case let .already(holder) = await downloader.start(entry(file)) {
-                    let done = if case .done = holder.state { true } else { false }
-                    withAnimation { router.toast = done ? "Already on this device" : "Already downloading" }
+                    withAnimation { router.toast = OfflineDownloader.alreadyMessage(holder) }
                 }
             }
             return

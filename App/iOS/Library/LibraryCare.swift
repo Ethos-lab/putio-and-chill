@@ -61,7 +61,14 @@ struct DownloadButton: View {
                 case .done?, .downloading?, .queued?, .converting?:
                     if let record { await downloader.cancel(fileID: record.fileID) }
                 default:
-                    if OfflineDownloader.isSupported { await downloader.start(entry) } else { showUnsupported = true }
+                    guard OfflineDownloader.isSupported else {
+                        showUnsupported = true
+                        return
+                    }
+                    // Another copy of the title is here or on its way (waiting for a connection, say): say so.
+                    if case let .already(holder) = await downloader.start(entry) {
+                        withAnimation { router.toast = OfflineDownloader.alreadyMessage(holder) }
+                    }
                 }
             }
         } label: {

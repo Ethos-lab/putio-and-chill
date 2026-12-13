@@ -163,8 +163,9 @@ private struct LibraryCardView: View {
                 if case let .movie(entry) = card, OfflineDownloader.isSupported {
                     // One download per title: a copy already here (or on its way) is the one to remove.
                     if let holder = app.downloads.holder(for: entry) {
+                        let done = if case .done = holder.state { true } else { false }
                         Button { Task { await downloader.cancel(fileID: holder.fileID) } } label: {
-                            Label("Remove download", systemImage: "minus.circle")
+                            Label(done ? "Remove download" : "Cancel download", systemImage: "minus.circle")
                         }
                     } else {
                         Button { Task { await downloader.start(entry) } } label: { Label("Download", systemImage: "arrow.down.to.line") }
@@ -327,7 +328,7 @@ private struct DownloadCard: View {
     private var status: String {
         switch record.state {
         case let .downloading(progress): "Downloading \(Int(progress * 100))%"
-        default: record.state.phase.label
+        default: OfflineDownloader.label(record.state)
         }
     }
 }

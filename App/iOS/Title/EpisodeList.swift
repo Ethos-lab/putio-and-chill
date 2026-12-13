@@ -171,7 +171,8 @@ struct EpisodeList: View {
                     }
                 }
             }
-            .alert("Remove \(records.count) downloaded episode\(records.count == 1 ? "" : "s") of \(model.item.title)?",
+            // Everything of the show on this list goes (also downloads that failed or were removed), as the toast says.
+            .alert("Remove \(records.count) download\(records.count == 1 ? "" : "s") of \(model.item.title)?",
                    isPresented: $confirmRemove) {
                 Button("Cancel", role: .cancel) {}
                 Button("Remove from This Device", role: .destructive) {

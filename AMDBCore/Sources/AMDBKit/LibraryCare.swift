@@ -16,30 +16,43 @@ public enum AutoCleaner {
 }
 
 /// Where an offline copy lives, kept relative to the app's home: the container path changes with app updates,
-/// and the download system reports locations under /private/var while the home directory says /var.
+/// and the download system reports locations under /private/var while the home directory says /var. The Mac app is
+/// sandboxed, so its home is itself inside the user's Library (`~/Library/Containers/<id>/Data`).
 public enum DownloadPaths {
     /// What to save for a finished download's location.
     public static func stored(location: String, home: String) -> String {
-        if let library = librarySuffix(location) { return library }
         let homeVariants = [home, "/private" + home, home.replacingOccurrences(of: "/private", with: "")]
         for prefix in homeVariants where location.hasPrefix(prefix + "/") {
             return String(location.dropFirst(prefix.count + 1))
         }
-        return location
+        return containerRelative(location) ?? location
     }
 
-    /// The absolute path for a saved location in the current container (also fixes records saved by older builds).
+    /// The absolute path for a saved location in the current container (also fixes records saved by older builds:
+    /// absolute paths from an old container, and the Mac's paths saved from the user's home).
     public static func resolve(stored: String, home: String) -> String {
-        guard stored.hasPrefix("/") else { return home + "/" + stored }
-        if let library = librarySuffix(stored), stored.contains("/Containers/Data/Application/") {
-            return home + "/" + library
+        guard stored.hasPrefix("/") else {
+            if stored.hasPrefix("Library/Containers/"), let relative = containerRelative("/" + stored) { return home + "/" + relative }
+            return home + "/" + stored
         }
+        if let relative = containerRelative(stored) { return home + "/" + relative }
         return stored
     }
 
-    private static func librarySuffix(_ path: String) -> String? {
-        guard let range = path.range(of: "/Library/") else { return nil }
-        return String(path[path.index(after: range.lowerBound)...])
+    /// The part of a path inside an app container: after `…/Containers/Data/Application/<UUID>/` (iPhone, iPad) or
+    /// `…/Library/Containers/<id>/Data/` (Mac).
+    private static func containerRelative(_ path: String) -> String? {
+        if let range = path.range(of: "/Containers/Data/Application/") {
+            let rest = path[range.upperBound...]
+            guard let slash = rest.firstIndex(of: "/") else { return nil }
+            return String(rest[rest.index(after: slash)...])
+        }
+        if let range = path.range(of: "/Library/Containers/") {
+            let rest = path[range.upperBound...]
+            guard let data = rest.range(of: "/Data/") else { return nil }
+            return String(rest[data.upperBound...])
+        }
+        return nil
     }
 }
 
@@ -138,6 +151,15 @@ public final class DownloadsIndex {
         }
         if !removed.isEmpty { await persist() }
         return removed
+    }
+
+    /// At launch: finished downloads whose files are gone become `.removed` first, then duplicate copies collapse, so
+    /// a copy that's gone is never the one kept over a copy still on the device.
+    public func tidyFinished(isMissing: (DownloadRecord) -> Bool, bytes: [Int64: Int64],
+                             lastPlayed: [Int64: Date]) async -> (removed: [Int64], dropped: [DownloadRecord]) {
+        let removed = await markRemoved(where: isMissing)
+        let dropped = await collapseDuplicates(bytes: bytes, lastPlayed: lastPlayed)
+        return (removed, dropped)
     }
 
     /// Two or more finished copies of one title (from before downloads were per title): the one played last stays,

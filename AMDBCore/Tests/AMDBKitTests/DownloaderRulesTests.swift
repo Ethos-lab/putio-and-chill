@@ -54,6 +54,12 @@ private let movie7 = LibraryMatch(tmdbID: 7, mediaType: .movie, season: nil, epi
         #expect(DownloadState.done(relativePath: "x").phase == .done)
     }
 
+    @Test func convertingSaysMacOnlyOnTheMac() {
+        #expect(DownloadPhase.converting.label(onMac: true) == "Converting for Mac…")
+        #expect(DownloadPhase.converting.label(onMac: false) == "Converting with put.io…")
+        #expect(DownloadPhase.removed.label(onMac: false) == "Removed from this device")
+    }
+
     @Test func whatHoldsATitle() {
         let holding: [DownloadState] = [.queued, .downloading(progress: 0), .converting, .waitingForConnection, .done(relativePath: "x")]
         #expect(holding.allSatisfy { $0.holdsTitle })
@@ -133,6 +139,17 @@ private let movie7 = LibraryMatch(tmdbID: 7, mediaType: .movie, season: nil, epi
         #expect(downloads.record(fileID: 3)?.state == .downloading(progress: 0.2), "only finished downloads are checked")
         // Nothing missing: nothing changes.
         #expect(await downloads.markRemoved { _ in false }.isEmpty)
+    }
+
+    /// At launch: missing files first, then duplicates. The copy played last was deleted outside the app: the copy
+    /// still on the device stays (it isn't collapsed away for a copy that's gone).
+    @Test func missingCopiesAreLeftOutOfTheCollapse() async {
+        let downloads = await index([record(1, .done(relativePath: "a")), record(2, .done(relativePath: "b"))])
+        let result = await downloads.tidyFinished(isMissing: { $0.fileID == 1 }, bytes: [1: 0, 2: 50], lastPlayed: [1: Date()])
+        #expect(result.removed == [1])
+        #expect(result.dropped.isEmpty)
+        #expect(downloads.record(fileID: 2)?.state == .done(relativePath: "b"))
+        #expect(downloads.record(fileID: 1)?.state == .removed)
     }
 
     @Test func duplicateFinishedCopiesCollapseToOne() async {
@@ -237,17 +254,23 @@ private let movie7 = LibraryMatch(tmdbID: 7, mediaType: .movie, season: nil, epi
 @Suite struct DownloadSweepTests {
     private let home = "/var/mobile/Containers/Data/Application/ABC"
 
-    @Test func leftoversNoRecordPointsToGo() {
+    private func orphans(_ found: [String], _ records: [DownloadRecord], running: Set<String> = [],
+                         live: Set<Int64> = [], unknownLiveStreams: Bool = false) -> Set<String> {
+        Set(DownloadSweep.orphans(found: found, records: records, running: running, liveFileIDs: live,
+                                  unknownLiveStreams: unknownLiveStreams, home: home))
+    }
+
+    @Test func onlyWhatNoRecordOrTaskOwnsGoes() {
         let found = [
             "Library/com.apple.UserManagedAssets.X1/Dune_1.movpkg",       // finished, recorded
             "Library/com.apple.UserManagedAssets.X1/Dune_2.movpkg",       // a failed try's leftover
             "Library/com.apple.UserManagedAssets.X1/Heat_1.movpkg",       // being written (recorded as partial)
             "Library/com.apple.UserManagedAssets.X1/Heat_2.movpkg",       // running, location known this session
             "Library/Originals/10.mkv",                                    // finished original
-            "Library/Originals/11.mkv",                                    // record gone
+            "Library/Originals/11.mkv",                                    // no record
             "Library/Originals/12.resume",                                 // stopped download that can carry on
-            "Library/Originals/13.resume",                                 // record gone
-            "Library/Originals/10.resume",                                 // finished: not needed any more
+            "Library/Originals/13.resume",                                 // no record
+            "Library/Originals/10.resume",                                 // its record is there: kept
         ]
         let records = [
             record(1, .done(relativePath: "Library/com.apple.UserManagedAssets.X1/Dune_1.movpkg")),
@@ -259,17 +282,31 @@ private let movie7 = LibraryMatch(tmdbID: 7, mediaType: .movie, season: nil, epi
             record(10, tmdb: 11, .done(relativePath: "Library/Originals/10.mkv")),
             record(12, tmdb: 12, .failed(.other)),
         ]
-        let orphans = DownloadSweep.orphans(found: found, records: records,
-                                            running: ["Library/com.apple.UserManagedAssets.X1/Heat_2.movpkg"], home: home)
-        #expect(Set(orphans) == ["Library/com.apple.UserManagedAssets.X1/Dune_2.movpkg", "Library/Originals/11.mkv",
-                                 "Library/Originals/13.resume", "Library/Originals/10.resume"])
+        #expect(orphans(found, records, running: ["Library/com.apple.UserManagedAssets.X1/Heat_2.movpkg"])
+            == ["Library/com.apple.UserManagedAssets.X1/Dune_2.movpkg", "Library/Originals/11.mkv", "Library/Originals/13.resume"])
+    }
+
+    /// An original that finished while the app was closed lands in Originals before its record says done: any file of
+    /// an id with a record (in any state) stays.
+    @Test func originalsOfAnyRecordStay() {
+        let found = ["Library/Originals/20.mkv", "Library/Originals/21.avi", "Library/Originals/22.mkv"]
+        let records = [record(20, .failed(.other)), record(21, tmdb: 9, .queued)]
+        #expect(orphans(found, records) == ["Library/Originals/22.mkv"])
+        // A running original download with no record yet (or any more) keeps its file too.
+        #expect(orphans(found, records, live: [22]).isEmpty)
+    }
+
+    /// A stream download re-attached at launch whose location isn't known (started by an older build): no package can
+    /// be told apart from its, so none goes.
+    @Test func packagesStayWhileARunningDownloadsPlaceIsUnknown() {
+        let found = ["Library/com.apple.UserManagedAssets.X1/Old_1.movpkg", "Library/Originals/30.mkv"]
+        #expect(orphans(found, [], live: [5], unknownLiveStreams: true) == ["Library/Originals/30.mkv"])
+        #expect(orphans(found, []) == Set(found))
     }
 
     @Test func recordsSavedWithAbsolutePathsStillCount() {
         let old = "/private/var/mobile/Containers/Data/Application/OLD/Library/com.apple.UserManagedAssets.X1/Dune_1.movpkg"
-        let orphans = DownloadSweep.orphans(found: ["Library/com.apple.UserManagedAssets.X1/Dune_1.movpkg"],
-                                            records: [record(1, .done(relativePath: old))], running: [], home: home)
-        #expect(orphans.isEmpty)
+        #expect(orphans(["Library/com.apple.UserManagedAssets.X1/Dune_1.movpkg"], [record(1, .done(relativePath: old))]).isEmpty)
     }
 }
 

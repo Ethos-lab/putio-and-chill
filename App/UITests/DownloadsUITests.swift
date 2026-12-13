@@ -41,26 +41,44 @@ final class DownloadsUITests: XCTestCase {
     private var media: String { ProcessInfo.processInfo.environment["MEDIA_BASE"] ?? "http://127.0.0.1:8765" }
 
     /// Apple's stream download fails part-way (`-demoStreamFails`): the download carries on as the original file from
-    /// the test server (the built-in player's), without ever showing a system error.
+    /// the test server (the built-in player's). The test video's card only ever says what a download should: its name,
+    /// waiting, downloading, its size; never a failure or a system error.
     func testFailingStreamDownloadFallsBackToTheOriginalFile() throws {
         try requireServer("h264_dts_nosubs.mkv")
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-demoScreen", "download-file", "-demoPlayURL", "\(media)/h264_dts_nosubs.mkv",
                                "-demoStreamFails"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["Downloads"].waitForExistence(timeout: 20))
-        let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Play ' AND label ENDSWITH ' from this device'"))
-        // Severance (seeded) plus the test video once its original file is in.
+        // The demo's test video is file 7777.
+        let card = app.otherElements["download-group-file-7777"]
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        let play = card.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Play ' AND label ENDSWITH ' from this device'")).firstMatch
         let deadline = Date().addingTimeInterval(90)
-        while play.count < 2, Date() < deadline {
-            XCTAssertFalse(rawErrorShown(app), "never a raw system error")
-            XCTAssertFalse(app.staticTexts["Couldn't download. Tap to try again."].exists, "the original file is tried first")
+        while !play.exists, Date() < deadline {
+            for text in texts(in: card) { XCTAssertTrue(isDownloadText(text), "unexpected text on the card: \(text)") }
             sleep(1)
         }
-        XCTAssertEqual(play.count, 2, "the test video finished downloading")
+        XCTAssertTrue(play.exists, "the test video finished downloading")
         // The original file (≈ 89 MB) is on the device: the pretend stream download never writes anything.
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'MB'")).firstMatch.exists)
+        XCTAssertTrue(texts(in: card).contains { $0.hasSuffix(" MB") }, "\(texts(in: card))")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = "fallback-original"; shot.lifetime = .keepAlways; add(shot)
+    }
+
+    /// The static texts inside an element now (a snapshot: nothing goes stale while it's read).
+    private func texts(in element: XCUIElement) -> [String] {
+        guard let snapshot = try? element.snapshot() else { return [] }
+        var labels: [String] = []
+        func walk(_ node: XCUIElementSnapshot) {
+            if node.elementType == .staticText { labels.append(node.label) }
+            node.children.forEach(walk)
+        }
+        walk(snapshot)
+        return labels
+    }
+
+    private func isDownloadText(_ text: String) -> Bool {
+        text == "h264_dts_nosubs" || text == "Waiting" || text.hasPrefix("Downloading")
+            || text.range(of: #"^[0-9.,]+ (bytes|KB|MB|GB)$"#, options: .regularExpression) != nil
     }
 
     /// A finished download whose files were deleted outside the app shows "Removed from this device", and Download
@@ -79,11 +97,6 @@ final class DownloadsUITests: XCTestCase {
         again.tap()
         XCTAssertTrue(app.buttons["Play Severance from this device"].waitForExistence(timeout: 20), "downloaded again")
         XCTAssertFalse(app.staticTexts["Removed from this device"].exists)
-    }
-
-    private func rawErrorShown(_ app: XCUIApplication) -> Bool {
-        app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'operation' OR label CONTAINS 'NSURLError' OR label CONTAINS 'Failed:'"))
-            .firstMatch.exists
     }
 
     private func requireServer(_ file: String) throws {

@@ -47,6 +47,9 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     @ObservationIgnored private var attempts: [Int64: Attempt] = [:]
     /// Original-file downloads, for videos Apple's player can't play.
     @ObservationIgnored private let originals: OriginalFileDownloader
+    @ObservationIgnored private let housekeeping: DownloadHousekeeping
+    /// Finished files whose records aren't updated yet (the launch sweep keeps them).
+    @ObservationIgnored private var landing: Set<String> = []
 
     private struct Attempt {
         var entry: LibraryEntry
@@ -56,6 +59,7 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
     init(app: AppModel) {
         self.app = app
         originals = OriginalFileDownloader(app: app, identifier: "app.amdb.downloads.originals")
+        housekeeping = DownloadHousekeeping(app: app)
         super.init()
         originals.onFinished = { [weak self] id, stored in self?.finished(fileID: id, stored: stored) }
         originals.onFailed = { [weak self] id, failure in self?.originalFailed(fileID: id, failure) }
@@ -71,14 +75,12 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
 
     // MARK: Launch
 
-    /// Re-attaches to downloads that continued while the app was closed, then tidies up: downloads that stopped,
-    /// duplicate copies of a title, leftovers nothing points to, and files deleted outside the app.
+    /// Re-attaches to downloads that continued while the app was closed, then tidies up (`DownloadHousekeeping`).
     func restore() {
         guard Self.isSupported else {
             Task { await checkFiles() }
             return
         }
-        Task { await originals.restore() }
         ensureSession().getAllTasks { tasks in
             MainActor.assumeIsolated {
                 for case let task as AVAssetDownloadTask in tasks {
@@ -87,85 +89,22 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
                         self.observeProgress(task, fileID: id)
                     }
                 }
-                Task { await self.tidy() }
+                Task {
+                    await self.originals.restore()
+                    await self.housekeeping.tidy(live: { self.live }, size: { self.size(fileID: $0) })
+                }
             }
         }
     }
 
-    private func tidy() async {
-        await markInterrupted()
-        await collapseDuplicates()
-        // The demo's downloads are pretend ones: never sweep a real device's downloads away for them.
-        if !DemoMode.isEnabled { sweep() }
-        await checkFiles()
-    }
+    /// Finished downloads deleted outside the app become "Removed from this device". At launch, on every return to
+    /// the foreground, and when a download that should be here isn't.
+    func checkFiles() async { await housekeeping.checkFiles() }
 
-    /// Downloads that were waiting or running when the app was closed and didn't carry on: shown as stopped (tap to
-    /// try again) instead of spinning forever; a stream download's partial package goes.
-    private func markInterrupted() async {
-        await originals.restore()
-        for record in app.downloads.records where tasks[record.fileID] == nil && !starting.contains(record.fileID)
-            && !originals.isRunning(fileID: record.fileID) {
-            switch record.state {
-            case .queued, .downloading, .converting:
-                discardPartial(fileID: record.fileID)
-                await app.downloads.update(fileID: record.fileID) { $0.state = .failed(.other) }
-            default:
-                break
-            }
-        }
-    }
-
-    /// Two finished copies of one title (from before downloads were per title): one stays, the others' files go.
-    private func collapseDuplicates() async {
-        var bytes: [Int64: Int64] = [:]
-        var played: [Int64: Date] = [:]
-        for record in app.downloads.finished {
-            bytes[record.fileID] = size(fileID: record.fileID) ?? 0
-            if let date = app.library.watchedAt(fileID: record.fileID) { played[record.fileID] = date }
-        }
-        for record in await app.downloads.collapseDuplicates(bytes: bytes, lastPlayed: played) {
-            if case let .done(stored) = record.state { deleteStored(stored) }
-        }
-    }
-
-    /// Deletes stream packages and original files (or their resume data) no download points to: failed or cancelled
-    /// tries that would otherwise sit there, taking space nothing could free.
-    private func sweep() {
-        let home = NSHomeDirectory()
-        let manager = FileManager.default
-        let library = URL(fileURLWithPath: home).appendingPathComponent("Library", isDirectory: true)
-        var found: [String] = []
-        let folders = (try? manager.contentsOfDirectory(at: library, includingPropertiesForKeys: nil)) ?? []
-        for folder in folders where folder.lastPathComponent.hasPrefix("com.apple.UserManagedAssets") {
-            for item in (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-            where item.pathExtension == "movpkg" {
-                found.append(DownloadPaths.stored(location: item.path, home: home))
-            }
-        }
-        for item in (try? manager.contentsOfDirectory(at: OriginalFileDownloader.folder, includingPropertiesForKeys: nil)) ?? [] {
-            found.append(DownloadPaths.stored(location: item.path, home: home))
-        }
-        for path in DownloadSweep.orphans(found: found, records: app.downloads.records, running: Set(locations.values), home: home) {
-            deleteStored(path)
-        }
-    }
-
-    /// Finished downloads whose files were deleted outside the app (iPhone Storage, the system freeing space) become
-    /// "Removed from this device" (Download Again), and their offline subtitles go. At launch and on every return to
-    /// the foreground.
-    func checkFiles() async {
-        let removed = await app.downloads.markRemoved { [self] record in !fileExists(record) }
-        for id in removed { app.removeOfflineSubtitles(fileID: id) }
-    }
-
-    private func fileExists(_ record: DownloadRecord) -> Bool {
-        guard case let .done(stored) = record.state else { return true }
-        // Demo mode's stream "downloads" have no file behind them (`-demoRemovedDownload` pretends the seeded one went).
-        if DemoMode.isEnabled, !stored.hasPrefix("Library/Originals/") {
-            return !(DemoMode.removesDownload && stored == DemoMode.seededDownloadPath)
-        }
-        return Self.existing(stored: stored) != nil
+    /// What's running now, for the housekeeping.
+    private var live: DownloadHousekeeping.Live {
+        DownloadHousekeeping.Live(streamIDs: Set(tasks.keys), streamLocations: locations,
+                                  originalIDs: originals.runningIDs, settingUp: starting, landing: landing)
     }
 
     // MARK: Starting
@@ -230,6 +169,8 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
                 await startOriginal(entry)
                 return
             case .convert:
+                // put.io converts it to MP4 (as the Mac player has it do), then its stream, now from the MP4, downloads
+                // like any other. put.io's client has no download link for the MP4 itself.
                 await setState(fileID, .converting)
                 let ok = await app.conversions.makePlayable(fileID: fileID)
                 guard stillWanted(fileID) else { return }
@@ -247,6 +188,7 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
                 }
             }
         }
+        attempts[fileID] = nil
         await setState(fileID, .failed(.other))
     }
 
@@ -353,11 +295,13 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
             deleteStored(stored)
             return
         }
+        landing.insert(stored)
         _ = Task {
             await app.downloads.update(fileID: fileID) {
                 $0.state = .done(relativePath: stored)
                 $0.partialPath = nil
             }
+            landing.remove(stored)
         }
     }
 
@@ -484,12 +428,21 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
         if let partial = locations.removeValue(forKey: record.fileID) ?? record.partialPath { deleteStored(partial) }
     }
 
-    /// Deletes a saved location, wherever the container is now.
-    private func deleteStored(_ stored: String) {
-        let path = DownloadPaths.resolve(stored: stored, home: NSHomeDirectory())
-        for candidate in [path, "/private" + path] where FileManager.default.fileExists(atPath: candidate) {
-            try? FileManager.default.removeItem(atPath: candidate)
-        }
+    private func deleteStored(_ stored: String) { DownloadHousekeeping.deleteStored(stored) }
+
+    /// What to say when a download didn't start because the title is already here or on its way.
+    static func alreadyMessage(_ holder: DownloadRecord) -> String {
+        if case .done = holder.state { return "Already on this device" }
+        return "Already downloading"
+    }
+
+    /// What a download's status line says. put.io's conversion is "for Mac" only on the Mac.
+    static func label(_ state: DownloadState) -> String {
+        #if targetEnvironment(macCatalyst)
+        state.phase.label(onMac: true)
+        #else
+        state.phase.label(onMac: false)
+        #endif
     }
 
     // MARK: Playing
@@ -523,16 +476,7 @@ final class OfflineDownloader: NSObject, AVAssetDownloadDelegate {
         guard case let .done(stored)? = app.downloads.record(fileID: fileID)?.state else { return nil }
         // Demo mode's "downloads" have no file behind them; they play the demo video (an original it downloaded does).
         if DemoMode.isEnabled, !stored.hasPrefix("Library/Originals/") { return app.putio?.hlsURL(fileID: fileID, subtitles: false) }
-        return Self.existing(stored: stored)
-    }
-
-    /// The file for a saved location, if it's still there.
-    private static func existing(stored: String) -> URL? {
-        let path = DownloadPaths.resolve(stored: stored, home: NSHomeDirectory())
-        for candidate in [path, "/private" + path] where FileManager.default.fileExists(atPath: candidate) {
-            return URL(fileURLWithPath: candidate)
-        }
-        return nil
+        return DownloadHousekeeping.existing(stored: stored)
     }
 
     // MARK: AVAssetDownloadDelegate (delivered on the main queue)

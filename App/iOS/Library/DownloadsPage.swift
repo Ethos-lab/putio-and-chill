@@ -163,6 +163,8 @@ struct DownloadsPage: View {
         }
         .padding(14)
         .glassRounded(18)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("download-group-\(group.id)")
     }
 
     /// Play (offline), progress, try again or Download Again; ⋯ for streaming instead or removing.
@@ -227,7 +229,7 @@ struct DownloadsPage: View {
         case let .downloading(progress): "Downloading \(Int(progress * 100))%"
         case .done: Format.bytes(downloader.size(fileID: record.fileID))
         // Waiting, Converting for Mac…, Waiting for a connection, Removed from this device, or why it failed.
-        default: record.state.phase.label
+        default: OfflineDownloader.label(record.state)
         }
     }
 
