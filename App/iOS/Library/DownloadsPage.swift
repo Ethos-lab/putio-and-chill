@@ -165,9 +165,10 @@ struct DownloadsPage: View {
         .glassRounded(18)
     }
 
-    /// Play (offline), progress, or try again; ⋯ for streaming instead or removing.
+    /// Play (offline), progress, try again or Download Again; ⋯ for streaming instead or removing.
     @ViewBuilder private func controls(_ record: DownloadRecord, label: String) -> some View {
         let done = if case .done = record.state { true } else { false }
+        let removed = record.state == .removed
         HStack(spacing: 4) {
             switch record.state {
             case .done:
@@ -178,9 +179,15 @@ struct DownloadsPage: View {
                 .accessibilityLabel("Play \(record.title) from this device")
             case let .downloading(progress):
                 ProgressRing(progress: progress, lineWidth: 3).frame(width: 26, height: 26).frame(width: 44, height: 44)
-            case .queued:
+            case .queued, .converting:
                 ProgressView().frame(width: 44, height: 44)
-            case .failed:
+            case .removed:
+                // Deleted outside the app: one tap brings it back.
+                Button("Download Again") { Task { await downloader.start(downloader.entry(for: record)) } }
+                    .buttonStyle(.glassPill)
+                    .lineLimit(1)
+                    .fixedSize()
+            case .failed, .waitingForConnection:
                 Button { Task { await downloader.start(downloader.entry(for: record)) } } label: {
                     Image(systemName: "arrow.clockwise.circle").font(.system(size: 28)).frame(width: 44, height: 44)
                         .contentShape(Rectangle())
@@ -191,10 +198,12 @@ struct DownloadsPage: View {
             Menu {
                 if done {
                     Button { play(record, .device) } label: { Label("Play from This Device", systemImage: "play.fill") }
+                }
+                if done || removed {
                     Button { play(record, .stream) } label: { Label("Stream from put.io", systemImage: "icloud") }
                 }
                 Button(role: .destructive) { Task { await downloader.cancel(fileID: record.fileID) } } label: {
-                    Label(done ? "Remove Download" : "Cancel Download", systemImage: "trash")
+                    Label(done || removed ? "Remove Download" : "Cancel Download", systemImage: "trash")
                 }
             } label: {
                 Image(systemName: "ellipsis").frame(width: 36, height: 44).contentShape(Rectangle())
@@ -215,10 +224,10 @@ struct DownloadsPage: View {
 
     private func detail(_ record: DownloadRecord) -> String {
         switch record.state {
-        case .queued: "Waiting…"
         case let .downloading(progress): "Downloading \(Int(progress * 100))%"
         case .done: Format.bytes(downloader.size(fileID: record.fileID))
-        case let .failed(message): message.hasPrefix("Stopped") ? message : "Failed: \(message)"
+        // Waiting, Converting for Mac…, Waiting for a connection, Removed from this device, or why it failed.
+        default: record.state.phase.label
         }
     }
 

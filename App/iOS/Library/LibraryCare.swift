@@ -37,28 +37,35 @@ struct StorageMeter: View {
     }
 }
 
-/// Download / remove-download control for a playable entry.
+/// Download / remove-download control for a playable entry. One download per title: when another copy of the title
+/// is on the device or on its way, the button shows that copy.
 struct DownloadButton: View {
     let entry: LibraryEntry
     var iconOnly = true
     /// Bare icon (episode rows) instead of a glass pill.
     var plain = false
     @Environment(AppModel.self) private var app
+    @Environment(Router.self) private var router
     @Environment(OfflineDownloader.self) private var downloader
     @State private var showUnsupported = false
 
     var body: some View {
-        let state = app.downloads.record(fileID: entry.id)?.state
+        let record = app.downloads.shown(for: entry)
+        let state = record?.state
+        let otherCopy = record.map { $0.fileID != entry.id } ?? false
         Button {
             Task {
                 switch state {
-                case .done?, .downloading?, .queued?: await downloader.cancel(fileID: entry.id)
+                case .done? where otherCopy:
+                    withAnimation { router.toast = "Already on this device" }
+                case .done?, .downloading?, .queued?, .converting?:
+                    if let record { await downloader.cancel(fileID: record.fileID) }
                 default:
                     if OfflineDownloader.isSupported { await downloader.start(entry) } else { showUnsupported = true }
                 }
             }
         } label: {
-            if let conversion = app.conversions.states[entry.id], conversion != .failed, state != nil {
+            if let record, let conversion = app.conversions.states[record.fileID], conversion != .failed, state?.isActive == true {
                 // put.io is converting it for Apple devices; the download starts when that's done.
                 let percent = if case let .converting(value) = conversion { value } else { 0 }
                 ProgressRing(progress: Double(percent) / 100, lineWidth: 3)
@@ -69,7 +76,7 @@ struct DownloadButton: View {
             }
         }
         .buttonStyle(DownloadButtonStyle(plain: plain))
-        .accessibilityLabel(label(state))
+        .accessibilityLabel(label(record, otherCopy: otherCopy))
         .alert("Downloads need a real device", isPresented: $showUnsupported) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -81,8 +88,10 @@ struct DownloadButton: View {
         switch state {
         case let .downloading(progress)?:
             ProgressRing(progress: progress, lineWidth: 3).frame(width: plain ? 26 : 20, height: plain ? 26 : 20)
-        case .queued?:
+        case .queued?, .converting?:
             ProgressView().controlSize(.small)
+        case .waitingForConnection?:
+            Image(systemName: "wifi.slash").font(plain ? .system(size: 22, weight: .light) : .body)
         case .done?:
             Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.good)
                 .font(plain ? .system(size: 28) : .body)
@@ -108,17 +117,21 @@ struct DownloadButton: View {
         }
     }
 
-    private func label(_ state: DownloadState?) -> String {
-        if let conversion = app.conversions.states[entry.id], conversion != .failed, state != nil {
+    private func label(_ record: DownloadRecord?, otherCopy: Bool) -> String {
+        if let record, let conversion = app.conversions.states[record.fileID], conversion != .failed, record.state.isActive {
             if case let .converting(percent) = conversion {
                 return "put.io is converting this video for Apple devices, \(percent)%. Tap to cancel"
             }
             return "Waiting for put.io to convert this video for Apple devices. Tap to cancel"
         }
-        return switch state {
+        return switch record?.state {
+        case .done? where otherCopy: "Already on this device"
         case .done?: "Downloaded. Tap to remove"
-        case .downloading?, .queued?: "Downloading. Tap to cancel"
-        default: "Download to this device"
+        case .downloading?, .queued?, .converting?: "Downloading. Tap to cancel"
+        case .waitingForConnection?: "Waiting for a connection. Tap to try again"
+        case .removed?: "Removed from this device. Download Again"
+        case let .failed(problem)?: problem.message
+        case nil: "Download to this device"
         }
     }
 }

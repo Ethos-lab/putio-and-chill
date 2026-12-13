@@ -103,6 +103,61 @@ public final class DownloadsIndex {
         await persist()
     }
 
+    // MARK: One download per title
+
+    /// The download that holds `entry`'s title on this device (finished, or on its way): its own, else another copy's
+    /// (a finished one first). Nothing new starts for the title while there is one.
+    public func holder(for entry: LibraryEntry) -> DownloadRecord? {
+        if let own = record(fileID: entry.id), own.state.holdsTitle { return own }
+        let key = DownloadKey.of(entry)
+        let copies = records.filter { $0.key == key && $0.state.holdsTitle }
+        return copies.first { if case .done = $0.state { true } else { false } } ?? copies.first
+    }
+
+    /// What a download button for `entry` shows: the title's holder, else the entry's own failed or removed download.
+    public func shown(for entry: LibraryEntry) -> DownloadRecord? { holder(for: entry) ?? record(fileID: entry.id) }
+
+    /// The title starts again with `fileID`: other copies' failed or removed downloads of it go (one record per title).
+    /// Returns them, so what they left behind can be deleted.
+    public func dropStale(of key: DownloadKey, keeping fileID: Int64) async -> [DownloadRecord] {
+        let stale = records.filter { $0.fileID != fileID && $0.key == key && !$0.state.holdsTitle }
+        guard !stale.isEmpty else { return [] }
+        let ids = Set(stale.map(\.fileID))
+        records.removeAll { ids.contains($0.fileID) }
+        await persist()
+        return stale
+    }
+
+    /// Finished downloads whose files are gone (`isMissing`) become `.removed`. Returns their file ids.
+    public func markRemoved(where isMissing: (DownloadRecord) -> Bool) async -> [Int64] {
+        var removed: [Int64] = []
+        for index in records.indices {
+            guard case .done = records[index].state, isMissing(records[index]) else { continue }
+            records[index].state = .removed
+            removed.append(records[index].fileID)
+        }
+        if !removed.isEmpty { await persist() }
+        return removed
+    }
+
+    /// Two or more finished copies of one title (from before downloads were per title): the one played last stays,
+    /// else the larger (`DownloadDuplicates.keep`). Returns the others, now gone from the list, so their files can be
+    /// deleted. `bytes` and `lastPlayed` are by file id.
+    public func collapseDuplicates(bytes: [Int64: Int64], lastPlayed: [Int64: Date]) async -> [DownloadRecord] {
+        let finished = records.filter { if case .done = $0.state { true } else { false } }
+        var dropped: [DownloadRecord] = []
+        for copies in Dictionary(grouping: finished, by: \.key).values where copies.count > 1 {
+            let summaries = copies.map { DownloadRecordSummary(fileID: $0.fileID, bytes: bytes[$0.fileID] ?? 0) }
+            guard let keep = DownloadDuplicates.keep(summaries, lastPlayed: lastPlayed) else { continue }
+            dropped += copies.filter { $0.fileID != keep }
+        }
+        guard !dropped.isEmpty else { return [] }
+        let ids = Set(dropped.map(\.fileID))
+        records.removeAll { ids.contains($0.fileID) }
+        await persist()
+        return dropped
+    }
+
     private func persist() async {
         let snapshot = records
         await store.update { $0.downloads = snapshot }

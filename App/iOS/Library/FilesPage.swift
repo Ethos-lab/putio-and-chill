@@ -265,8 +265,8 @@ struct FilesPage: View {
     @ViewBuilder private func menu(_ file: PutioFile) -> some View {
         if file.isVideo {
             Button { open(file) } label: { Label("Play", systemImage: "play.fill") }
-            if OfflineDownloader.isSupported, app.downloads.record(fileID: file.id) == nil {
-                Button { Task { await downloader.start(entry(file)) } } label: {
+            if OfflineDownloader.isSupported, app.downloads.holder(for: entry(file)) == nil {
+                Button { download(file) } label: {
                     Label("Download to This Device", systemImage: "arrow.down.to.line")
                 }
             }
@@ -387,7 +387,13 @@ struct FilesPage: View {
             return
         }
         guard file.isFolder else {
-            Task { await downloader.start(entry(file)) }
+            Task {
+                // One download per title: another copy of it may already be here.
+                if case let .already(holder) = await downloader.start(entry(file)) {
+                    let done = if case .done = holder.state { true } else { false }
+                    withAnimation { router.toast = done ? "Already on this device" : "Already downloading" }
+                }
+            }
             return
         }
         guard !gathering.contains(file.id) else { return }
@@ -398,10 +404,15 @@ struct FilesPage: View {
                 errorMessage = "Couldn't read this folder from put.io."
                 return
             }
-            let missing = videos.filter { app.downloads.record(fileID: $0.id) == nil }
+            // One per title: videos whose title is on the device (any copy, or on its way) aren't downloaded again,
+            // nor a second copy of one title in the folder.
+            var titles: Set<DownloadKey> = []
+            let missing = videos.map(entry).filter { video in
+                app.downloads.holder(for: video) == nil && titles.insert(DownloadKey.of(video)).inserted
+            }
             router.toast = missing.isEmpty ? "Already on this device"
                 : "Downloading \(missing.count) video\(missing.count == 1 ? "" : "s")"
-            for video in missing { await downloader.start(entry(video)) }
+            for video in missing { await downloader.start(video) }
         }
     }
 

@@ -96,6 +96,44 @@ public enum PlaybackRoute {
     }
 }
 
+/// How an offline copy of a put.io file is made.
+public enum DownloadRoute: Equatable, Sendable {
+    /// Apple's stream download (HLS), for Apple's player.
+    case stream
+    /// The original file, for the built-in player.
+    case original
+    /// put.io converts it to MP4 first, then its stream is downloaded (the Mac, which has no built-in player, or
+    /// Settings prefers converting).
+    case convert
+
+    /// Where to start. Like playing, but put.io's codec info decides on its own when it says Apple's player can't
+    /// decode the file, even without put.io's "needs converting" flag: a download that fails costs much more than a
+    /// player that moves on. `mp4Ready`: put.io already made an MP4 (its stream then plays anywhere).
+    public static func first(remembered: PlaybackEngineKind?, verdict: CodecVerdict, mp4Ready: Bool,
+                             preference: UnsupportedVideoPlayer, builtInAvailable: Bool) -> DownloadRoute {
+        let builtIn = builtInAvailable && preference == .builtIn
+        if builtIn, remembered == .builtIn { return .original }
+        guard case .appleCannotPlay = verdict, !mp4Ready else { return .stream }
+        return builtIn ? .original : .convert
+    }
+
+    /// What to try after `failed` didn't work; nil when nothing is left. `converted`: put.io's MP4 was already made
+    /// for this download (it isn't asked twice).
+    public static func after(failed: DownloadRoute, converted: Bool, preference: UnsupportedVideoPlayer,
+                             builtInAvailable: Bool) -> DownloadRoute? {
+        switch failed {
+        case .stream:
+            if builtInAvailable, preference == .builtIn { return .original }
+            if !converted { return .convert }
+            return builtInAvailable ? .original : nil
+        case .convert:
+            return builtInAvailable ? .original : nil
+        case .original:
+            return nil
+        }
+    }
+}
+
 /// Remembers which player worked for each file, so the next play goes straight there.
 @MainActor
 public final class PlaybackEngineMemory {
@@ -186,6 +224,23 @@ public final class PlaybackPlan {
                                        preference: options.preference, builtInAvailable: options.builtInAvailable)
         if case let .play(engine) = step { tried.insert(engine) }
         return step
+    }
+
+    /// How to download the file (`DownloadRoute.first`). put.io is given longer to answer than when playing: nothing
+    /// is waiting on screen, and a wrong guess costs a failed download.
+    public func downloadRoute(infoTimeout: Duration = .seconds(15)) async -> DownloadRoute {
+        let remembered = memory.engine(fileID: fileID)
+        var mp4Ready = false
+        let builtIn = options.builtInAvailable && options.preference == .builtIn
+        if !(builtIn && remembered == .builtIn) {
+            info = await Self.within(infoTimeout) { [mediaInfo, fileID] in await mediaInfo(fileID) }
+            if let info {
+                verdict = CodecVerdict.of(info, hardwareVP9: options.hardwareVP9, hardwareAV1: options.hardwareAV1)
+                mp4Ready = info.isMp4Available == true
+            }
+        }
+        return DownloadRoute.first(remembered: remembered, verdict: verdict, mp4Ready: mp4Ready,
+                                   preference: options.preference, builtInAvailable: options.builtInAvailable)
     }
 
     /// `engine` didn't play: the next thing to try.

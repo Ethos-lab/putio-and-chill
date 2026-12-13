@@ -63,6 +63,8 @@ struct AMDBApp: App {
                 // Search sources: read from put.io at launch and after signing in (and on coming back, below).
                 .task(id: model.putio != nil) { if model.putio != nil { await model.reloadSearchSources() } }
                 .onChange(of: scenePhase) { _, phase in
+                    // Downloads deleted outside the app while it was away (iPhone Storage, the system freeing space).
+                    if phase == .active { Task { await downloader.checkFiles() } }
                     switch phase {
                     case .active where model.isReady:
                         Task {

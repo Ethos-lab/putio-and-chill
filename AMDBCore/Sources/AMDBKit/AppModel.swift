@@ -896,6 +896,11 @@ public final class AppModel {
         await store.update { $0.subtitleChoices[fileID] = choice }
     }
 
+    /// Deletes the put.io subtitles saved for a file's offline copy (the copy was deleted outside the app).
+    public func removeOfflineSubtitles(fileID: Int64) {
+        subtitleCache.removePutio(fileID: fileID)
+    }
+
     /// Signs in to OpenSubtitles and remembers the account in the Keychain.
     public func signInToOpenSubtitles(username: String, password: String) async throws -> OpenSubtitlesLogin {
         guard let subtitleService else { throw OpenSubtitlesError.badCredentials }

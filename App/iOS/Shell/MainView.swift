@@ -140,6 +140,7 @@ struct MainView: View {
             DemoMode.apply(to: router)
             #if DEBUG
             if DemoMode.screen == "download-url" { await downloadAndPlayDemoFile() }
+            if DemoMode.screen == "download-file" { await downloadDemoFile() }
             #endif
             openPendingLink()
             await app.transfers.restore()
@@ -433,10 +434,14 @@ struct MainView: View {
         case .automatic: app.settings.preferDownloads
         }
         let localURL = useDownload ? downloader.localURL(fileID: request.file.id) : nil
+        // A finished download whose files were deleted outside the app: shown as removed from now on (it streams).
+        if useDownload, localURL == nil, case .done? = app.downloads.record(fileID: request.file.id)?.state {
+            Task { await downloader.checkFiles() }
+        }
         // "Play from This Device" never falls back to streaming: offline that can only fail.
         if request.source == .device, localURL == nil {
             router.player = nil
-            withAnimation { router.toast = "This download isn't on this device anymore. Download it again." }
+            withAnimation { router.toast = "Removed from this device. Stream it, or download it again." }
             PlayerCoordinator.askHeld(app: app, router: router)
             return
         }
@@ -460,6 +465,16 @@ struct MainView: View {
                                     played: nil, next: nil, exactStart: true)
         request.source = .device
         router.player = request
+    }
+
+    /// `-demoScreen download-file -demoPlayURL <url>`: Downloads, with the test video downloading (from scratch: what
+    /// an earlier run remembered about it is forgotten). With `-demoStreamFails` it falls back to the original file.
+    private func downloadDemoFile() async {
+        guard let file = DemoMode.playFile else { return }
+        app.playbackEngines.forget(fileID: file.id)
+        router.tab = .library
+        router.libraryPath = [.downloads]
+        await downloader.start(LibraryEntry(file: file, match: nil, folderName: nil))
     }
     #endif
 

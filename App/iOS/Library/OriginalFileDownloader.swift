@@ -13,6 +13,12 @@ final class OriginalFileDownloader: NSObject, URLSessionDownloadDelegate {
     private var tasks: [Int64: URLSessionDownloadTask] = [:]
     /// Highest progress reported per download, so the bar never moves backwards.
     private var reported: [Int64: Double] = [:]
+    /// Downloads that arrived but couldn't be kept (no space to move them): reported when their task completes.
+    private var keepFailures: [Int64: DownloadProblem] = [:]
+    /// A download finished: where it is now (`DownloadPaths.stored`).
+    var onFinished: ((Int64, String) -> Void)?
+    /// A download stopped (never for a cancel the app asked for).
+    var onFailed: ((Int64, DownloadFailure) -> Void)?
 
     init(app: AppModel, identifier: String) {
         self.app = app
@@ -72,6 +78,9 @@ final class OriginalFileDownloader: NSObject, URLSessionDownloadDelegate {
 
     nonisolated static func resumeDataURL(_ fileID: Int64) -> URL { folder.appendingPathComponent("\(fileID).resume") }
 
+    /// What a stopped download kept to carry on from (nothing to carry on any more).
+    static func removeResumeData(_ fileID: Int64) { try? FileManager.default.removeItem(at: resumeDataURL(fileID)) }
+
     nonisolated static func fileID(of task: URLSessionTask) -> Int64? {
         task.taskDescription?.split(separator: "|").first.flatMap { Int64($0) }
     }
@@ -103,38 +112,41 @@ final class OriginalFileDownloader: NSObject, URLSessionDownloadDelegate {
             values.isExcludedFromBackup = true
             try? destination.setResourceValues(values)
         } catch {
+            let problem: DownloadProblem = if case let .problem(problem) = DownloadProblemMapper.failure(for: error) { problem } else { .other }
+            MainActor.assumeIsolated { self.keepFailures[id] = problem }
             return
         }
         let stored = DownloadPaths.stored(location: destination.path, home: NSHomeDirectory())
-        MainActor.assumeIsolated {
-            _ = Task { await self.app.downloads.update(fileID: id) { $0.state = .done(relativePath: stored) } }
-        }
+        MainActor.assumeIsolated { self.onFinished?(id, stored) }
     }
 
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         guard let id = Self.fileID(of: task) else { return }
         let status = (task.response as? HTTPURLResponse)?.statusCode ?? 200
         let nsError = error.map { $0 as NSError }
-        let cancelledByUser = nsError?.code == NSURLErrorCancelled && nsError?.userInfo[NSURLSessionDownloadTaskResumeData] == nil
+        let resumeData = nsError?.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
         // Stopped part-way (network gone, app closed by the system): keep what came, to carry on from there.
-        if let data = nsError?.userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
+        if let resumeData {
             try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-            try? data.write(to: Self.resumeDataURL(id))
+            try? resumeData.write(to: Self.resumeDataURL(id))
         }
-        let failure: String? = if cancelledByUser {
-            nil
-        } else if error != nil {
-            "Stopped. Tap download to carry on."
+        let failure: DownloadFailure? = if let error {
+            // Cancelled with something to carry on from: the system stopped it (the app was closed), not the user.
+            nsError?.code == NSURLErrorCancelled && resumeData != nil ? .problem(.other) : DownloadProblemMapper.failure(for: error)
         } else if !(200..<300).contains(status) {
-            "put.io's download link didn't work. Tap download to try again."
+            // put.io's link didn't work: 404 / 410 for a file it no longer has.
+            DownloadProblemMapper.failure(for: AppError.http(service: "putio", status: status))
         } else {
             nil
         }
         MainActor.assumeIsolated {
             self.tasks[id] = nil
             self.reported[id] = nil
-            guard let failure else { return }
-            _ = Task { await self.app.downloads.update(fileID: id) { $0.state = .failed(message: failure) } }
+            let kept = self.keepFailures.removeValue(forKey: id)
+            guard let failure = kept.map(DownloadFailure.problem) ?? failure, failure != .cancelled else { return }
+            // Nothing to carry on from for a file put.io no longer has, or that doesn't fit.
+            if case let .problem(problem) = failure, problem != .other { Self.removeResumeData(id) }
+            self.onFailed?(id, failure)
         }
     }
 

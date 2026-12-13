@@ -161,10 +161,13 @@ private struct LibraryCardView: View {
         content
             .contextMenu {
                 if case let .movie(entry) = card, OfflineDownloader.isSupported {
-                    if app.downloads.record(fileID: entry.id) == nil {
-                        Button { Task { await downloader.start(entry) } } label: { Label("Download", systemImage: "arrow.down.to.line") }
+                    // One download per title: a copy already here (or on its way) is the one to remove.
+                    if let holder = app.downloads.holder(for: entry) {
+                        Button { Task { await downloader.cancel(fileID: holder.fileID) } } label: {
+                            Label("Remove download", systemImage: "minus.circle")
+                        }
                     } else {
-                        Button { Task { await downloader.remove(fileID: entry.id) } } label: { Label("Remove download", systemImage: "minus.circle") }
+                        Button { Task { await downloader.start(entry) } } label: { Label("Download", systemImage: "arrow.down.to.line") }
                     }
                 }
                 // Fix Match searches the whole catalog: not in a Kids profile.
@@ -323,10 +326,8 @@ private struct DownloadCard: View {
 
     private var status: String {
         switch record.state {
-        case .queued: "Waiting…"
         case let .downloading(progress): "Downloading \(Int(progress * 100))%"
-        case .done: "Available offline"
-        case let .failed(message): "Failed: \(message)"
+        default: record.state.phase.label
         }
     }
 }

@@ -81,6 +81,17 @@ enum DemoMode {
     /// connection (playing from 0:00 until then), so a UI test sees what happens before a resume lands.
     static var slowStartSeek: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoSlowStart") }
 
+    /// `-demoStreamFails`: the pretend stream download (the Simulator can't make real ones) fails part-way, so the
+    /// download falls back to the original file.
+    static var streamFails: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoStreamFails") }
+    /// `-demoRemovedDownload`: the seeded Severance download's files were deleted outside the app.
+    static var removesDownload: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoRemovedDownload") }
+    /// Where the seeded finished download says it is (nothing is there; demo downloads play the demo stream).
+    static let seededDownloadPath = "Library/demo.movpkg"
+    /// `-demoSecondCopy`: a second copy of Severance S2 E4 (the downloaded episode) is in the demo put.io.
+    static var hasSecondCopy: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoSecondCopy") }
+    static let secondCopyID: Int64 = 8
+
     static var playFile: PutioFile? {
         playURL.map { PutioFile(id: playFileID, name: $0.lastPathComponent, fileType: "VIDEO", size: 50_000_000) }
     }
@@ -170,10 +181,11 @@ enum DemoMode {
         if hasUnclaimedHistory { model.showsUnclaimedHistoryForDemo() }
         // One finished and one running download, so the Downloads screens have something to show.
         Task {
-            await model.downloads.upsert(DownloadRecord(fileID: 2, title: "Severance", posterPath: nil, tmdbID: 95396, kind: .tv,
-                                                        season: 2, episode: 4, state: .done(relativePath: "Library/demo.movpkg")))
-            await model.downloads.upsert(DownloadRecord(fileID: 3, title: "Heat", posterPath: nil, tmdbID: 949, kind: .movie,
-                                                        season: nil, episode: nil, state: .downloading(progress: 0.42)))
+            // The demo catalog's ids (Severance 200, Heat 107), so the downloads are of the demo library's titles.
+            await model.downloads.upsert(DownloadRecord(fileID: 2, title: "Severance", posterPath: nil, tmdbID: DemoCatalog.shows[0].tmdbID,
+                                                        kind: .tv, season: 2, episode: 4, state: .done(relativePath: seededDownloadPath)))
+            await model.downloads.upsert(DownloadRecord(fileID: 4, title: "Heat", posterPath: nil, tmdbID: DemoCatalog.movies[7].tmdbID,
+                                                        kind: .movie, season: nil, episode: nil, state: .downloading(progress: 0.42)))
         }
         if getsSeason {
             Task {
@@ -442,7 +454,10 @@ final class DemoPutio: PutioService, @unchecked Sendable {
         PutioFile(id: 5, name: "Home.Video.2019.mov", fileType: "VIDEO", size: 300_000_000, createdAt: "2026-09-01T10:00:00"),
         PutioFile(id: 6, name: "Severance.S02E05.1080p.WEB.H264-NTb.mkv", fileType: "VIDEO", size: 2_000_000_000,
                   createdAt: "2026-08-20T10:00:00", startFrom: DemoMode.nextResumes ? 600 : nil),
-    ].filter { !(DemoMode.upNextGet && $0.id == 6) }
+    ].filter { !(DemoMode.upNextGet && $0.id == 6) } + (DemoMode.hasSecondCopy ? [
+        PutioFile(id: DemoMode.secondCopyID, name: "Severance.S02E04.720p.WEB.H264-GRP.mkv", fileType: "VIDEO", size: 900_000_000,
+                  createdAt: "2026-10-11T12:00:00"),
+    ] : [])
 
     /// search-sources.json at the top of the demo put.io (`-demoNoSourcesFile`: none, so there's no Get).
     static var sourcesFile: [PutioFile] {

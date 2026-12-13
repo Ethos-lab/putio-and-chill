@@ -23,6 +23,18 @@ public enum DownloadKey: Hashable, Codable, Sendable {
         }
     }
 
+    /// The same key for a saved download, from what it was saved with.
+    public static func of(_ record: DownloadRecord) -> DownloadKey {
+        guard let tmdb = record.tmdbID else { return .file(record.fileID) }
+        switch record.kind {
+        case .movie?: return .movie(tmdb: tmdb)
+        case .tv?:
+            if let season = record.season, let episode = record.episode { return .episode(tmdb: tmdb, season: season, episode: episode) }
+            return .file(record.fileID)
+        default: return .file(record.fileID)
+        }
+    }
+
     public var text: String {
         switch self {
         case let .movie(tmdb): "m:\(tmdb)"

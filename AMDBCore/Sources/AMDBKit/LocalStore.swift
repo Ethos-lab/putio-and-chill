@@ -63,7 +63,85 @@ public enum DownloadState: Codable, Sendable, Hashable {
     case downloading(progress: Double)
     /// Path relative to the app's home directory (the container path changes between launches).
     case done(relativePath: String)
-    case failed(message: String)
+    /// Why it stopped, in the words people see (never a raw system error).
+    case failed(DownloadProblem)
+    /// put.io is making an MP4 of it first (the Mac).
+    case converting
+    /// The connection went while it downloaded.
+    case waitingForConnection
+    /// It was finished, but its files were deleted outside the app (iPhone Storage, the system freeing space).
+    case removed
+
+    private enum CodingKeys: String, CodingKey { case queued, downloading, done, failed, converting, waitingForConnection, removed }
+    private enum ValueKeys: String, CodingKey { case progress, relativePath, problem }
+
+    /// Same shape as Swift's own enum coding (what earlier builds saved). Their failures carried a raw message, read
+    /// now as "couldn't download".
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let key = c.allKeys.first else {
+            throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "no download state"))
+        }
+        switch key {
+        case .queued: self = .queued
+        case .downloading:
+            self = .downloading(progress: try c.nestedContainer(keyedBy: ValueKeys.self, forKey: key).decode(Double.self, forKey: .progress))
+        case .done:
+            self = .done(relativePath: try c.nestedContainer(keyedBy: ValueKeys.self, forKey: key).decode(String.self, forKey: .relativePath))
+        case .failed:
+            let values = try c.nestedContainer(keyedBy: ValueKeys.self, forKey: key)
+            self = .failed((try? values.decodeIfPresent(DownloadProblem.self, forKey: .problem)) ?? .other)
+        case .converting: self = .converting
+        case .waitingForConnection: self = .waitingForConnection
+        case .removed: self = .removed
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .queued: _ = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .queued)
+        case let .downloading(progress):
+            var values = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .downloading)
+            try values.encode(progress, forKey: .progress)
+        case let .done(path):
+            var values = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .done)
+            try values.encode(path, forKey: .relativePath)
+        case let .failed(problem):
+            var values = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .failed)
+            try values.encode(problem, forKey: .problem)
+        case .converting: _ = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .converting)
+        case .waitingForConnection: _ = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .waitingForConnection)
+        case .removed: _ = c.nestedContainer(keyedBy: ValueKeys.self, forKey: .removed)
+        }
+    }
+
+    /// Where it is, as the screens say it (`DownloadPhase.label`).
+    public var phase: DownloadPhase {
+        switch self {
+        case .queued: .waiting
+        case let .downloading(progress): .downloading(progress: progress)
+        case .done: .done
+        case let .failed(problem): .failed(problem)
+        case .converting: .converting
+        case .waitingForConnection: .waitingForConnection
+        case .removed: .removed
+        }
+    }
+
+    /// On its way: waiting, converting or downloading.
+    public var isActive: Bool {
+        switch self {
+        case .queued, .downloading, .converting, .waitingForConnection: true
+        case .done, .failed, .removed: false
+        }
+    }
+
+    /// The title is on the device or on its way: no other copy of it starts.
+    public var holdsTitle: Bool {
+        if case .done = self { return true }
+        return isActive
+    }
 }
 
 /// An offline copy of a put.io video on this device.
@@ -76,12 +154,18 @@ public struct DownloadRecord: Codable, Sendable, Hashable, Identifiable {
     public let season: Int?
     public let episode: Int?
     public var state: DownloadState
+    /// Where an unfinished stream download is being written (relative like `done`'s), so what it wrote can be deleted
+    /// when it fails or is cancelled, even after the app was closed.
+    public var partialPath: String?
 
     public init(fileID: Int64, title: String, posterPath: String?, tmdbID: Int?, kind: MediaKind?,
-                season: Int?, episode: Int?, state: DownloadState) {
+                season: Int?, episode: Int?, state: DownloadState, partialPath: String? = nil) {
         self.fileID = fileID; self.title = title; self.posterPath = posterPath; self.tmdbID = tmdbID
-        self.kind = kind; self.season = season; self.episode = episode; self.state = state
+        self.kind = kind; self.season = season; self.episode = episode; self.state = state; self.partialPath = partialPath
     }
+
+    /// The title this is a copy of: one download per title.
+    public var key: DownloadKey { DownloadKey.of(self) }
 
     public var id: Int64 { fileID }
 }

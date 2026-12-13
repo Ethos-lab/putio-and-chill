@@ -31,4 +31,37 @@ final class EpisodeDownloadUITests: XCTestCase {
             try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("season2.png"))
         }
     }
+
+    // MARK: Build 61: one download per title
+
+    /// A second copy of the downloaded episode (S2 E4) is in put.io: the season still counts E4 as on the device (it
+    /// checks every episode by title, across copies), and the Files page won't download the second copy.
+    func testSecondCopyOfADownloadedEpisodeDoesNotStart() throws {
+        let app = XCUIApplication()
+        // A play URL makes the Simulator offer downloads (nothing is fetched from it here).
+        app.launchArguments = ["-demo", "-demoScreen", "show", "-demoSecondCopy", "-demoPlayURL", "http://127.0.0.1:8765/none.mkv"]
+        app.launch()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Season 2'")).firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Download 1 episode"].waitForExistence(timeout: 10), "E4 is on the device in another copy")
+        XCTAssertFalse(app.buttons["Download 2 episodes"].exists)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = "season-second-copy"; shot.lifetime = .keepAlways; add(shot)
+
+        // Files: the second copy's download button says it's here already, and tapping it starts nothing.
+        app.terminate()
+        app.launchArguments = ["-demo", "-demoScreen", "files", "-demoSecondCopy", "-demoPlayURL", "http://127.0.0.1:8765/none.mkv"]
+        app.launch()
+        let row = app.buttons["Severance.S02E04.720p.WEB.H264-GRP.mkv"]
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        let already = app.buttons["Already on this device"]
+        XCTAssertTrue(already.waitForExistence(timeout: 10))
+        // The row may sit under the tab bar: bring it up first.
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<4 where already.frame.maxY > window.maxY * 0.75 { app.swipeUp() }
+        already.tap()
+        XCTAssertTrue(app.staticTexts["Already on this device"].waitForExistence(timeout: 5))
+        sleep(3)
+        XCTAssertFalse(app.buttons["Downloading. Tap to cancel"].exists, "no second download started")
+        XCTAssertTrue(already.exists)
+        let files = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); files.name = "files-second-copy"; files.lifetime = .keepAlways; add(files)
+    }
 }

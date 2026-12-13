@@ -367,13 +367,18 @@ struct EpisodeActionButton: View {
     }
 
     @ViewBuilder private func downloadItem(_ entry: LibraryEntry) -> some View {
-        switch app.downloads.record(fileID: entry.id)?.state {
+        // One download per title: another copy of the episode may be the one on the device.
+        let record = app.downloads.shown(for: entry)
+        switch record?.state {
+        case .done? where record?.fileID != entry.id:
+            Button {} label: { Label("Already on This Device", systemImage: "checkmark.circle") }
+                .disabled(true)
         case .done?:
             Button(role: .destructive) { Task { await downloader.remove(fileID: entry.id) } } label: {
                 Label("Remove Download", systemImage: "trash")
             }
-        case .downloading?, .queued?:
-            Button(role: .destructive) { Task { await downloader.cancel(fileID: entry.id) } } label: {
+        case .downloading?, .queued?, .converting?, .waitingForConnection?:
+            Button(role: .destructive) { Task { if let record { await downloader.cancel(fileID: record.fileID) } } } label: {
                 Label("Cancel Download", systemImage: "xmark.circle")
             }
         default:

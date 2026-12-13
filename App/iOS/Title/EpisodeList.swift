@@ -149,21 +149,23 @@ struct EpisodeList: View {
     @ViewBuilder private var onDeviceRow: some View {
         let records = showDownloads
         let finished = records.filter { if case .done = $0.state { true } else { false } }
+        // "N downloading": only what's on its way (not failed or removed ones).
+        let onDevice = finished.count + records.filter(\.state.isActive).count
         if !records.isEmpty {
             Group {
                 if narrowPane {
                     // The open iPhone Duo's narrow pane at large text sizes: Remove under the summary rather than
                     // squeezing it to a column of letters.
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) { onDeviceSummaryLabel(finished: finished.count, total: records.count); Spacer(minLength: 8); removeButton }
+                        HStack(spacing: 12) { onDeviceSummaryLabel(finished: finished.count, total: onDevice); Spacer(minLength: 8); removeButton }
                         VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 12) { onDeviceSummaryLabel(finished: finished.count, total: records.count) }
+                            HStack(spacing: 12) { onDeviceSummaryLabel(finished: finished.count, total: onDevice) }
                             removeButton
                         }
                     }
                 } else {
                     HStack(spacing: 12) {
-                        onDeviceSummaryLabel(finished: finished.count, total: records.count)
+                        onDeviceSummaryLabel(finished: finished.count, total: onDevice)
                         Spacer(minLength: 8)
                         removeButton
                     }
@@ -215,13 +217,12 @@ struct EpisodeList: View {
     /// downloaded" only when every episode of the season is on the device; hidden when put.io has none of them.
     @ViewBuilder private func downloadSeasonButton(_ season: Int) -> some View {
         let inPutio = app.library.putioEpisodes(tmdbID: model.item.tmdbID, season: season, episodes: model.episodes.map(\.number))
-        let states = inPutio.map { app.downloads.record(fileID: $0.id)?.state }
+        // Each episode by its title key: any copy of it on the device (or on its way) counts, not just put.io's first.
+        let states = inPutio.map { app.downloads.shown(for: $0)?.state }
         let downloaded = states.filter { if case .done? = $0 { true } else { false } }.count
-        let active = states.filter { if case .downloading? = $0 { true } else if case .queued? = $0 { true } else { false } }.count
-        // Not on the device yet (never downloaded, or a download that failed).
-        let missing = zip(inPutio, states).filter { _, state in
-            switch state { case nil, .failed?: true; default: false }
-        }.map(\.0)
+        let active = states.filter { $0?.isActive == true }.count
+        // Not on the device yet (never downloaded, a download that failed, or one deleted outside the app).
+        let missing = zip(inPutio, states).filter { _, state in state?.holdsTitle != true }.map(\.0)
         let status = SeasonDownloadStatus.of(total: model.episodes.count, inPutio: inPutio.count, downloaded: downloaded,
                                              active: active)
         if !inPutio.isEmpty {
@@ -400,7 +401,7 @@ private struct EpisodeRow: View {
     /// On iPhone the Download button lives in the ⋯ menu; its state shows here.
     @ViewBuilder private var downloadBadge: some View {
         let entries = app.library.matching(tmdbID: model.item.tmdbID, season: season, episode: episode.number)
-        let states = entries.compactMap { app.downloads.record(fileID: $0.id)?.state }
+        let states = entries.compactMap { app.downloads.shown(for: $0)?.state }
         if states.contains(where: { if case .done = $0 { true } else { false } }) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(.white, Theme.good)
                 .padding(5).accessibilityLabel("Downloaded")

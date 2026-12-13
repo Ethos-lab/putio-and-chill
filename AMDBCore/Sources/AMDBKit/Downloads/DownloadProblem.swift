@@ -87,5 +87,7 @@ public enum DownloadProblemMapper {
     private static func isNoSpace(_ ns: NSError) -> Bool {
         (ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError)
             || (ns.domain == NSPOSIXErrorDomain && (ns.code == Int(ENOSPC) || ns.code == Int(EDQUOT)))
+            // Apple's stream downloads: AVError.diskFull.
+            || (ns.domain == "AVFoundationErrorDomain" && ns.code == -11807)
     }
 }

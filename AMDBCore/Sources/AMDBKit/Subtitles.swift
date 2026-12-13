@@ -176,6 +176,16 @@ public final class SubtitleFileCache: @unchecked Sendable {
         write(text, name: "putio-\(fileID)-list.json")
     }
 
+    /// Deletes every put.io subtitle saved for a file (its offline copy is gone).
+    public func removePutio(fileID: Int64) {
+        let prefix = "putio-\(fileID)-"
+        lock.withLock { memory = memory.filter { !$0.key.hasPrefix(prefix) } }
+        guard let directory, let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names where name.hasPrefix(prefix) {
+            try? FileManager.default.removeItem(at: directory.appending(path: name))
+        }
+    }
+
     private static func putioName(_ fileID: Int64, _ key: String) -> String {
         "putio-\(fileID)-\(key.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }).srt"
     }
