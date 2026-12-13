@@ -695,6 +695,7 @@ final class PlayerCoordinator {
     /// for but not playing yet (its resume prompt) counts as a player too, for a card that waited.
     static func canShowRatingNow(app: AppModel, router: Router, playerAsked: Bool = true) -> Bool {
         let presented = PlayerPresenter.rootPresents || router.presentsSomething || router.picking || app.needsPicker
+            || app.showsProfilesLoading
         return RatingAsk.canShowNow(somethingPresented: presented,
                                     playerOpen: current != nil || (playerAsked && router.player != nil))
     }

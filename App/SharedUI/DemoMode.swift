@@ -119,6 +119,14 @@ enum DemoMode {
     static var hasProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoProfiles") || hasKids || hasManyProfiles }
 
     static var asksWithOneProfile: Bool { ProcessInfo.processInfo.arguments.contains("-demoWhoIsWatching") }
+
+    /// `-demoSlowProfiles`: put.io's profiles folder takes 1.5 s to list and each profile file 1.5–3.5 s to read, so
+    /// "Getting your profiles…" and its bar can be watched (with `-demoProfiles` or `-demoManyProfiles`).
+    static var slowProfiles: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoSlowProfiles") }
+    /// `-demoProfilesFail`: put.io's profiles folder can't be read for the first `profilesFailFor` seconds after launch
+    /// (with `-demoProfiles`), so "Couldn't load your profiles." shows, and Try Again works after that.
+    static var profilesFail: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoProfilesFail") }
+    static let profilesFailFor: TimeInterval = 8
     static var hasUnclaimedHistory: Bool { ProcessInfo.processInfo.arguments.contains("-demoUnclaimedHistory") }
 
     /// `-demoNextResume`: Severance S2 E5 has a saved position, so the episode autoplay starts asks where to start.
@@ -464,6 +472,8 @@ struct DemoCatalog: CatalogService {
 
 final class DemoPutio: PutioService, @unchecked Sendable {
     private let lock = NSLock()
+    /// When the demo put.io was made (`-demoProfilesFail` fails for a while after).
+    private let madeAt = Date()
     private var nextID: Int64 = 9000
     private var uploadClock = 0
     private var transfersStarted: [Int64: Date] = [:]
@@ -587,6 +597,10 @@ final class DemoPutio: PutioService, @unchecked Sendable {
     }
 
     func fileData(id: Int64, maxBytes: Int64) async throws -> Data {
+        if DemoMode.slowProfiles, let folder = profilesFolderID,
+           lock.withLock({ tree[folder]?.contains { $0.id == id } ?? false }) {
+            try await Task.sleep(for: .seconds(1.5 + Double(id % 3)))
+        }
         guard let data = lock.withLock({ contents[id] }) else { throw AppError.http(service: "putio", status: 404) }
         guard Int64(data.count) <= maxBytes else { throw AppError.decoding(service: "putio", detail: "too big") }
         return data
@@ -711,8 +725,19 @@ final class DemoPutio: PutioService, @unchecked Sendable {
     func cancelTransfers(ids: [Int64]) async throws { lock.withLock { ids.forEach { transfersStarted[$0] = nil } } }
     func retryTransfer(id: Int64) async throws -> PutioTransfer { try await transfer(id: id) }
 
+    /// put.io's profiles folder, when there is one (`-demoProfiles`).
+    private var profilesFolderID: Int64? {
+        lock.withLock { tree[0]?.first { $0.isFolder && $0.name == ProfileStore.folderName }?.id }
+    }
+
     func listFiles(parentID: Int64) async throws -> PutioFileList {
-        lock.withLock {
+        if parentID != 0, parentID == profilesFolderID {
+            if DemoMode.profilesFail, Date().timeIntervalSince(madeAt) < DemoMode.profilesFailFor {
+                throw AppError.transport("The demo's profiles can't be read yet.")
+            }
+            if DemoMode.slowProfiles { try await Task.sleep(for: .seconds(1.5)) }
+        }
+        return lock.withLock {
             let parent = parentID == 0 ? PutioFile(id: 0, name: "Your Files", fileType: "FOLDER")
                 : tree.values.joined().first { $0.id == parentID }
             return PutioFileList(parent: parent, files: tree[parentID] ?? [])

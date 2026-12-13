@@ -74,7 +74,16 @@ struct TVProfilePicker: View {
         }
         .onAppear {
             // The page takes focus only when it's entered from the sidebar, not just by appearing.
-            if asks { focused = initialFocus }
+            guard asks else { return }
+            focused = initialFocus
+            // After "Getting your profiles…" (nothing focusable behind it) a row that scrolls is laid out again as it
+            // appears, and focus fell to Manage Profiles: set again once the row holds it (a second at most).
+            Task {
+                for _ in 0..<10 where focused == nil || focused == Self.manageID {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    focused = initialFocus
+                }
+            }
         }
         // At launch Menu leaves Manage Profiles, and otherwise does nothing: there's nothing behind it yet. The page
         // leaves Menu to the system (the sidebar), as every page does; Done leaves Manage Profiles there.

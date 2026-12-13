@@ -312,11 +312,11 @@ struct MainView: View {
         if let url = PendingLink.take() { open(DeepLink(url: url)) }
     }
 
-    /// Who's watching? is up (the app asks, or it was opened from the avatar).
+    /// Who's watching? is up (the app asks, or it was opened from the avatar), or "Getting your profiles…" before it.
     private var pickerUp: Bool { Self.pickerUp(router: router, app: app) }
 
     private static func pickerUp(router: Router, app: AppModel) -> Bool {
-        router.picking || router.showProfiles || app.needsPicker
+        router.picking || router.showProfiles || app.needsPicker || app.showsProfilesLoading
     }
 
     /// "How was it?" asked while something else was presented over the app: shown once that has closed (and no player

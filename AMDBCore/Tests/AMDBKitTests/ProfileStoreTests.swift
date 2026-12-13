@@ -97,6 +97,42 @@ struct ProfileStoreTests {
         await #expect(throws: (any Error).self) { try await ProfileStore(putio: putio).list() }
     }
 
+    /// A few at a time, not one by one: up to six profile files are read at once.
+    @Test func readsUpToSixProfileFilesAtOnce() async throws {
+        let putio = FakePutio()
+        let store = ProfileStore(putio: putio)
+        for index in 0..<10 { try await store.save(Self.profile("P\(index)")) }
+        putio.dataDelay = .milliseconds(80)
+        let listed = try await store.list()
+        #expect(listed.count == 10)
+        #expect(putio.mostReadsAtOnce == ProfileStore.readsAtOnce)
+        #expect(ProfileStore.readsAtOnce == 6)
+    }
+
+    /// The listing says how many profile files there are once the folder is read, then each one read.
+    @MainActor @Test func theListingReportsEachProfileFileRead() async throws {
+        let putio = FakePutio()
+        let store = ProfileStore(putio: putio)
+        for name in ["A", "B", "C"] { try await store.save(Self.profile(name)) }
+        let seen = Reports()
+        _ = try await store.listing { read, total in seen.add(read, total) }
+        #expect(seen.all.map(\.read) == [0, 1, 2, 3])
+        #expect(seen.all.allSatisfy { $0.total == 3 })
+    }
+
+    /// No profiles folder: nothing to read, said at once.
+    @MainActor @Test func noFolderReportsNothingToRead() async throws {
+        let seen = Reports()
+        _ = try await ProfileStore(putio: FakePutio()).listing { read, total in seen.add(read, total) }
+        #expect(seen.all.map(\.read) == [0])
+        #expect(seen.all.map(\.total) == [0])
+    }
+
+    @MainActor final class Reports {
+        var all: [(read: Int, total: Int)] = []
+        func add(_ read: Int, _ total: Int) { all.append((read, total)) }
+    }
+
     @Test func aCorruptNewestFileFallsBackToTheOlderOneWhichIsKept() async throws {
         let putio = FakePutio()
         let store = ProfileStore(putio: putio)

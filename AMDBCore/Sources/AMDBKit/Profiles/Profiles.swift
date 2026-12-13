@@ -108,17 +108,18 @@ public final class Profiles {
     }
 
     /// Reads put.io and merges every profile into the local copies. Returns false when put.io couldn't be read.
-    /// One runs at a time: a call while one is under way gets that one's answer.
-    @discardableResult public func refresh(now: Date = Date()) async -> Bool {
+    /// One runs at a time: a call while one is under way gets that one's answer. `progress`: the profile files read
+    /// so far, of how many (`ProfileStore.listing`; not told when this call joins one under way).
+    @discardableResult public func refresh(now: Date = Date(), progress: ProfileStore.ListingProgress? = nil) async -> Bool {
         if let running, running.generation == generation { return await running.task.value }
-        let task = Task { await self.refreshOnce(now: now) }
+        let task = Task { await self.refreshOnce(now: now, progress: progress) }
         running = (generation, task)
         let result = await task.value
         if running?.task == task { running = nil }
         return result
     }
 
-    private func refreshOnce(now: Date) async -> Bool {
+    private func refreshOnce(now: Date, progress: ProfileStore.ListingProgress?) async -> Bool {
         guard let store else { return false }
         let generation = generation
         deletedIDs = deletedIDs.filter { now.timeIntervalSince($0.value) < Self.deletedFor }
@@ -127,7 +128,7 @@ public final class Profiles {
         let remote: [Profile]
         let unreadable: Set<String>
         do {
-            let listing = try await store.listing()
+            let listing = try await store.listing(progress: progress)
             remote = listing.profiles
             unreadable = listing.unreadable
         } catch {

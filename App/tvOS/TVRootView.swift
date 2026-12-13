@@ -33,9 +33,13 @@ struct TVRootView: View {
 
     /// Who's watching? at launch, over the tabs (which keep loading behind it); links wait for the pick while it's up
     /// (the sidebar's Switch Profile page is a page like any other: links open over it). Before put.io's profiles are read
-    /// `needsPicker` goes by this TV's copies: the picker is up at once, rather than Home for a moment and Top Shelf
-    /// links opening as whoever watched last.
+    /// `needsPicker` goes by this TV's copies (shown once "Getting your profiles…" is done), so Top Shelf links don't open
+    /// as whoever watched last.
     private var launchPicker: Bool { router.picking || app.needsPicker }
+
+    /// What's up over the tabs at launch: "Getting your profiles…" while put.io's profiles are read (`showsProfilesLoading`;
+    /// "Couldn't load your profiles." when they can't be), then Who's watching?.
+    private var launchCover: Bool { launchPicker || app.showsProfilesLoading }
 
 
     private var showsWelcome: Bool {
@@ -58,9 +62,9 @@ struct TVRootView: View {
                 ZStack {
                     tabs
                         // Behind Who's watching? nothing takes focus (Left from the first avatar would reach the sidebar).
-                        .disabled(launchPicker)
-                        .accessibilityHidden(launchPicker)
-                    if launchPicker {
+                        .disabled(launchCover)
+                        .accessibilityHidden(launchCover)
+                    if launchPicker && !app.showsProfilesLoading {
                         TVProfilePicker(asks: true, finish: {
                             switchingHere = false
                             // Still needed (the profile picked went away meanwhile): it stays.
@@ -76,10 +80,17 @@ struct TVRootView: View {
                         .transition(.opacity)
                         .zIndex(1)
                     }
+                    // ("Continue as Guest" is offered once there's a Guest profile to pick.)
+                    if app.showsProfilesLoading {
+                        TVProfilesLoadingView(continueAsGuest: nil)
+                            .transition(.opacity)
+                            .zIndex(2)
+                    }
                 }
                 // Not `withAnimation` where `picking` changes (see RootView on iPhone and iPad): a change to `picking`
                 // right after `switchingHere` changed was sometimes never shown.
                 .animation(.easeInOut(duration: 0.35), value: router.picking)
+                .animation(.easeInOut(duration: 0.35), value: app.showsProfilesLoading)
                 .onChange(of: app.needsPicker, initial: true) { _, needed in
                     // Shown until the switch is done (needsPicker turns false as soon as it starts).
                     if needed {
@@ -96,7 +107,7 @@ struct TVRootView: View {
                     if router.tab == .profiles { router.tab = .home }
                 }
                 // Links that came while Who's watching? was up open once a profile is picked.
-                .onChange(of: launchPicker) { _, up in
+                .onChange(of: launchCover) { _, up in
                     if !up, let link = parkedLink {
                         parkedLink = nil
                         Task { await open(link) }
@@ -228,7 +239,7 @@ struct TVRootView: View {
                 router.ratingWaiting = nil
                 return
             }
-            let somethingUp = launchPicker || router.tab == .profiles || router.showSignIn || router.ratingPrompt != nil
+            let somethingUp = launchCover || router.tab == .profiles || router.showSignIn || router.ratingPrompt != nil
             if RatingAsk.canShowNow(somethingPresented: somethingUp, playerOpen: router.player != nil || router.playerCoverUp) {
                 router.ratingWaiting = nil
                 // Turned off in Settings, or rated (here or on another device), while it waited: not asked.
@@ -435,13 +446,13 @@ struct TVRootView: View {
     private func open(_ link: DeepLink?) async {
         guard let link, app.isSignedIn else { return }
         // Nothing opens over Who's watching?: a video would play as whoever was applied. The link waits for the pick.
-        guard !launchPicker else {
+        guard !launchCover else {
             parkedLink = link
             return
         }
         if app.library.entries.isEmpty { await app.library.loadCached() }
         // Up meanwhile (profiles started while the library was read).
-        guard !launchPicker else {
+        guard !launchCover else {
             parkedLink = link
             return
         }

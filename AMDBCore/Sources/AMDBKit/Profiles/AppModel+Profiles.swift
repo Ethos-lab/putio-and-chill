@@ -104,6 +104,19 @@ extension AppModel {
         return !profilePicked || profiles.activeID == nil
     }
 
+    /// "Getting your profiles…" (or "Couldn't load your profiles.", `profileLoading`) is up instead of Home: put.io is
+    /// connected, its profiles aren't read yet, and nobody's profile is remembered on this device (Apple TV never
+    /// remembers one, but for a Kids profile used last, which it opens straight into). Then Who's watching? asks.
+    public var showsProfilesLoading: Bool {
+        guard profiles.isEnabled, !profilesStarted, !profilePicked else { return false }
+        return (asksWhoIsWatchingEveryLaunch && rememberedKidsID == nil) || profiles.rememberedID == nil
+    }
+
+    /// "Try Again" after the profiles couldn't be read.
+    public func retryProfiles() async {
+        await startProfiles()
+    }
+
     /// The IMDb watchlist link in use: the active profile's for a profile other than the main one, else the token.
     /// A Kids profile has none: no IMDb history or watchlist sync.
     public var imdbLink: String? {
@@ -359,10 +372,23 @@ extension AppModel {
             return
         }
         guard !profilesStarted, putio != nil, profiles.isEnabled else { return }
+        let account = profilesAccountGeneration
+        profileLoadingSteps = ProfileLoadingSteps()
+        profileLoading = .loading(progress: 0)
         let task = Task { await self.startProfilesOnce(now: now) }
         profilesStart = task
         await task.value
         if profilesStart == task { profilesStart = nil }
+        // Not started (put.io couldn't be read, and this device has no copies to show): said, never Home as nobody.
+        // (Another account meanwhile starts afresh.)
+        if account == profilesAccountGeneration, !profilesStarted { profileLoading = .failed }
+    }
+
+    /// The start under way got a step further (not once put.io changed account).
+    private func noteProfileLoading(account: Int, _ step: (inout ProfileLoadingSteps) -> Void) {
+        guard account == profilesAccountGeneration, case .loading = profileLoading else { return }
+        step(&profileLoadingSteps)
+        profileLoading = .loading(progress: profileLoadingSteps.progress)
     }
 
     /// How often the profile is saved at most while something plays (the player saves its position every few seconds).
@@ -857,8 +883,10 @@ extension AppModel {
         await profileReset?.value
         // After the library's saved copy: its positions are the applied profile's, and go into it below.
         await library.loadCached()
+        noteProfileLoading(account: account) { $0.library = true }
         let info = try? await putio.accountInfo()
         guard account == profilesAccountGeneration else { return }
+        noteProfileLoading(account: account) { $0.account = true }
         if let info {
             if watchLogBase == nil { watchLogBase = WatchLog.account(for: info) }
             learnProfilesAccount(WatchLog.account(for: info))
@@ -868,7 +896,9 @@ extension AppModel {
         if let id = appliedProfileID, profileBaseline?.id != id, let local = profiles.all.first(where: { $0.id == id }) {
             profileBaseline = ProfileBaseline(local)
         }
-        let read = await profiles.refresh(now: now)
+        let read = await profiles.refresh(now: now) { [weak self] read, total in
+            self?.noteProfileLoading(account: account) { $0.read(read, of: total) }
+        }
         guard account == profilesAccountGeneration else { return }
         await followDemotedMain(now: now)
         guard account == profilesAccountGeneration else { return }
@@ -930,6 +960,8 @@ extension AppModel {
             }
         }
         guard account == profilesAccountGeneration else { return }
+        profileLoadingSteps.done = true
+        profileLoading = .ready
         profilesStarted = true
         // Not while the history is nobody's: there's no profile to save (the first pick starts it).
         if !hasUnclaimedHistory { startProfileSaveLoop() }
@@ -1026,6 +1058,7 @@ extension AppModel {
         profileSaveLoop?.cancel()
         profileSaveLoop = nil
         profilesStarted = false
+        profileLoading = .idle
         profilePicked = false
         if accountChanged { historyClaimed = false }
         watchLogBase = nil

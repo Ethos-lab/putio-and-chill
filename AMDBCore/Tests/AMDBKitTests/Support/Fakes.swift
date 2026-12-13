@@ -174,8 +174,21 @@ final class FakePutio: PutioService, @unchecked Sendable {
     /// Reading these files fails like a dropped connection.
     var failingData: Set<Int64> = []
 
+    /// Reading a file takes this long (to see how many are read at once).
+    var dataDelay: Duration = .zero
+    /// Files being read right now, and the most read at once so far.
+    private var readingNow = 0
+    private(set) var mostReadsAtOnce = 0
+
     func fileData(id: Int64, maxBytes: Int64) async throws -> Data {
         if lock.withLock({ failingData.contains(id) }) { throw AppError.transport("offline") }
+        let delay = lock.withLock { () -> Duration in
+            readingNow += 1
+            mostReadsAtOnce = max(mostReadsAtOnce, readingNow)
+            return dataDelay
+        }
+        defer { lock.withLock { readingNow -= 1 } }
+        if delay > .zero { try await Task.sleep(for: delay) }
         guard let data = lock.withLock({ contents[id] }) else { throw AppError.http(service: "putio", status: 404) }
         guard Int64(data.count) <= maxBytes else { throw AppError.decoding(service: "putio", detail: "too big") }
         return data

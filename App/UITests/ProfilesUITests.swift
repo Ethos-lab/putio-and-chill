@@ -72,6 +72,46 @@ final class ProfilesUITests: XCTestCase {
         XCTAssertTrue(button(app, "profile-Kids Club").waitForExistence(timeout: 10))
     }
 
+    /// A device with no profile remembered: "Getting your profiles…" with its bar instead of Home (`-demoSlowProfiles`
+    /// reads them slowly), then Who's watching?; Home only after the pick.
+    func testGettingYourProfilesThenWhoIsWatching() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoSlowProfiles", "-demoResetSettings"]
+        app.launch()
+        let loading = app.staticTexts["Getting your profiles…"]
+        XCTAssertTrue(loading.waitForExistence(timeout: 20), "the loading screen, not Home")
+        XCTAssertTrue(button(app, "profiles-loading-progress").exists, "with a progress bar")
+        XCTAssertFalse(button(app, "profile-switch").exists, "Home isn't shown")
+        sleep(2)
+        shot("ios-profiles-0-loading")
+        let picker = app.staticTexts["Who's watching?"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 30), "then Who's watching?")
+        XCTAssertFalse(loading.exists)
+        button(app, "profile-Sam").tap()
+        XCTAssertTrue(button(app, "profile-switch").waitForExistence(timeout: 15), "Home after the pick")
+    }
+
+    /// put.io's profiles can't be read (`-demoProfilesFail`, for the demo's first seconds): "Couldn't load your
+    /// profiles." with Try Again, which reads them again; then Who's watching?.
+    func testCouldNotLoadThenTryAgain() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoProfilesFail", "-demoResetSettings"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Couldn't load your profiles."].waitForExistence(timeout: 20))
+        let tryAgain = button(app, "profiles-try-again")
+        XCTAssertTrue(tryAgain.exists, "Try Again")
+        XCTAssertFalse(button(app, "profile-switch").exists, "never Home as nobody")
+        sleep(1)
+        shot("ios-profiles-0-failed")
+        let picker = app.staticTexts["Who's watching?"]
+        for _ in 0..<10 where !picker.exists {
+            if tryAgain.exists, tryAgain.isHittable { tryAgain.tap() }
+            _ = picker.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(picker.exists, "Try Again read them")
+        XCTAssertTrue(button(app, "profile-Alex").exists)
+    }
+
     func testAddProfileWithThisDevicesHistory() {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-demoWhoIsWatching", "-demoUnclaimedHistory"]

@@ -23,11 +23,20 @@ public struct ProfileStore: Sendable {
     /// Every profile in put.io (none when the folder doesn't exist).
     public func list() async throws -> [Profile] { try await listing().profiles }
 
+    /// How many profile files are read at once.
+    public static let readsAtOnce = 6
+
+    /// How far a listing got: profile files read so far, of how many (first `(0, n)` once the folder is read).
+    public typealias ListingProgress = @MainActor @Sendable (_ read: Int, _ total: Int) -> Void
+
     /// Every profile in put.io, and the ones that couldn't be read. Per profile the newest file that reads wins; only
-    /// files older than the winner are deleted, so a copy is never deleted before a newer one has decoded. put.io being
-    /// unreachable throws.
-    public func listing() async throws -> Listing {
-        guard let folder = try await folder() else { return Listing(profiles: [], unreadable: []) }
+    /// files older than the winner are deleted, so a copy is never deleted before a newer one has decoded. Profiles are
+    /// read a few at a time (`readsAtOnce`). put.io being unreachable throws.
+    public func listing(progress: ListingProgress? = nil) async throws -> Listing {
+        guard let folder = try await folder() else {
+            await progress?(0, 0)
+            return Listing(profiles: [], unreadable: [])
+        }
         let files = try await putio.listFiles(parentID: folder.id).files
         var groups: [String: [PutioFile]] = [:]
         for file in files where Self.isFile(file, ending: ".json") {
@@ -35,25 +44,41 @@ public struct ProfileStore: Sendable {
             guard let id = Self.profileID(of: file.name) else { continue }
             groups[id, default: []].append(file)
         }
+        let total = groups.count
+        await progress?(0, total)
         var profiles: [Profile] = []
         var unreadable: Set<String> = []
         var extras: [Int64] = []
-        for (id, group) in groups {
-            let ordered = Self.newestFirst(group)
-            var found = false
-            for (index, file) in ordered.enumerated() {
-                // A file named for one profile that holds another (copied by hand) is neither's.
-                guard let data = try await Self.readable({ try await putio.fileData(id: file.id, maxBytes: ProfileFile.maxBytes) }),
-                      let profile = try? ProfileFile.decode(data), profile.id.lowercased() == id else { continue }
-                profiles.append(profile)
-                extras += ordered.dropFirst(index + 1).map(\.id)
-                found = true
-                break
+        try await withThrowingTaskGroup(of: (id: String, read: Profile?, extras: [Int64]).self) { reads in
+            var waiting = groups.makeIterator()
+            func readNext() -> Bool {
+                guard let (id, group) = waiting.next() else { return false }
+                reads.addTask { try await read(id, newestFirst: Self.newestFirst(group)) }
+                return true
             }
-            if !found { unreadable.insert(id) }
+            for _ in 0..<Self.readsAtOnce where !readNext() { break }
+            var done = 0
+            while let result = try await reads.next() {
+                if let profile = result.read { profiles.append(profile) } else { unreadable.insert(result.id) }
+                extras += result.extras
+                done += 1
+                await progress?(done, total)
+                _ = readNext()
+            }
         }
         if !extras.isEmpty { await deleteSuperseded(extras) }
         return Listing(profiles: profiles, unreadable: unreadable)
+    }
+
+    /// One profile's files, newest first: the first that reads is the profile, the ones after it are superseded.
+    private func read(_ id: String, newestFirst ordered: [PutioFile]) async throws -> (id: String, read: Profile?, extras: [Int64]) {
+        for (index, file) in ordered.enumerated() {
+            // A file named for one profile that holds another (copied by hand) is neither's.
+            guard let data = try await Self.readable({ try await putio.fileData(id: file.id, maxBytes: ProfileFile.maxBytes) }),
+                  let profile = try? ProfileFile.decode(data), profile.id.lowercased() == id else { continue }
+            return (id, profile, ordered.dropFirst(index + 1).map(\.id))
+        }
+        return (id, nil, [])
     }
 
     /// put.io no longer has the profile a save was told must be there (`save(_:mustExist:)`): deleted elsewhere.

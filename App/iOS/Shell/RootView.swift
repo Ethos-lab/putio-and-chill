@@ -21,8 +21,9 @@ struct RootView: View {
                 ZStack {
                     MainView()
                         .readsSideRailEdge()
-                        .accessibilityHidden(router.picking)
-                    if router.picking {
+                        .accessibilityHidden(router.picking || app.showsProfilesLoading)
+                    // Who's watching? once the profiles are read (it may have been asked for from this device's copies).
+                    if router.picking && !app.showsProfilesLoading {
                         ProfilePicker(finish: {
                             switchingHere = false
                             // Still needed (the profile picked went away meanwhile): it stays.
@@ -32,11 +33,19 @@ struct RootView: View {
                             .transition(.opacity)
                             .zIndex(1)
                     }
+                    // A device with no profile remembered: "Getting your profiles…" instead of Home, then Who's
+                    // watching?. ("Continue as Guest" is offered once there's a Guest profile to pick.)
+                    if app.showsProfilesLoading {
+                        ProfilesLoadingView(continueAsGuest: nil)
+                            .transition(.opacity)
+                            .zIndex(2)
+                    }
                 }
                 // Not `withAnimation` where `picking` changes: called from the pick's task right after `switchingHere`
                 // changed, it updated the view at once and the change to `picking` that followed was sometimes never
                 // shown (Who's watching? stayed up over the profile just picked).
                 .animation(.easeInOut(duration: 0.35), value: router.picking)
+                .animation(.easeInOut(duration: 0.35), value: app.showsProfilesLoading)
                 .onChange(of: app.needsPicker, initial: true) { _, needed in
                     // Shown until the switch is done (needsPicker turns false as soon as it starts).
                     if needed {

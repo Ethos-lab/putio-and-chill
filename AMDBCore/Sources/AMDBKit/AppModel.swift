@@ -199,6 +199,10 @@ public final class AppModel {
     @ObservationIgnored var ratingsSave: Task<Void, Never>?
     /// Profiles were read and one picked (or the picker is up) since put.io was connected.
     var profilesStarted = false
+    /// The start of profiles as "Getting your profiles…" shows it (`showsProfilesLoading`).
+    public internal(set) var profileLoading: ProfileLoading = .idle
+    /// How far the start under way got (`profileLoading`'s progress).
+    @ObservationIgnored var profileLoadingSteps = ProfileLoadingSteps()
     /// Someone chose the profile on this device (this launch on Apple TV, ever on iPhone, iPad and Mac): no
     /// "Who's watching?". Set at the pick, so a start still reading put.io keeps it.
     var profilePicked = false

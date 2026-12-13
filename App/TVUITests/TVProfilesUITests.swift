@@ -134,6 +134,49 @@ final class TVProfilesUITests: XCTestCase {
         XCTAssertTrue(title.waitForNonExistence(timeout: 15), "picked: the app")
     }
 
+    /// At launch: "Getting your profiles…" with its bar (`-demoSlowProfiles` reads them slowly), then Who's watching?;
+    /// the app only after the pick.
+    func testGettingYourProfilesThenWhoIsWatching() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoSlowProfiles", "-demoScreen", "library", "-demoResetSettings"]
+        app.launch()
+        let loading = app.staticTexts["Getting your profiles…"]
+        XCTAssertTrue(loading.waitForExistence(timeout: 20), "the loading screen, not Home")
+        XCTAssertTrue(app.descendants(matching: .any)["profiles-loading-progress"].exists, "with a progress bar")
+        sleep(2)
+        shot("tv-profiles-0-loading")
+        let title = app.staticTexts["Who's watching?"]
+        XCTAssertTrue(title.waitForExistence(timeout: 30), "then Who's watching?")
+        XCTAssertFalse(loading.exists)
+        sleep(2)
+        press(.right)
+        press(.left)
+        XCTAssertEqual(focusedLabel(app), "Alex")
+        press(.select)
+        XCTAssertTrue(title.waitForNonExistence(timeout: 15), "picked: the app")
+    }
+
+    /// put.io's profiles can't be read (`-demoProfilesFail`, for the demo's first seconds): "Couldn't load your
+    /// profiles." with Try Again focused, which reads them again; then Who's watching?.
+    func testCouldNotLoadThenTryAgain() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoProfilesFail", "-demoScreen", "library", "-demoResetSettings"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Couldn't load your profiles."].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.descendants(matching: .any)["profiles-try-again"].exists, "Try Again")
+        sleep(2)
+        // The simulator shows focus only after the first press of the remote.
+        press(.down)
+        XCTAssertEqual(focusedLabel(app), "Try Again")
+        shot("tv-profiles-0-failed")
+        let title = app.staticTexts["Who's watching?"]
+        for _ in 0..<10 where !title.exists {
+            press(.select)
+            _ = title.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(title.exists, "Try Again read them")
+    }
+
     /// The editor of a profile other than main: the name, the twelve icons, Save, Cancel and Delete.
     func testEditor() {
         let app = XCUIApplication()
