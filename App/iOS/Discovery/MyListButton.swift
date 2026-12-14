@@ -25,5 +25,7 @@ struct MyListButton: View {
         .contentTransition(.symbolEffect(.replace))
         .sensoryFeedback(.success, trigger: saved)
         .accessibilityLabel(saved ? "Remove from My List" : "Add to My List")
+        // Guest keeps no list.
+        .hiddenForGuest()
     }
 }

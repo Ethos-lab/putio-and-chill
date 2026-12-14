@@ -17,6 +17,8 @@ extension AppModel {
 
     /// "Seen it": marks the movie, or the whole show, watched for this profile (saved with it like any title mark).
     public func markSeen(_ item: CatalogItem, now: Date = Date()) {
+        // The built-in Guest keeps no marks.
+        guard !isGuest else { return }
         let key = item.mediaType == .tv ? TitleMarks.showKey(tmdbID: item.tmdbID)
             : TitleMarks.key(tmdbID: item.tmdbID, kind: item.mediaType, season: nil, episode: nil)
         guard let key else { return }

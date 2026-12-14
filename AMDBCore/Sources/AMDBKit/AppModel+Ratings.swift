@@ -22,6 +22,8 @@ extension AppModel {
     /// profile can't bring the rating back). A value outside 1–10, or a key that isn't a title's, changes nothing.
     /// Kept on the device at once and saved with the profile.
     public func rate(key: String, value: Int?, now: Date = Date()) {
+        // The built-in Guest keeps no ratings.
+        guard !isGuest else { return }
         if let value, !TitleRatings.values.contains(value) { return }
         guard TitleMarks.parse(key) != nil else { return }
         // The same again (Save with the rating it had) is no change to save.
@@ -41,12 +43,13 @@ extension AppModel {
     /// Whether to ask how a title was, after it was watched: the profile's setting is on, it has no rating of the
     /// title (nor cleared one), and this device didn't ask this profile about it before.
     public func shouldAskToRate(key: String) -> Bool {
-        guard settings.askForRating, TitleMarks.parse(key) != nil, ratings[key] == nil else { return false }
+        guard !isGuest, settings.askForRating, TitleMarks.parse(key) != nil, ratings[key] == nil else { return false }
         return ratingAsks[ratingAsksProfile]?[key] == nil
     }
 
     /// This device asked the profile about a title (`shouldAskToRate` is false for it from now on, here).
     public func markAsked(key: String, now: Date = Date()) {
+        guard !isGuest else { return }
         let profile = ratingAsksProfile
         var asked = ratingAsks[profile] ?? [:]
         asked[key] = now

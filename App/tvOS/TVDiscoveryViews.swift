@@ -210,7 +210,7 @@ struct TVSurpriseView: View {
                     TVShelf(title: "Not feeling it?") {
                         ForEach(alternatives) { item in
                             TVWideCard(title: item.title, subtitle: item.year.map(String.init), imagePath: item.backdropPath,
-                                       seen: mode == .surprise ? { seenIt(item) } : nil, goTo: item) {
+                                       seen: mode == .surprise && !app.isGuest ? { seenIt(item) } : nil, goTo: item) {
                                 withAnimation(.easeInOut(duration: 0.35)) { model?.choose(item) }
                             }
                         }
@@ -284,7 +284,8 @@ struct TVSurpriseView: View {
         }
         .tvPill()
         .accessibilityLabel("Shuffle")
-        if mode == .surprise {
+        // Guest keeps no marks: no Seen it.
+        if mode == .surprise, !app.isGuest {
             Button { seenIt(pick) } label: { Label("Seen it", systemImage: "eye").fixedSize() }
                 .tvPill()
                 .accessibilityLabel("Seen it")

@@ -34,9 +34,15 @@ struct RootView: View {
                             .zIndex(1)
                     }
                     // A device with no profile remembered: "Getting your profiles…" instead of Home, then Who's
-                    // watching?. ("Continue as Guest" is offered once there's a Guest profile to pick.)
+                    // watching?. When they can't be read, "Continue as Guest" opens the app as Guest.
                     if app.showsProfilesLoading {
-                        ProfilesLoadingView(continueAsGuest: nil)
+                        ProfilesLoadingView(continueAsGuest: {
+                            Task {
+                                await app.continueAsGuest()
+                                // Guest follows no shows: the last profile's alerts go.
+                                await EpisodeAlertScheduler.reschedule(app)
+                            }
+                        })
                             .transition(.opacity)
                             .zIndex(2)
                     }

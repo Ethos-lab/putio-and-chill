@@ -19,6 +19,8 @@ public final class EpisodeAlerts {
     @ObservationIgnored private var catalog: (any CatalogService)?
     /// `followed` is the store's (loaded, or set here since).
     @ObservationIgnored public private(set) var hasLoaded = false
+    /// The built-in Guest follows nothing (`setFollowing` does nothing).
+    @ObservationIgnored public var keepsNothing = false
 
     public init(store: LocalStore) { self.store = store }
 
@@ -32,6 +34,7 @@ public final class EpisodeAlerts {
     public func isFollowing(_ tmdbID: Int) -> Bool { followed.contains { $0.tmdbID == tmdbID } }
 
     public func setFollowing(_ show: CatalogItem, _ on: Bool) async {
+        guard !keepsNothing else { return }
         followed.removeAll { $0.tmdbID == show.tmdbID }
         if on { followed.insert(SavedTitle(show), at: 0) }
         let list = followed

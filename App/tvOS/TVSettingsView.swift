@@ -430,6 +430,8 @@ struct TVSettingsView: View {
             } header: {
                 Text("IMDb")
             }
+            // Guest has no IMDb link.
+            .hiddenForGuest()
             Section {
                 LabeledContent("MDBList", value: app.usesBundledMDBList ? "Built in" : app.hasRatings ? "Connected" : "Not connected")
                 if app.usesBundledMDBList {

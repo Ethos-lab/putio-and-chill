@@ -191,6 +191,8 @@ struct EpisodeBell: View {
         } message: {
             Text("Turn on notifications for Putio & Chill in the Settings app to get new-episode alerts.")
         }
+        // Guest follows nothing.
+        .hiddenForGuest()
     }
 }
 

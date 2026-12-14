@@ -15,6 +15,8 @@ public final class MyList {
     @ObservationIgnored public private(set) var hidden: [String: Date] = [:]
     /// Bumped whenever the list or its log may have changed (the profile's 30-second check captures only after one).
     @ObservationIgnored public private(set) var version = 0
+    /// The built-in Guest's list (`use(…keepsNothing:)`): always empty, nothing saved or synced.
+    @ObservationIgnored public private(set) var keepsNothing = false
     @ObservationIgnored private let store: LocalStore
     @ObservationIgnored private let synced: (any WatchLogStore)?
     @ObservationIgnored private let now: () -> Date
@@ -28,6 +30,7 @@ public final class MyList {
     }
 
     public func load() async {
+        guard !keepsNothing else { return }
         let account = account
         let saved = await store.snapshot.myList
         // Another profile's list was put in place meanwhile: these titles were the old one's.
@@ -55,11 +58,15 @@ public final class MyList {
     }
 
     /// Switches to another person's list (a profile's): its synced item, with `changes` (the profile's copy) merged
-    /// in so the list shows at once, even before iCloud Keychain brings the item to this device.
-    public func use(account: String, changes: [MyListChange]) async {
+    /// in so the list shows at once, even before iCloud Keychain brings the item to this device. `keepsNothing`: the
+    /// built-in Guest's, empty, with no synced item read or written.
+    public func use(account: String, changes: [MyListChange], keepsNothing: Bool = false) async {
         self.account = account
+        self.keepsNothing = keepsNothing
         version &+= 1
-        if let synced {
+        if keepsNothing {
+            items = []
+        } else if let synced {
             let stored = MyListLog.decode(synced.read(account: account))
             let log = MyListLog.merged(stored, changes, now: now())
             if log != stored, let data = MyListLog.encode(log) { synced.write(data, account: account) }
@@ -74,6 +81,7 @@ public final class MyList {
     public func contains(_ item: CatalogItem) -> Bool { items.contains { $0.id == SavedTitle(item).id } }
 
     public func toggle(_ item: CatalogItem) async {
+        guard !keepsNothing else { return }
         let saved = SavedTitle(item)
         let removing = items.contains { $0.id == saved.id }
         if removing {
@@ -84,8 +92,11 @@ public final class MyList {
         await save(MyListChange(title: saved, at: now(), removed: removing))
     }
 
-    /// Reads what the other devices saved and removed (launch, the app coming back).
-    public func sync() async { await save(nil) }
+    /// Reads what the other devices saved and removed (launch, the app coming back). Guest's: nothing to read.
+    public func sync() async {
+        guard !keepsNothing else { return }
+        await save(nil)
+    }
 
     /// Merges this device's list and `change` with the shared log, writes the log back if that changed it, and makes
     /// the list (here and in `LocalStore`) what the log says.

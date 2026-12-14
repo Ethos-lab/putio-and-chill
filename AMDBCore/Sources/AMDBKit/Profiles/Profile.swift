@@ -215,7 +215,42 @@ public struct Profile: Codable, Sendable, Equatable, Identifiable {
     }
 
     /// A Kids profile: a readable `kids`, or one this build can't read (never treated as unrestricted).
-    public var isKids: Bool { !isMain && (kids != nil || unreadKids != nil) }
+    public var isKids: Bool { !isMain && !isGuest && (kids != nil || unreadKids != nil) }
+
+    // MARK: Guest
+
+    /// The built-in Guest's id: the same on every device, and never a UUID (put.io's profile files are only read
+    /// under a UUID name), so no file can be taken for it.
+    public static let guestID = "guest"
+    public static let guestName = "Guest"
+
+    /// The built-in Guest (`Profiles.listed`): no file in put.io, records nothing (`AppModel.isGuest`).
+    public var isGuest: Bool { id == Self.guestID }
+
+    /// A profile named "Guest" (any case) from before the built-in one, that isn't the main or a Kids profile: the
+    /// built-in Guest replaces it (`Profiles` deletes its file the first time it sees it).
+    public var isOldGuest: Bool {
+        !isGuest && !isMain && !isKids && Self.isGuestName(name)
+    }
+
+    /// "Guest", any case, spaces around it ignored.
+    static func isGuestName(_ name: String) -> Bool {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(guestName) == .orderedSame
+    }
+
+    /// The device's language (ISO 639-1), Guest's subtitle language.
+    public static var deviceLanguage: String? {
+        Locale.current.language.languageCode?.identifier.lowercased()
+    }
+
+    /// The built-in Guest: the app's default settings, with `language` (the device's) as its subtitle language; no
+    /// watch state, lists, ratings or IMDb link.
+    public static func guest(language: String? = deviceLanguage) -> Profile {
+        var settings = AppSettings.defaults.personal
+        if let language, language.count == 2 { settings.subtitleLanguages = [language] }
+        return Profile(id: guestID, name: guestName, icon: .popcorn, isMain: false, settings: settings,
+                       now: Date(timeIntervalSince1970: 0))
+    }
 
     /// The child's age on `date`; 0 when `kids` can't be read; nil for an ordinary profile.
     public func kidsAge(on date: Date, calendar: Calendar = Calendar(identifier: .gregorian)) -> Int? {

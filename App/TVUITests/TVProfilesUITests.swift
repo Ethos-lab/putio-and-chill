@@ -97,26 +97,93 @@ final class TVProfilesUITests: XCTestCase {
         shot("tv-profiles-6-home-as-kids")
     }
 
-    /// No limit: eight profiles sit in one row that scrolls; Add Profile comes after the last.
-    func testEightProfilesScrollSideways() {
+    /// A hundred profiles (`-demoProfiles 100`): six to a row, the rows scrolling down to Guest, last; no Add Profile,
+    /// and Manage Profiles says why. Guest there only says what it is.
+    func testOneHundredProfilesInRowsOfSix() {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoManyProfiles", "-demoResetSettings", "-demoScreen", "library"]
+        app.launchArguments = ["-demo", "-demoProfiles", "100", "-demoResetSettings", "-demoScreen", "library"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Who's watching?"].waitForExistence(timeout: 20))
         sleep(2)
-        // Main first, then by creation (all the same here), then by name: Alex, Kids, P4…P8, Sam.
-        for _ in 0..<6 { press(.right) }
-        XCTAssertEqual(focusedLabel(app), "P8")
+        // The simulator shows focus only after the first press of the remote.
         press(.right)
-        XCTAssertEqual(focusedLabel(app), "Sam", "the last profile, scrolled into view")
+        press(.left)
+        XCTAssertEqual(focusedLabel(app), "Alex", "main focused first")
+        shot("tv-task8-1-hundred-top")
+        for _ in 0..<5 { press(.right) }
+        let sixth = focusedLabel(app)
         press(.right)
-        XCTAssertEqual(focusedLabel(app), "Add Profile")
-        XCTAssertTrue(app.descendants(matching: .any)["profile-add"].isHittable, "Add Profile on screen")
-        shot("tv-profiles-many")
+        XCTAssertEqual(focusedLabel(app), sixth, "six to a row")
+        for _ in 0..<5 { press(.left) }
+        XCTAssertEqual(focusedLabel(app), "Alex")
+        // 100 profiles and Guest: 16 full rows, then the last four profiles and Guest.
+        for _ in 0..<16 { press(.down) }
+        for _ in 0..<4 { press(.right) }
+        XCTAssertEqual(focusedLabel(app), "Guest", "Guest last, the rows scrolled down")
+        XCTAssertTrue(app.descendants(matching: .any)["profile-Guest"].isHittable, "on screen")
+        XCTAssertFalse(app.descendants(matching: .any)["profile-add"].exists, "no Add Profile at 100")
+        shot("tv-task8-2-hundred-end")
+        press(.down)
+        XCTAssertEqual(focusedLabel(app), "Manage Profiles")
+        press(.select)
+        XCTAssertTrue(app.staticTexts["100 profiles is the most."].waitForExistence(timeout: 5))
+        // Up from Done lands in the last rows (still scrolled there): Guest is the last avatar of the last row.
+        press(.up)
+        for _ in 0..<5 where focusedLabel(app) != "About Guest" { press(.right) }
+        if focusedLabel(app) != "About Guest" { press(.down) }
+        XCTAssertEqual(focusedLabel(app), "About Guest", "focus on Guest")
+        shot("tv-task8-3-hundred-manage")
+        press(.select)
+        let note = app.staticTexts["Guest doesn't keep history. Anyone can watch here without changing your profiles."]
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "Guest's note")
+        XCTAssertFalse(app.descendants(matching: .any)["profile-delete"].exists, "nothing to delete")
+        sleep(1)
+        shot("tv-task8-4-guest-note")
+        press(.menu)
+        XCTAssertTrue(note.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Manage Profiles"].exists)
     }
 
-    /// With one profile Apple TV still asks at launch (a second person is invited to add theirs): the profile and
-    /// Add Profile; picking it goes in.
+    /// Guest is last; picking it goes in.
+    func testPickGuest() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoScreen", "library", "-demoResetSettings"]
+        app.launch()
+        let title = app.staticTexts["Who's watching?"]
+        XCTAssertTrue(title.waitForExistence(timeout: 20))
+        sleep(2)
+        // Alex, Kids, Sam, Guest, Add Profile.
+        for _ in 0..<3 { press(.right) }
+        XCTAssertEqual(focusedLabel(app), "Guest")
+        press(.right)
+        XCTAssertEqual(focusedLabel(app), "Add Profile", "after Guest")
+        press(.left)
+        shot("tv-task8-0-picker-guest")
+        press(.select)
+        XCTAssertTrue(title.waitForNonExistence(timeout: 15), "picked: the app, as Guest")
+    }
+
+    /// put.io's profiles can't be read: Continue as Guest opens the app.
+    func testContinueAsGuest() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoProfilesFail", "-demoScreen", "library", "-demoResetSettings"]
+        app.launch()
+        let failed = app.staticTexts["Couldn't load your profiles."]
+        XCTAssertTrue(failed.waitForExistence(timeout: 20))
+        sleep(2)
+        press(.down)
+        press(.right)
+        XCTAssertEqual(focusedLabel(app), "Continue as Guest")
+        shot("tv-task8-5-failed-guest")
+        press(.select)
+        XCTAssertTrue(failed.waitForNonExistence(timeout: 15), "the app, as Guest")
+        XCTAssertFalse(app.staticTexts["Who's watching?"].exists)
+        sleep(2)
+        shot("tv-task8-6-continued-as-guest")
+    }
+
+    /// With one profile Apple TV still asks at launch (a second person is invited to add theirs): the profile, Guest
+    /// and Add Profile; picking it goes in.
     func testAsksWithOneProfile() {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-demoWhoIsWatching", "-demoScreen", "library", "-demoResetSettings"]
@@ -126,7 +193,10 @@ final class TVProfilesUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["profile-add"].exists, "Add Profile beside it")
         sleep(2)
         press(.right)
+        XCTAssertEqual(focusedLabel(app), "Guest", "Guest after the profile")
+        press(.right)
         XCTAssertEqual(focusedLabel(app), "Add Profile")
+        press(.left)
         press(.left)
         XCTAssertNotNil(focusedLabel(app))
         shot("tv-profiles-0-one-profile")

@@ -298,7 +298,8 @@ struct SurprisePage: View {
             Button { open(pick) } label: { Label(blast ? "Watch Again" : "Watch This", systemImage: "play.fill") }
                 .buttonStyle(.primaryPill)
             MyListButton(item: pick, iconOnly: !regular)
-            if !blast {
+            // Guest keeps no marks: no Seen it.
+            if !blast, !app.isGuest {
                 Button { seenIt(pick) } label: {
                     if regular { Label("Seen it", systemImage: "eye") } else { Image(systemName: "eye").font(.headline).frame(width: 22, height: 22) }
                 }
@@ -349,7 +350,7 @@ struct SurprisePage: View {
                             .buttonStyle(.lift)
                             .accessibilityLabel(item.title)
                             .titleMenu(item) {
-                                if !blast { Button("Seen it", systemImage: "eye") { seenIt(item) } }
+                                if !blast, !app.isGuest { Button("Seen it", systemImage: "eye") { seenIt(item) } }
                             }
                         }
                     }

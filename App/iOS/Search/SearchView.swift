@@ -15,7 +15,8 @@ struct SearchView: View {
         .toolbar(.hidden, for: .navigationBar)
         .task {
             guard model == nil, let catalog = app.catalog else { return }
-            let search = SearchModel(catalog: catalog, store: app.store)
+            // Guest's searches aren't remembered.
+            let search = SearchModel(catalog: catalog, store: app.store, remembersSearches: { [weak app] in !(app?.isGuest ?? false) })
             model = search
             await search.loadRecent()
             trending = ((try? await catalog.trending(nil)) ?? []).filter { $0.mediaType != .person }

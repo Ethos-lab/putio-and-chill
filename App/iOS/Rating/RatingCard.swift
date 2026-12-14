@@ -224,7 +224,8 @@ struct YourRatingLine: View {
         let key = TitleMarks.key(tmdbID: item.tmdbID, kind: item.mediaType, season: nil, episode: nil)
         let mine = key.flatMap(app.rating(for:))
         let imdb = mine == nil ? app.imdbHistoryRating(for: item) : nil
-        let rate = item.mediaType == .movie && mine == nil && isWatched
+        // Guest keeps no ratings: nothing to rate.
+        let rate = item.mediaType == .movie && mine == nil && !app.isGuest && isWatched
         if mine != nil || imdb != nil || rate {
             HStack(spacing: 10) {
                 if let mine {

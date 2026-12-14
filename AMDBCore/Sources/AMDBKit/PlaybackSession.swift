@@ -44,27 +44,33 @@ public final class PlaybackSession {
     private var unfinished = false
     /// The active profile is the main one: positions go to put.io or the source. Another profile's stay here.
     private let sharesWatchState: Bool
+    /// The built-in Guest is watching: the position is noted in the library for this session only (Resume), and
+    /// nothing else is kept or sent (no play log, no finished list for auto-clean, nothing to put.io or a server).
+    private let recordsNothing: Bool
 
     /// A put.io file.
     public convenience init(fileID: Int64, resumeFrom: Int, putio: any PutioService, library: LibraryIndex?,
                             store: LocalStore? = nil, saveEvery: Int = 10, entry: LibraryEntry? = nil,
-                            watchLog: WatchLogSync? = nil, retryDelay: Duration = .seconds(1), sharesWatchState: Bool = true) {
+                            watchLog: WatchLogSync? = nil, retryDelay: Duration = .seconds(1), sharesWatchState: Bool = true,
+                            recordsNothing: Bool = false) {
         self.init(fileID: fileID, resumeFrom: resumeFrom, source: PutioSource(putio: putio), optionalEntry: entry, library: library, store: store,
-                  saveEvery: saveEvery, watchLog: watchLog, retryDelay: retryDelay, sharesWatchState: sharesWatchState)
+                  saveEvery: saveEvery, watchLog: watchLog, retryDelay: retryDelay, sharesWatchState: sharesWatchState,
+                  recordsNothing: recordsNothing)
     }
 
     /// An entry of any source (`entry` is what's reported to a source other than put.io).
     public convenience init(fileID: Int64, resumeFrom: Int, source: any MediaSource, entry: LibraryEntry,
                             library: LibraryIndex?, store: LocalStore? = nil, saveEvery: Int = 10,
-                            watchLog: WatchLogSync? = nil, retryDelay: Duration = .seconds(1), sharesWatchState: Bool = true) {
+                            watchLog: WatchLogSync? = nil, retryDelay: Duration = .seconds(1), sharesWatchState: Bool = true,
+                            recordsNothing: Bool = false) {
         self.init(fileID: fileID, resumeFrom: resumeFrom, source: source, optionalEntry: entry, library: library,
                   store: store, saveEvery: saveEvery, watchLog: watchLog, retryDelay: retryDelay,
-                  sharesWatchState: sharesWatchState)
+                  sharesWatchState: sharesWatchState, recordsNothing: recordsNothing)
     }
 
     private init(fileID: Int64, resumeFrom: Int, source: any MediaSource, optionalEntry entry: LibraryEntry?,
                  library: LibraryIndex?, store: LocalStore?, saveEvery: Int, watchLog: WatchLogSync?,
-                 retryDelay: Duration, sharesWatchState: Bool) {
+                 retryDelay: Duration, sharesWatchState: Bool, recordsNothing: Bool) {
         self.entry = entry
         self.fileID = fileID
         self.resumeFrom = resumeFrom
@@ -76,7 +82,9 @@ public final class PlaybackSession {
         self.lastSaved = resumeFrom
         self.watchLog = watchLog
         self.retryDelay = retryDelay
-        self.sharesWatchState = sharesWatchState
+        // Guest's plays are never the shared watch state's.
+        self.sharesWatchState = sharesWatchState && !recordsNothing
+        self.recordsNothing = recordsNothing
     }
 
     /// Playback actually starts here (a position carried from another copy, or put.io's newer one): saves are
@@ -145,6 +153,8 @@ public final class PlaybackSession {
         if duration.isFinite, duration > 0 { library?.noteDuration(fileID: fileID, seconds: Int(duration)) }
         if let entry, value >= 30 || watchedToEnd { library?.notePlayed(entry) }
         library?.noteProgress(fileID: fileID, seconds: value, now: at, watched: watchedToEnd)
+        // Guest: Resume for this session (above), nothing more.
+        guard !recordsNothing else { return }
         if let store {
             let id = fileID
             if watchedToEnd {

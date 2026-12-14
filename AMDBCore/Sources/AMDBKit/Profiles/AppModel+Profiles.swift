@@ -93,9 +93,26 @@ extension AppModel {
         return id
     }
 
+    /// The built-in Guest is the app's profile: it records and syncs nothing (no watch log, saved positions, marks,
+    /// ratings, My List, followed shows, recent searches or subtitle picks; nothing to put.io, the servers, IMDb or a
+    /// profile file). Positions stay in memory for the session, so Resume works. My List, rating and Mark watched
+    /// buttons hide for it.
+    public var isGuest: Bool {
+        // Read for observation too: a view showing this updates when the profile changes.
+        guard profiles.isEnabled, profiles.activeID == Profile.guestID || appliedProfileID == Profile.guestID else { return false }
+        return appliedProfileID == Profile.guestID
+    }
+
+    /// "Continue as Guest" on "Couldn't load your profiles.": the app opens as Guest, from nothing of anyone's; a start
+    /// that reads put.io later keeps the pick.
+    public func continueAsGuest() async {
+        await pickProfile(Profile.guestID, wait: .zero)
+    }
+
     /// "Who's watching?" should show: on Apple TV until a profile is picked this launch (it opens straight into a Kids profile used last); on iPhone, iPad and Mac until
-    /// one was ever picked on this device. Also with one profile (a second person is invited to add theirs), and when
-    /// the active profile went away. Before put.io's profiles are read, this device's copies tell.
+    /// one was ever picked on this device. Also with one profile (Guest is always a second choice; the demo without
+    /// `-demoProfiles` alone opens straight in, `asksWithOneProfile`), and when the active profile went away. Before
+    /// put.io's profiles are read, this device's copies tell.
     public var needsPicker: Bool {
         guard profiles.isEnabled, !profiles.all.isEmpty, profiles.all.count > 1 || asksWithOneProfile else { return false }
         guard profilesStarted else {
@@ -120,7 +137,7 @@ extension AppModel {
     /// The IMDb watchlist link in use: the active profile's for a profile other than the main one, else the token.
     /// A Kids profile has none: no IMDb history or watchlist sync.
     public var imdbLink: String? {
-        guard activeKids == nil else { return nil }
+        guard activeKids == nil, !isGuest else { return nil }
         guard !appliedIsMain, appliedProfileID != nil else { return tokens.read(.imdb) }
         return appliedOtherProfile?.imdbLink
     }
@@ -150,7 +167,7 @@ extension AppModel {
     /// Captures the active profile, then applies `id`'s and remembers it. Callers must not switch while a player is
     /// open: its positions would land in the next profile.
     public func switchProfile(to id: String, now: Date = Date()) async {
-        guard profiles.all.contains(where: { $0.id == id }) else { return }
+        guard profiles.profile(id: id) != nil else { return }
         // This device's history nobody took goes into the main profile, as before profiles, so nothing is lost. Kept
         // here at once, uploaded after the switch.
         var claimed: Profile?
@@ -162,7 +179,7 @@ extension AppModel {
         profilePicked = true
         // Kept here at once; uploaded after the switch, so the next profile doesn't wait for put.io.
         let previous = await keepActiveProfileIfChanged(now: now)
-        guard let target = profiles.all.first(where: { $0.id == id }) else { return }
+        guard let target = profiles.profile(id: id) else { return }
         await apply(target)
         // The main profile's positions put.io wasn't sent yet (kept by `applyNow`): sent without waiting. (Staying
         // with main, they stay pending in the library and are sent from there.)
@@ -175,7 +192,7 @@ extension AppModel {
     /// A profile picked on Who's watching?. A start still reading put.io is waited for only `wait` at most: then the
     /// switch goes ahead from this device's copies, and that start, when it finishes, keeps the pick.
     public func pickProfile(_ id: String, wait: Duration = .seconds(3)) async {
-        guard profiles.all.contains(where: { $0.id == id }) else { return }
+        guard profiles.profile(id: id) != nil else { return }
         let wasPicked = profilePicked
         // Before waiting: a start under way doesn't ask again or apply another profile when it finishes.
         profilePicked = true
@@ -238,6 +255,8 @@ extension AppModel {
     /// false: the editor just set a new one for the Kids profiles left (`deletingNeedsNewKidsPin`).
     @discardableResult
     public func deleteProfile(_ id: String, resetsKidsPin: Bool = true, now: Date = Date()) async -> Bool {
+        // The built-in Guest can't be deleted.
+        guard id != Profile.guestID else { return false }
         let held = appliedProfileID == id || profiles.activeID == id
         let wasKids = profiles.all.first(where: { $0.id == id })?.isKids == true
         await profiles.delete(id)
@@ -324,9 +343,13 @@ extension AppModel {
     /// profile as the library has it now, and every other profile's copy here. Auto-clean never deletes these.
     public func autoCleanInProgress() -> Set<Int64> {
         func midway(_ position: WatchProgress) -> Bool { position.seconds >= Watched.rewatchSeconds && !position.isWatched }
-        var ids = Set(library.exportWatchState().positions.filter { midway($0.value) }.keys)
-        for entry in library.entries where library.resumeSeconds(for: entry) >= Watched.rewatchSeconds && !library.isWatched(entry) {
-            ids.insert(entry.id)
+        var ids = Set<Int64>()
+        // Auto-clean ignores the built-in Guest: its plays (in memory only) neither finish nor hold back a file.
+        if !isGuest {
+            ids.formUnion(library.exportWatchState().positions.filter { midway($0.value) }.keys)
+            for entry in library.entries where library.resumeSeconds(for: entry) >= Watched.rewatchSeconds && !library.isWatched(entry) {
+                ids.insert(entry.id)
+            }
         }
         // Main's progress as put.io knows it (its start-from), whichever profile is the app's: main's file doesn't keep
         // put.io's positions, and another profile doesn't read them.
@@ -348,6 +371,14 @@ extension AppModel {
         let entries = putioOnly ? library.entries.filter(\.isPutio) : library.entries
         return AutoCleaner.candidates(entries: entries, finished: await store.snapshot.finished, olderThanDays: olderThanDays,
                                       now: now, inProgress: autoCleanInProgress())
+    }
+
+    /// What `work` gives, or nil once `deadline` passed first (the work goes on).
+    static func value<T: Sendable>(by deadline: ContinuousClock.Instant, _ work: @escaping @MainActor () async -> T) async -> T? {
+        let box = ValueBox<T>()
+        let task = Task { @MainActor in box.value = await work() }
+        await wait(for: task, atMost: max(.zero, deadline - .now))
+        return box.value
     }
 
     /// Waits for `task`, or `limit` at most (the task goes on). The wait on `task` itself can't be cancelled (a
@@ -479,7 +510,8 @@ extension AppModel {
     /// Nothing that can change it changed since the last check (`ProfileChangeMark`): nothing is captured.
     /// `throttled` (the 30-second check): while something plays, not more than once a minute.
     public func saveActiveProfileIfChanged(now: Date = Date(), throttled: Bool = false) async {
-        guard profiles.isEnabled, let id = appliedProfileID else { return }
+        // The built-in Guest has no file: nothing to save.
+        guard profiles.isEnabled, let id = appliedProfileID, id != Profile.guestID else { return }
         // Deleted on another device (and not left yet: a video was playing): left now if nothing plays.
         guard profiles.all.contains(where: { $0.id == id }) else { return await fallBackFromDeletedProfile(now: now) }
         let account = profilesAccountGeneration
@@ -506,7 +538,7 @@ extension AppModel {
     /// would become main's, and go to put.io and main's log): the next check after it stops does it (the player's
     /// close saves the profile).
     func fallBackFromDeletedProfile(now: Date = Date()) async {
-        guard profilesStarted, applyingProfile == 0, !isPlaying(now: now), let id = appliedProfileID,
+        guard profilesStarted, applyingProfile == 0, !isPlaying(now: now), let id = appliedProfileID, id != Profile.guestID,
               !profiles.all.contains(where: { $0.id == id }), let main = profiles.all.first(where: \.isMain) else { return }
         if asksWhoIsWatchingEveryLaunch { profilePicked = false }
         await apply(main, remember: profilePicked && !asksWhoIsWatchingEveryLaunch)
@@ -725,17 +757,21 @@ extension AppModel {
             mainUnsentSend?.cancel()
             mainUnsentSend = nil
         }
-        library.adoptWatchState(watchState(for: profile, restoringUnsent: restoringUnsent), followsShared: profile.isMain)
+        // Guest's watch state stays in memory (never saved with the library).
+        library.adoptWatchState(watchState(for: profile, restoringUnsent: restoringUnsent), followsShared: profile.isMain,
+                                inMemoryOnly: profile.isGuest)
         // Its own ratings, never the profile's before (`ratings(for:)`), set once it's the applied one below.
         let newRatings = ratings(for: profile)
         library.noteOtherDevices(profile.watch.log)
         var newSettings = settings
         newSettings.personal = profile.settings
         // Saved without a rebuild: personal settings are read where they're used, and a rebuild here would loop.
+        // (Guest's are the defaults, for this session: not saved.)
         if newSettings != settings {
             settings = newSettings
-            newSettings.save(to: userDefaults)
+            if !profile.isGuest { newSettings.save(to: userDefaults) }
         }
+        episodeAlerts.keepsNothing = profile.isGuest
         let linkBefore = imdbLink
         appliedProfileID = profile.id
         appliedIsMain = profile.isMain
@@ -765,7 +801,8 @@ extension AppModel {
     /// and the servers' positions again (`refreshContinueWatching` ignoring its interval).
     func finishApplying(_ profile: Profile, generation: Int, restoringUnsent: Bool = true) async {
         defer { applyingProfile -= 1 }
-        await myList.use(account: Self.myListAccount(profileID: profile.id, isMain: profile.isMain), changes: profile.myList)
+        await myList.use(account: Self.myListAccount(profileID: profile.id, isMain: profile.isMain), changes: profile.myList,
+                         keepsNothing: profile.isGuest)
         guard generation == profileGeneration else { return }
         await store.update { state in
             state.followedShows = MyListLog.titles(profile.followed)
@@ -775,8 +812,9 @@ extension AppModel {
         guard generation == profileGeneration else { return }
         await episodeAlerts.load()
         guard generation == profileGeneration else { return }
-        // put.io's account not known yet (put.io slow): looked up without holding up the switch.
-        if watchLog.account == nil, watchLogBase == nil { Task { await syncWatchLog() } } else { await syncWatchLog() }
+        // put.io's account not known yet (put.io slow): looked up without holding up the switch. (Guest syncs nothing.)
+        if profile.isGuest {
+        } else if watchLog.account == nil, watchLogBase == nil { Task { await syncWatchLog() } } else { await syncWatchLog() }
         // The saved library's positions are this profile's too; then nothing is half done.
         await library.saveWatchState()
         guard generation == profileGeneration else { return }
@@ -884,7 +922,10 @@ extension AppModel {
         // After the library's saved copy: its positions are the applied profile's, and go into it below.
         await library.loadCached()
         noteProfileLoading(account: account) { $0.library = true }
-        let info = try? await putio.accountInfo()
+        // put.io gets `profilesLoadLimit` for the account and the profiles together: past it the start goes on from
+        // this device's copies (or says it couldn't load them), and what put.io answers later still arrives.
+        let deadline = ContinuousClock.now + profilesLoadLimit
+        let info = await Self.value(by: deadline) { try? await putio.accountInfo() } ?? nil
         guard account == profilesAccountGeneration else { return }
         noteProfileLoading(account: account) { $0.account = true }
         if let info {
@@ -896,9 +937,11 @@ extension AppModel {
         if let id = appliedProfileID, profileBaseline?.id != id, let local = profiles.all.first(where: { $0.id == id }) {
             profileBaseline = ProfileBaseline(local)
         }
-        let read = await profiles.refresh(now: now) { [weak self] read, total in
-            self?.noteProfileLoading(account: account) { $0.read(read, of: total) }
-        }
+        let read = await Self.value(by: deadline) { [weak self] in
+            await self?.profiles.refresh(now: now) { [weak self] read, total in
+                self?.noteProfileLoading(account: account) { $0.read(read, of: total) }
+            } ?? false
+        } ?? false
         guard account == profilesAccountGeneration else { return }
         await followDemotedMain(now: now)
         guard account == profilesAccountGeneration else { return }
@@ -910,10 +953,14 @@ extension AppModel {
             guard read, profiles.unreadableInPutio.isEmpty else { return }
             // The first time: everything the app has becomes the main profile's, the ratings made signed out too.
             let given = signedOutRatings
+            // Guest in use (picked on "Couldn't load your profiles."): nothing of its session goes into the main
+            // profile, which starts with the defaults.
+            let guest = isGuest
             let main = signedOutRatingsForFirstMain(
-                Profile(name: info?.username ?? "Me", icon: .popcorn, isMain: true, settings: settings.personal, now: now),
+                Profile(name: info?.username ?? "Me", icon: .popcorn, isMain: true,
+                        settings: guest ? AppSettings.defaults.personal : settings.personal, now: now),
                 given: given)
-            guard let first = await capture(into: main, baseline: nil, now: now)?.profile,
+            guard let first = guest ? main : await capture(into: main, baseline: nil, now: now)?.profile,
                   account == profilesAccountGeneration else { return }
             // As the profile is kept here (before its upload): what it took is no longer the device's, so a sign-out
             // and a second account meanwhile get none of it, and a kill mid-upload leaves no stale copy.
@@ -1044,7 +1091,8 @@ extension AppModel {
     /// was another profile, e.g. the token not restored from a backup), or an apply the app quit in the middle of.
     /// Then it starts as one person with the defaults, before anything can capture that state into a profile.
     func resetStaleProfileAtLaunch(record: (account: String, id: String, isMain: Bool)?, account: String?) {
-        let stale = record.map { !$0.isMain && $0.account != account } ?? false
+        // Guest's session is over with the app: the next launch starts clean, and Who's watching? asks.
+        let stale = record.map { $0.id == Profile.guestID || (!$0.isMain && $0.account != account) } ?? false
         guard stale || userDefaults.bool(forKey: Self.applyPendingKey) else { return }
         // Nothing of this device's is left to give a profile.
         userDefaults.removeObject(forKey: Self.unclaimedHistoryKey)
@@ -1116,6 +1164,12 @@ extension AppModel {
         }
         return String(hash, radix: 16)
     }
+}
+
+/// What a piece of work gave, once it finished (`AppModel.value(by:_:)`).
+@MainActor
+private final class ValueBox<T> {
+    var value: T?
 }
 
 /// One wait that ends at whichever comes first (`AppModel.wait(for:atMost:)`).

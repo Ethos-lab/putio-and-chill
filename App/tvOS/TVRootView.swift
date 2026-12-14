@@ -80,9 +80,9 @@ struct TVRootView: View {
                         .transition(.opacity)
                         .zIndex(1)
                     }
-                    // ("Continue as Guest" is offered once there's a Guest profile to pick.)
+                    // When the profiles can't be read, "Continue as Guest" opens the app as Guest.
                     if app.showsProfilesLoading {
-                        TVProfilesLoadingView(continueAsGuest: nil)
+                        TVProfilesLoadingView(continueAsGuest: { Task { await app.continueAsGuest() } })
                             .transition(.opacity)
                             .zIndex(2)
                     }

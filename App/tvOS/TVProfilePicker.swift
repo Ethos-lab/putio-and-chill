@@ -1,10 +1,11 @@
 import AMDBKit
 import SwiftUI
 
-/// "Who's watching?" on Apple TV: one row of large avatars over the welcome flow's poster wall, the last-used profile
-/// focused; a row that doesn't fit scrolls sideways. Manage Profiles turns each into an edit button. `finish`: a profile
-/// was picked (the switch is done). `asks`: at launch, over the app, which needs a pick first; otherwise it's the
-/// sidebar's Switch Profile page (behind the parent PIN in a Kids profile: `TVKidsPinGate`).
+/// "Who's watching?" on Apple TV: large avatars over the welcome flow's poster wall, six to a row, the rows scrolling
+/// down when there are more than fit (up to 100 profiles, then Guest, then Add Profile); the last-used profile focused.
+/// Manage Profiles turns each into an edit button. `finish`: a profile was picked (the switch is done). `asks`: at
+/// launch, over the app, which needs a pick first; otherwise it's the sidebar's Switch Profile page (behind the parent
+/// PIN in a Kids profile: `TVKidsPinGate`).
 struct TVProfilePicker: View {
     var asks = false
     let finish: () -> Void
@@ -12,6 +13,8 @@ struct TVProfilePicker: View {
     var switching: (() -> Void)?
     @Environment(AppModel.self) private var app
     @Environment(TVRouter.self) private var router
+    @Environment(\.resetFocus) private var resetFocus
+    @Namespace private var scope
     @State private var managing = false
     @State private var editing: TVProfileEditing?
     @FocusState private var focused: String?
@@ -20,8 +23,15 @@ struct TVProfilePicker: View {
     @State private var askingPin: TVPinAction?
     @State private var afterPin: TVPinAction?
     @State private var unlockedHere = false
+    /// The avatar (or Add Profile) focused last: its row stays in view while Manage Profiles builds the grid afresh.
+    @State private var lastTile: String?
+    /// At launch Manage Profiles takes focus only once an avatar has had it: while the grid was still being laid out,
+    /// focus fell to it instead of the last-used profile.
+    @State private var gridTookFocus = false
 
     static let avatarSize: CGFloat = 220
+    /// Avatars to a row: six fit the screen's width with room to lift.
+    static let perRow = 6
     private static let addID = "profile-add"
     private static let manageID = "profiles-manage"
 
@@ -32,26 +42,48 @@ struct TVProfilePicker: View {
     /// The profile last used on this TV (else the main one): focus starts there.
     private var initialFocus: String? {
         let profiles = app.profiles
-        return profiles.activeID ?? profiles.rememberedID ?? profiles.all.first(where: \.isMain)?.id ?? profiles.all.first?.id
+        return profiles.activeID ?? profiles.rememberedID ?? profiles.all.first(where: \.isMain)?.id ?? profiles.listed.first?.id
+    }
+
+    /// Every profile, then Guest, then Add Profile while there's room.
+    private var tiles: [TVPickerTile] {
+        app.profiles.listed.map(TVPickerTile.profile) + (app.profiles.canAdd ? [.add] : [])
+    }
+
+    private var rows: [[TVPickerTile]] {
+        let tiles = tiles
+        return stride(from: 0, to: tiles.count, by: Self.perRow).map { Array(tiles[$0..<min($0 + Self.perRow, tiles.count)]) }
     }
 
     var body: some View {
         ZStack {
             // A little darker than the welcome's: the avatars sit in the middle, over the brightest posters.
             PosterWall().overlay(Color.black.opacity(0.2).ignoresSafeArea())
-            VStack(spacing: 60) {
+            VStack(spacing: 34) {
                 Text(managing ? "Manage Profiles" : "Who's watching?")
                     .font(.system(size: 76, weight: .bold))
                     .contentTransition(.opacity)
                     .accessibilityAddTraits(.isHeader)
-                // Centred while it fits; more profiles than that scroll sideways (the focus engine scrolls the row).
-                ViewThatFits(in: .horizontal) {
-                    avatarRow
-                    ScrollView(.horizontal) {
-                        avatarRow.padding(.horizontal, TVMetrics.edge).padding(.vertical, 30)
+                if managing, !app.profiles.canAdd {
+                    Text(Profiles.fullMessage)
+                        .font(.system(size: 30, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .accessibilityIdentifier("profiles-full")
+                }
+                // Centred while it fits; more rows than that scroll down (the focus engine scrolls them).
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        grid
+                            .padding(.horizontal, TVMetrics.edge)
+                            .padding(.vertical, 44)
+                            .frame(maxWidth: .infinity)
                     }
                     .scrollIndicators(.hidden)
-                    .scrollClipDisabled()
+                    .defaultScrollAnchor(.center, for: .alignment)
+                    // Built afresh in and out of Manage Profiles: the rows of the avatar last focused stay in view.
+                    .onAppear {
+                        if let row = row(of: lastTile) { proxy.scrollTo(row, anchor: .center) }
+                    }
                 }
                 // Built afresh in and out of Manage Profiles: changed in place, a focused avatar stopped taking presses.
                 .id(managing)
@@ -62,36 +94,49 @@ struct TVProfilePicker: View {
                         if managing { setManaging(false) } else { guarded(.manage) }
                     }
                     .tvPill()
-                    // Not while a pick is under way (focus is on the avatar picked, so nothing drops it).
-                    .disabled(switchingTo != nil)
+                    // Not while a pick is under way (focus is on the avatar picked, so nothing drops it), nor at launch
+                    // before the avatars have had focus (see `gridTookFocus`).
+                    .disabled(switchingTo != nil || (asks && !gridTookFocus))
                     .focused($focused, equals: Self.manageID)
                     .accessibilityIdentifier(Self.manageID)
                 }
                 .frame(maxWidth: .infinity)
                 .focusSection()
             }
+            .padding(.top, 50)
+            .padding(.bottom, 40)
+            // Focus starts on the last-used profile, also when the picker shows after "Getting your profiles…" (nothing
+            // focusable behind it): the scope's preferred avatar, asked for again once the grid has its size.
             .defaultFocus($focused, initialFocus)
+            .focusScope(scope)
+        }
+        .onChange(of: focused) { _, now in
+            guard let now, now != Self.manageID else { return }
+            lastTile = now
+            guard !gridTookFocus else { return }
+            gridTookFocus = true
+            // The grid's first focus at launch goes to the last-used profile, wherever the engine put it.
+            if asks, let initialFocus, now != initialFocus { focused = initialFocus }
         }
         .onAppear {
             // The page takes focus only when it's entered from the sidebar, not just by appearing.
             guard asks else { return }
-            focused = initialFocus
-            // After "Getting your profiles…" (nothing focusable behind it) a row that scrolls is laid out again as it
-            // appears, and focus fell to Manage Profiles: set again once the row holds it (a second at most).
-            Task {
-                for _ in 0..<10 where focused == nil || focused == Self.manageID {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    focused = initialFocus
-                }
-            }
+            placeFocus()
         }
         // At launch Menu leaves Manage Profiles, and otherwise does nothing: there's nothing behind it yet. The page
         // leaves Menu to the system (the sidebar), as every page does; Done leaves Manage Profiles there.
         .onExitCommand(perform: asks ? { setManaging(false) } : nil)
         // Back on the page later: Who's watching?, not still managing.
         .onDisappear { if !asks { managing = false } }
-        // A new profile that took this TV's history is the one watching: picked as it's saved.
-        .fullScreenCover(item: $editing) { TVProfileEditor(profile: $0.profile, tookHistory: { pick($0) }) }
+        // A new profile that took this TV's history is the one watching: picked as it's saved. Guest has nothing to
+        // edit: its page only says what it is.
+        .fullScreenCover(item: $editing) { editing in
+            if editing.profile?.isGuest == true {
+                TVGuestProfileView()
+            } else {
+                TVProfileEditor(profile: editing.profile, tookHistory: { pick($0) })
+            }
+        }
         .fullScreenCover(item: $askingPin, onDismiss: {
             // Once the PIN's cover has gone: what it was asked for may present the editor.
             guard unlockedHere, let action = afterPin else { return }
@@ -104,7 +149,7 @@ struct TVProfilePicker: View {
             }
         }
         .animation(.snappy, value: managing)
-        .animation(.snappy, value: app.profiles.all.map(\.id))
+        .animation(.snappy, value: app.profiles.listed.map(\.id))
         .task {
             // `-demoScreen profile-edit`: the editor of the first profile other than main.
             if DemoMode.screen == "profile-edit", let profile = app.profiles.all.first(where: { !$0.isMain }) { editing = .edit(profile) }
@@ -115,11 +160,35 @@ struct TVProfilePicker: View {
         }
     }
 
-    private var avatarRow: some View {
-        HStack(alignment: .top, spacing: 56) {
-            ForEach(app.profiles.all) { tile($0) }
-            addTile
+    /// Rows of six, left-aligned under each other (a single row centred).
+    private var grid: some View {
+        VStack(alignment: .leading, spacing: 46) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                HStack(alignment: .top, spacing: 56) {
+                    ForEach(row) { tile in
+                        switch tile {
+                        case let .profile(profile): self.tile(profile)
+                        case .add: addTile
+                        }
+                    }
+                }
+                .id(index)
+            }
         }
+
+    }
+
+    /// The grid row holding a tile (by its focus id).
+    private func row(of tileID: String?) -> Int? {
+        guard let tileID else { return nil }
+        let id = tileID == Self.addID ? "add" : tileID
+        return rows.firstIndex { $0.contains { $0.id == id } }
+    }
+
+    /// Focus on the last-used profile (else main), as the launch picker shows.
+    private func placeFocus() {
+        focused = initialFocus
+        resetFocus(in: scope)
     }
 
     /// In or out of Manage Profiles, focus staying where it was (the avatars are built afresh).
@@ -149,22 +218,23 @@ struct TVProfilePicker: View {
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
-                        if managing { editBadge } else if current { inUseBadge }
+                        if managing { editBadge(profile) } else if current { inUseBadge }
                     }
             }
         }
         .buttonStyle(TVProfileTileStyle())
         .focused($focused, equals: profile.id)
+        .prefersDefaultFocus(profile.id == initialFocus, in: scope)
         // Not disabled while switching: focus stays put (a disabled button would drop it); presses are ignored.
         .opacity(switchingTo != nil && switchingTo != profile.id ? 0.45 : 1)
-        .accessibilityLabel(managing ? "Edit \(profile.name)" : profile.name)
+        .accessibilityLabel(managing ? (profile.isGuest ? "About Guest" : "Edit \(profile.name)") : profile.name)
         .accessibilityAddTraits(current ? .isSelected : [])
         .accessibilityIdentifier("profile-\(profile.name)")
     }
 
-    /// Manage Profiles: a pencil on each avatar.
-    private var editBadge: some View {
-        Image(systemName: "pencil")
+    /// Manage Profiles: a pencil on each avatar; Guest, which can't be changed, an "i" (its page says what it is).
+    private func editBadge(_ profile: Profile) -> some View {
+        Image(systemName: profile.isGuest ? "info" : "pencil")
             .font(.system(size: 30, weight: .bold))
             .foregroundStyle(.black)
             .frame(width: 66, height: 66)
@@ -284,6 +354,16 @@ private struct TVProfileTileStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// One place in Who's watching?'s grid.
+private enum TVPickerTile: Identifiable {
+    case profile(Profile)
+    case add
+
+    var id: String {
+        if case let .profile(profile) = self { profile.id } else { "add" }
     }
 }
 

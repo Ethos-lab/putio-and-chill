@@ -221,6 +221,10 @@ public final class AppModel {
     /// Who's watching? also with one profile (so a second person is invited to add theirs). Off in the demo without
     /// `-demoProfiles`, whose screens and tests open straight into the app.
     @ObservationIgnored public var asksWithOneProfile = true
+    /// How long "Getting your profiles…" waits for put.io (its account, then the profiles) before it goes on from this
+    /// device's copies, or says it couldn't load them (Apple TV with no connection would otherwise wait for put.io's
+    /// requests to fail).
+    @ObservationIgnored public var profilesLoadLimit: Duration = .seconds(15)
     /// The profile whose watch state, lists and settings the app holds (nil: none yet, the app's own data). Kept
     /// across launches with `appliedIsMain`, so the app starts as that profile before put.io is read.
     @ObservationIgnored var appliedProfileID: String?
@@ -861,7 +865,7 @@ public final class AppModel {
                                   language: language, preferredLanguages: settings.subtitleLanguages,
                                   signedIn: openSubtitlesUser != nil, session: { [weak self] in await self?.openSubtitlesSession() },
                                   hasher: source.flatMap { PutioSubtitleSource.hasher(of: $0, entry: entry, transport: transport) },
-                                  sourceName: source?.displayName ?? "the server")
+                                  sourceName: source?.displayName ?? "the server", remembersChoices: !isGuest)
         }
         // put.io's subtitles and file only for put.io's files.
         let putio = SourceID.isPutio(context.fileID) ? putio : nil
@@ -879,7 +883,7 @@ public final class AppModel {
         return SubtitleFinder(context: context, service: subtitleService, putio: source, store: store, cache: subtitleCache,
                               language: language, preferredLanguages: settings.subtitleLanguages,
                               signedIn: openSubtitlesUser != nil, session: { [weak self] in await self?.openSubtitlesSession() },
-                              hasher: hasher)
+                              hasher: hasher, remembersChoices: !isGuest)
     }
 
     /// The subtitles a download starts with: the active profile's languages (none: Off) and what finds the file.
@@ -922,7 +926,8 @@ public final class AppModel {
         }
         let saver = OfflineSubtitleSaver(putio: source, service: subtitleService,
                                          session: { [weak self] in await self?.openSubtitlesSession() }, hasher: hasher,
-                                         cache: subtitleCache, store: store, gate: openSubtitlesGate)
+                                         cache: subtitleCache, store: store, gate: openSubtitlesGate,
+                                         remembersChoices: { [weak self] in !(self?.isGuest ?? false) })
         let context = SubtitleContext(fileID: fileID, fileName: state.fileName ?? record.title, title: record.title,
                                       tmdbID: record.tmdbID, kind: record.kind, season: record.season, episode: record.episode)
         let defaults = userDefaults
@@ -994,6 +999,8 @@ public final class AppModel {
     }
 
     public func notePlayed(_ title: PlayedTitle) async {
+        // The built-in Guest keeps nothing.
+        guard !isGuest else { return }
         await store.update { $0.lastPlayed = title }
     }
 

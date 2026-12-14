@@ -10,6 +10,7 @@ import Foundation
 /// Profile offers "Start with this device's watch history". `-demoKids`: the demo's Kids profile is a Kids profile
 /// (13), the parent PIN is 1234, and it implies `-demoProfiles`. `-demoKidsNoPin`: the same, but no PIN was ever set
 /// (a Kids profile made on another device or by an older build). `-demoManyProfiles`: five more profiles (P4–P8).
+/// `-demoProfiles <n>`: `n` profiles in all (the demo's three, then P4…Pn; up to `Profiles.maxProfiles`), Guest after.
 enum DemoMode {
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }
 
@@ -118,6 +119,13 @@ enum DemoMode {
 
     static var hasProfiles: Bool { ProcessInfo.processInfo.arguments.contains("-demoProfiles") || hasKids || hasManyProfiles }
 
+    /// How many profiles the demo put.io holds: `-demoProfiles <n>` (3 to `Profiles.maxProfiles`), else 8 with
+    /// `-demoManyProfiles`, else the demo's three.
+    static var profileCount: Int {
+        if let count = value(after: "-demoProfiles").flatMap(Int.init) { return min(max(count, 3), Profiles.maxProfiles) }
+        return hasManyProfiles ? 8 : 3
+    }
+
     static var asksWithOneProfile: Bool { ProcessInfo.processInfo.arguments.contains("-demoWhoIsWatching") }
 
     /// `-demoSlowProfiles`: put.io's profiles folder takes 1.5 s to list and each profile file 1.5–3.5 s to read, so
@@ -164,10 +172,11 @@ enum DemoMode {
                                      birthMonth: calendar.component(.month, from: Date()))
                 if !hasKidsWithoutPin { alex.kidsPin = KidsPin.make("1234", now: now) }
             }
-            // UUID ids too (…004 to …008).
-            let more = hasManyProfiles ? (4...8).map {
-                Profile(id: "d3e00000-0000-4000-8000-00000000000\($0)", name: "P\($0)", icon: .star, isMain: false,
-                        settings: AppSettings.defaults.personal, now: now)
+            // UUID ids too (…004 on), one second apart so they keep their order.
+            let more = profileCount > 3 ? (4...profileCount).map { number in
+                Profile(id: String(format: "d3e00000-0000-4000-8000-%012d", number), name: "P\(number)",
+                        icon: ProfileIcon.allCases[number % ProfileIcon.allCases.count], isMain: false,
+                        settings: AppSettings.defaults.personal, now: now.addingTimeInterval(Double(number)))
             } : []
             putio.seedProfiles([alex, sam, kids] + more)
         }

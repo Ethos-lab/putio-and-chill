@@ -134,4 +134,84 @@ final class ProfilesUITests: XCTestCase {
         if !gone { shot("ios-profiles-4-still-picker") }
         XCTAssertTrue(gone)
     }
+
+    /// A hundred profiles (`-demoProfiles 100`): Who's watching? scrolls to the last of them and Guest after it; there's
+    /// no Add Profile, and Manage Profiles says why. Guest there only says what it is.
+    func testOneHundredProfiles() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "100", "-demoResetSettings"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Who's watching?"].waitForExistence(timeout: 20))
+        XCTAssertTrue(button(app, "profile-Alex").waitForExistence(timeout: 10))
+        sleep(1)
+        shot("ios-task8-1-hundred-top")
+        let guest = button(app, "profile-Guest")
+        for _ in 0..<40 where !(guest.exists && guest.isHittable) { app.swipeUp() }
+        XCTAssertTrue(guest.isHittable, "Guest at the end")
+        XCTAssertTrue(button(app, "profile-P100").exists, "the hundredth profile")
+        XCTAssertFalse(button(app, "profile-add").exists, "no Add Profile at 100")
+        let last = button(app, "profile-P100").frame
+        XCTAssertTrue(guest.frame.minY > last.minY || (guest.frame.minY == last.minY && guest.frame.minX > last.minX), "Guest after the last profile")
+        sleep(1)
+        shot("ios-task8-2-hundred-end")
+        let manage = button(app, "profiles-manage")
+        for _ in 0..<3 where !manage.isHittable { app.swipeUp() }
+        manage.tap()
+        XCTAssertTrue(app.staticTexts["100 profiles is the most."].waitForExistence(timeout: 5))
+        for _ in 0..<40 where !(guest.exists && guest.isHittable) { app.swipeUp() }
+        sleep(1)
+        shot("ios-task8-3-hundred-manage")
+        guest.tap()
+        let note = app.staticTexts["Guest doesn't keep history. Anyone can watch here without changing your profiles."]
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "Guest's note")
+        XCTAssertFalse(app.textFields["Name"].exists, "nothing to rename")
+        XCTAssertFalse(app.buttons["Delete Profile"].exists, "nor to delete")
+        sleep(1)
+        shot("ios-task8-4-guest-note")
+        button(app, "guest-done").tap()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 5))
+    }
+
+    /// Guest, last in Who's watching?: the title page has no My List button and no rating.
+    func testGuestHasNoMyListOrRating() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoScreen", "title", "-demoResetSettings"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Who's watching?"].waitForExistence(timeout: 20))
+        let guest = button(app, "profile-Guest")
+        XCTAssertTrue(guest.waitForExistence(timeout: 10), "Guest is offered")
+        for _ in 0..<4 where !guest.isHittable { app.swipeUp() }
+        sleep(1)
+        shot("ios-task8-0-picker-guest")
+        guest.tap()
+        XCTAssertTrue(app.staticTexts["Who's watching?"].waitForNonExistence(timeout: 15), "in as Guest")
+        let title = app.staticTexts["Furiosa: A Mad Max Saga"]
+        // The demo opens the title page at launch; a pick sometimes lands on Home instead: open it from there.
+        if !title.waitForExistence(timeout: 10) {
+            let poster = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Furiosa'")).firstMatch
+            if poster.waitForExistence(timeout: 5) { poster.tap() }
+        }
+        XCTAssertTrue(title.waitForExistence(timeout: 15), "the title page")
+        sleep(2)
+        XCTAssertFalse(app.buttons["Add to My List"].exists, "no My List for Guest")
+        XCTAssertFalse(app.buttons["Remove from My List"].exists)
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Your rating'")).firstMatch.exists)
+        shot("ios-task8-5-guest-title")
+    }
+
+    /// put.io's profiles can't be read: Continue as Guest opens the app as Guest.
+    func testContinueAsGuest() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoProfilesFail", "-demoResetSettings"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Couldn't load your profiles."].waitForExistence(timeout: 20))
+        let guest = button(app, "profiles-guest")
+        XCTAssertTrue(guest.exists, "Continue as Guest")
+        guest.tap()
+        XCTAssertTrue(button(app, "profile-switch").waitForExistence(timeout: 15), "the app, as Guest")
+        XCTAssertFalse(app.staticTexts["Couldn't load your profiles."].exists)
+        XCTAssertFalse(app.staticTexts["Who's watching?"].exists)
+        sleep(2)
+        shot("ios-task8-6-continued-as-guest")
+    }
 }

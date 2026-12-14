@@ -9,7 +9,14 @@ struct AvatarView: View {
 
     var body: some View {
         ZStack {
-            if let photo, let photoAt = profile.picture.photoAt,
+            if profile.isGuest {
+                // The built-in Guest: a plain figure on grey, unlike any profile's icon.
+                LinearGradient(colors: [Color(white: 0.55), Color(white: 0.3)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: "person.fill")
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.25), radius: size * 0.04, y: size * 0.02)
+            } else if let photo, let photoAt = profile.picture.photoAt,
                let image = Self.image(photo, key: "\(profile.id)|\(photoAt.timeIntervalSinceReferenceDate)|\(photo.count)") {
                 image.resizable().scaledToFill()
             } else {

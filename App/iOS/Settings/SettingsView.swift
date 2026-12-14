@@ -135,8 +135,11 @@ struct SettingsView: View {
                          value: draft.episodeAlerts ? "\(app.episodeAlerts.followed.count) shows" : "Off") { notificationsPage }
                     // The profile's own (each profile connects its watchlist), so here rather than among the shared
                     // services: a profile without one finds where to connect it.
-                    link("IMDb", "bookmark.fill", .yellow, value: imdbSummary) { Form { imdbSection } }
-                        .accessibilityIdentifier("settings-imdb")
+                    // (Guest has no IMDb link.)
+                    if !app.isGuest {
+                        link("IMDb", "bookmark.fill", .yellow, value: imdbSummary) { Form { imdbSection } }
+                            .accessibilityIdentifier("settings-imdb")
+                    }
                 }
                 // Search sources live in put.io; Smart Get only when there's something to get with.
                 if app.putio != nil {

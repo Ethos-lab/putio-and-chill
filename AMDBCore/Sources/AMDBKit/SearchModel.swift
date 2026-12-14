@@ -22,9 +22,13 @@ public final class SearchModel {
     @ObservationIgnored private let catalog: any CatalogService
     @ObservationIgnored private var pagedQuery = ""
     @ObservationIgnored private var nextPage = 2
+    /// Whether searches are kept in Recent Searches (not for the built-in Guest).
+    @ObservationIgnored private let remembersSearches: @MainActor () -> Bool
 
-    public init(catalog: any CatalogService, store: LocalStore, debounce: Duration = .milliseconds(250)) {
+    public init(catalog: any CatalogService, store: LocalStore, debounce: Duration = .milliseconds(250),
+                remembersSearches: @escaping @MainActor () -> Bool = { true }) {
         self.store = store
+        self.remembersSearches = remembersSearches
         self.catalog = catalog
         engine = LiveSearchEngine(debounce: debounce) { query in try await catalog.searchMulti(query) }
     }
@@ -64,6 +68,7 @@ public final class SearchModel {
     public func loadRecent() async { recent = await store.snapshot.recentSearches }
 
     public func commit() async {
+        guard remembersSearches() else { return }
         await store.addRecentSearch(trimmed)
         await loadRecent()
     }

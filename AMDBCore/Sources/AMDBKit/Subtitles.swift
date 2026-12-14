@@ -246,12 +246,15 @@ public final class SubtitleFinder {
     @ObservationIgnored private let session: @MainActor () async -> OpenSubtitlesLogin?
     @ObservationIgnored private let hasher: (@Sendable () async -> String?)?
     @ObservationIgnored private let signedIn: Bool
+    /// The pick is kept per file (not for the built-in Guest: it holds for this play only).
+    @ObservationIgnored private let remembersChoices: Bool
     @ObservationIgnored private var movieHash: String??
 
     public init(context: SubtitleContext, service: (any SubtitleService)?, putio: PutioSubtitleSource? = nil, store: LocalStore,
                 cache: SubtitleFileCache, language: String, preferredLanguages: [String] = [], signedIn: Bool = false,
                 session: @escaping @MainActor () async -> OpenSubtitlesLogin? = { nil },
-                hasher: (@Sendable () async -> String?)? = nil, sourceName: String = "put.io") {
+                hasher: (@Sendable () async -> String?)? = nil, sourceName: String = "put.io", remembersChoices: Bool = true) {
+        self.remembersChoices = remembersChoices
         self.context = context
         self.sourceName = sourceName
         self.service = service
@@ -461,6 +464,7 @@ public final class SubtitleFinder {
     }
 
     private func save(_ choice: SubtitleChoice) async {
+        guard remembersChoices else { return }
         let fileID = context.fileID
         await store.update { $0.subtitleChoices[fileID] = choice }
     }

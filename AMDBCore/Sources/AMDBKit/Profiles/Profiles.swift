@@ -7,11 +7,31 @@ import Observation
 @Observable @MainActor
 public final class Profiles {
     public static let maxNameLength = 20
+    /// The most profiles an account has (the built-in Guest not counted): Add Profile is hidden at this many.
+    nonisolated public static let maxProfiles = 100
+    /// Manage Profiles at `maxProfiles`.
+    nonisolated public static let fullMessage = "100 profiles is the most."
+    /// What Guest's editor says (it has nothing to change).
+    nonisolated public static let guestNote = "Guest doesn't keep history. Anyone can watch here without changing your profiles."
 
-    /// Main first, then by creation.
+    /// Main first, then by creation. The account's own profiles, the ones in put.io: never the built-in Guest.
     public private(set) var all: [Profile] = []
     public private(set) var activeID: String?
-    public var active: Profile? { activeID.flatMap { id in all.first { $0.id == id } } }
+    public var active: Profile? { activeID.flatMap { profile(id: $0) } }
+    /// The built-in Guest (`Profile.guest`): every account has it, no file in put.io, nothing to save.
+    public let guest = Profile.guest()
+
+    /// Who's watching?'s profiles: the account's, then Guest, always last. None while put.io isn't connected.
+    public var listed: [Profile] { isEnabled ? all + [guest] : [] }
+
+    /// One of `listed` (Guest too, while put.io is connected).
+    public func profile(id: String) -> Profile? {
+        if id == Profile.guestID { return isEnabled ? guest : nil }
+        return all.first { $0.id == id }
+    }
+
+    /// Another profile can be added (`maxProfiles`, Guest not counted).
+    public var canAdd: Bool { all.count < Self.maxProfiles }
     /// put.io is connected (profiles are stored there).
     public private(set) var isEnabled = false
     /// Photos by profile id (JPEG), from put.io or the local cache.
@@ -245,8 +265,17 @@ public final class Profiles {
                     && !(remoteByID[profile.id].map(profile.sameContent(as:)) ?? false)
             }
         }
+        // A profile called "Guest" from before the built-in one (not the main or a Kids profile): replaced by it, its
+        // file deleted in put.io (put.io keeps it in Trash). Marked deleted here, so a copy that comes back is too.
+        for profile in merged where profile.isOldGuest && !demoted.contains(profile.id) {
+            deletedIDs[profile.id] = deletedIDs[profile.id] ?? now
+            if remoteIDs.contains(profile.id) { deleteAgain.append(profile.id) }
+            forget(profile.id)
+        }
+        merged.removeAll { $0.isOldGuest && !demoted.contains($0.id) }
+        unsent.removeAll { profile in !merged.contains { $0.id == profile.id } }
         all = Self.sorted(merged)
-        if let activeID, !all.contains(where: { $0.id == activeID }) { self.activeID = nil }
+        if let activeID, activeID != Profile.guestID, !all.contains(where: { $0.id == activeID }) { self.activeID = nil }
         // An owed photo change is sent only while this device's picture still wins the merge; a newer one set on
         // another device meanwhile wins instead, and `fetchPhotos` brings it here.
         photoUnsent.subtract(remotePictureWon)
@@ -268,8 +297,9 @@ public final class Profiles {
         return true
     }
 
-    /// Replaces the local copy of `profile` (the app captured its current state into it).
+    /// Replaces the local copy of `profile` (the app captured its current state into it). Never the built-in Guest.
     public func keep(_ profile: Profile) {
+        guard !profile.isGuest else { return }
         if let index = all.firstIndex(where: { $0.id == profile.id }) { all[index] = profile } else { all = Self.sorted(all + [profile]) }
         saveLocal()
     }
@@ -278,7 +308,8 @@ public final class Profiles {
     /// reached put.io (false: kept here, sent by a later save or refresh).
     @discardableResult
     public func save(_ profile: Profile, now: Date = Date()) async -> Bool {
-        guard let store, deletedIDs[profile.id] == nil else { return false }
+        // The built-in Guest has no file.
+        guard let store, !profile.isGuest, deletedIDs[profile.id] == nil else { return false }
         let account = generation
         let local = all.first { $0.id == profile.id }
         var saving = local.map { Profile.merged($0, profile, now: now) } ?? profile
@@ -331,12 +362,13 @@ public final class Profiles {
     }
 
     /// Makes `id` this device's profile; remembered per put.io account so another account doesn't inherit it.
-    /// `remember: false`: in use without being picked (Who's watching? still asks at the next launch).
+    /// `remember: false`: in use without being picked (Who's watching? still asks at the next launch). Guest is never
+    /// remembered: picked, the next launch asks Who's watching? again.
     public func setActive(_ id: String?, remember: Bool = true) {
-        guard id == nil || all.contains(where: { $0.id == id }) else { return }
+        guard id == nil || profile(id: id!) != nil else { return }
         activeID = id
         guard remember, let key = activeKey else { return }
-        if let id { defaults.set(id, forKey: key) } else { defaults.removeObject(forKey: key) }
+        if let id, id != Profile.guestID { defaults.set(id, forKey: key) } else { defaults.removeObject(forKey: key) }
     }
 
     /// The profile last active on this device for this account, if it still exists.
@@ -346,11 +378,15 @@ public final class Profiles {
     }
 
     /// A name problem ("Give the profile a name.", "Names can be up to 20 characters.", "There's already a profile
-    /// called X.") or nil.
+    /// called X.") or nil. "Guest" is the built-in Guest's (a profile that already has it, the main one named after a
+    /// put.io username, keeps it).
     public func nameProblem(_ name: String, excluding id: String?) -> String? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty { return "Give the profile a name." }
         if name.count > Self.maxNameLength { return "Names can be up to \(Self.maxNameLength) characters." }
+        if Profile.isGuestName(name), !(id.flatMap { id in all.first { $0.id == id } }.map { Profile.isGuestName($0.name) } ?? false) {
+            return "There's already a profile called \(Profile.guestName)."
+        }
         if let other = all.first(where: {
             $0.id != id && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(name) == .orderedSame
         }) {
@@ -359,13 +395,18 @@ public final class Profiles {
         return nil
     }
 
-    /// Keeps and saves a new profile. There is no limit on how many.
-    public func add(_ profile: Profile) async {
+    /// Keeps and saves a new profile, up to `maxProfiles` (Guest not counted). False when it wasn't added (that many
+    /// already, or the built-in Guest).
+    @discardableResult
+    public func add(_ profile: Profile) async -> Bool {
+        guard !profile.isGuest, canAdd || all.contains(where: { $0.id == profile.id }) else { return false }
         keep(profile)
         await save(profile)
+        return true
     }
 
-    /// Removes a profile from put.io, then here (its copy and photo). The main profile can't be deleted.
+    /// Removes a profile from put.io, then here (its copy and photo). The main profile can't be deleted, nor Guest
+    /// (it isn't one of `all`).
     public func delete(_ id: String, now: Date = Date()) async {
         guard let store, let profile = all.first(where: { $0.id == id }), !profile.isMain, !deleting.contains(id) else { return }
         let generation = generation
@@ -513,6 +554,9 @@ public final class Profiles {
         savedAt = Self.dates(object["savedAt"])
         missingOnce = Set(object["missingOnce"] as? [String] ?? [])
         deletedIDs = Self.dates(object["deletedIDs"])
+        // An old "Guest" kept here (`Profile.isOldGuest`): the built-in one replaces it; the next refresh deletes its file.
+        for profile in all where profile.isOldGuest { deletedIDs[profile.id] = deletedIDs[profile.id] ?? Date() }
+        all.removeAll(where: \.isOldGuest)
         photoUnsent = Set(object["photoUnsent"] as? [String] ?? [])
         for (id, date) in Self.dates(object["photoAt"]) {
             guard let url = photoURL(id), let jpeg = try? Data(contentsOf: url) else { continue }

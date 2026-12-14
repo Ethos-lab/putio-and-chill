@@ -157,7 +157,7 @@ final class TVPlaybackCoordinator {
             // Continue Watching as soon as it's been watched a little.
             session = PlaybackSession(fileID: request.entry.id, resumeFrom: request.resumeFrom, putio: putio,
                                       library: app.library, store: app.store, entry: request.entry, watchLog: app.watchLog,
-                                      sharesWatchState: app.library.followsSharedWatchState)
+                                      sharesWatchState: app.library.followsSharedWatchState, recordsNothing: app.isGuest)
             // Subtitles stay out of the stream: ours draws them, so style and timing apply to all of them.
             player = AVPlayer(url: putio.hlsURL(fileID: request.entry.id, subtitles: false))
             plan = BuiltInPlayer.plan(fileID: request.entry.id, app: app)
@@ -166,7 +166,7 @@ final class TVPlaybackCoordinator {
             // Another source: its stream is asked for when playback starts (see startFromSource).
             session = PlaybackSession(fileID: request.entry.id, resumeFrom: request.resumeFrom, source: source,
                                       entry: request.entry, library: app.library, store: app.store, watchLog: app.watchLog,
-                                      sharesWatchState: app.library.followsSharedWatchState)
+                                      sharesWatchState: app.library.followsSharedWatchState, recordsNothing: app.isGuest)
             player = AVPlayer()
             plan = nil
             self.source = source

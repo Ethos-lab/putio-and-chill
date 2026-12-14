@@ -387,3 +387,30 @@ struct TVProfileEditor: View {
         dismiss()
     }
 }
+
+/// Guest in Manage Profiles on Apple TV: nothing to edit (it can't be renamed, changed or deleted), only what it is.
+struct TVGuestProfileView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 44) {
+            AvatarView(profile: app.profiles.guest, photo: nil, size: 220)
+            Text(Profile.guestName)
+                .font(.system(size: 56, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+            Text(Profiles.guestNote)
+                .font(.system(size: 32))
+                .foregroundStyle(.white.opacity(0.8))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 1100)
+                .accessibilityIdentifier("guest-note")
+            Button("Done") { dismiss() }
+                .tvPill()
+                .accessibilityIdentifier("guest-done")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.ignoresSafeArea())
+        .onExitCommand { dismiss() }
+    }
+}

@@ -418,6 +418,8 @@ struct TVMyListCircle: View {
         Button { Task { await app.myList.toggle(item) } } label: { Image(systemName: saved ? "checkmark" : "plus") }
             .tvCircle()
             .accessibilityLabel(saved ? "Remove from My List" : "Add to My List")
+            // Guest keeps no list.
+            .hiddenForGuest()
     }
 }
 

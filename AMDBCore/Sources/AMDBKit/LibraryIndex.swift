@@ -229,6 +229,9 @@ public final class LibraryIndex {
     /// The main profile: put.io's start-from and other servers' played state are read and positions are sent back.
     /// Another profile: only its own positions (put.io, Plex and Jellyfin keep one watch state per account).
     public private(set) var followsSharedWatchState = true
+    /// The watch state is the built-in Guest's: kept in memory for the session only, never saved with the library
+    /// (`persist` writes none), so Resume works until the app closes or another profile is applied.
+    public private(set) var keepsWatchStateInMemory = false
     /// The saved positions belong to a profile the app reset away from: `loadCached` doesn't read them back until
     /// `saveWatchState` replaced them. `watchStateResets` catches a read that began before the reset.
     var ignoresCachedWatchState = false
@@ -794,7 +797,8 @@ public final class LibraryIndex {
     /// state is neither read nor sent meanwhile (it may become another profile's). The positions stay as they are,
     /// those put.io wasn't sent yet still flagged, for whichever profile takes them.
     func holdSharedWatchState(_ held: Bool) {
-        followsSharedWatchState = !held
+        // Guest's never does.
+        followsSharedWatchState = !held && !keepsWatchStateInMemory
     }
 
     /// The saved positions are another profile's (a reset away from it): not read back from here on.
@@ -803,10 +807,13 @@ public final class LibraryIndex {
         watchStateResets += 1
     }
 
-    /// Writes the watch state into the saved library now, also when the library itself wasn't read yet.
+    /// Writes the watch state into the saved library now, also when the library itself wasn't read yet. (Guest's:
+    /// none.)
     func saveWatchState() async {
         if lastUpdated != nil {
             await persist()
+        } else if keepsWatchStateInMemory {
+            await cache.replaceWatchState(positions: [:], hiddenCards: [:], titleMarks: [:])
         } else {
             await cache.replaceWatchState(positions: positions, hiddenCards: hiddenCards, titleMarks: titleMarks)
         }
@@ -814,15 +821,16 @@ public final class LibraryIndex {
     }
 
     /// Replaces the watch state with a profile's (switching profile). Session-only state (cards touched this
-    /// session, files played outside the library) starts over.
-    public func adoptWatchState(_ state: ProfileWatchState, followsShared: Bool) {
+    /// session, files played outside the library) starts over. `inMemoryOnly`: the built-in Guest's, never saved.
+    public func adoptWatchState(_ state: ProfileWatchState, followsShared: Bool, inMemoryOnly: Bool = false) {
         positions = state.positions
         hiddenCards = state.hiddenCards
         titleMarks = state.titles
         touchedOrder = [:]
         touchCount = 0
         playedOutside = [:]
-        followsSharedWatchState = followsShared
+        followsSharedWatchState = followsShared && !inMemoryOnly
+        keepsWatchStateInMemory = inMemoryOnly
         // A profile's file from before marks: its watched files mark their titles.
         recordTitleMarks()
         Task { await persist() }
@@ -954,6 +962,11 @@ public final class LibraryIndex {
 
     func persist() async {
         guard let lastUpdated else { return }
+        // Guest's watch state stays in memory: the saved library has none while Guest is in use.
+        let memoryOnly = keepsWatchStateInMemory
+        let positions = memoryOnly ? [:] : positions
+        let hiddenCards = memoryOnly ? [:] : hiddenCards
+        let titleMarks = memoryOnly ? [:] : titleMarks
         await cache.save(LibrarySnapshot(entries: entries, updatedAt: lastUpdated, folders: Array(folderTree.folders.values),
                                          durations: durations, scope: entriesScope, positions: positions,
                                          hiddenCards: hiddenCards.isEmpty ? nil : hiddenCards,

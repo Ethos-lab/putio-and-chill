@@ -494,3 +494,39 @@ enum ProfilePhoto {
         }
     }
 }
+
+/// Manage Profiles' Guest: built in, so nothing can be changed (name, picture, PIN, Kids rules, IMDb link, deleting);
+/// it only says what Guest is.
+struct GuestProfileSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 20) {
+                AvatarView(profile: app.profiles.guest, size: 120)
+                    .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
+                Text(Profile.guestName)
+                    .font(.title2.weight(.bold))
+                Text(Profiles.guestNote)
+                    .font(.body)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("guest-note")
+            }
+            .frame(maxWidth: 420)
+            .padding(.horizontal, 28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ambientBackground()
+            .navigationTitle(Profile.guestName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("guest-done")
+                }
+            }
+        }
+    }
+}

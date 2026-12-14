@@ -24,12 +24,16 @@ public struct OfflineSubtitleSaver {
     let cache: SubtitleFileCache
     let store: LocalStore
     let gate: OpenSubtitlesGate
+    /// Whether the download's subtitle is switched on as the profile's pick for the file (not for the built-in Guest,
+    /// which keeps no picks); asked when it's done.
+    let remembersChoices: @MainActor () -> Bool
 
     public init(putio: PutioSubtitleSource?, service: (any SubtitleService)?,
                 session: @escaping @MainActor () async -> OpenSubtitlesLogin? = { nil },
-                hasher: (@Sendable () async -> String?)? = nil, cache: SubtitleFileCache, store: LocalStore, gate: OpenSubtitlesGate) {
+                hasher: (@Sendable () async -> String?)? = nil, cache: SubtitleFileCache, store: LocalStore, gate: OpenSubtitlesGate,
+                remembersChoices: @escaping @MainActor () -> Bool = { true }) {
         self.putio = putio; self.service = service; self.session = session; self.hasher = hasher
-        self.cache = cache; self.store = store; self.gate = gate
+        self.cache = cache; self.store = store; self.gate = gate; self.remembersChoices = remembersChoices
     }
 
     /// The profile's languages with a subtitle saved for the file (put.io's or OpenSubtitles').
@@ -136,7 +140,7 @@ public struct OfflineSubtitleSaver {
     /// A downloaded video comes with its subtitle switched on: the first of the profile's languages that is saved.
     /// A pick the user already made for this file (including Off) stays.
     private func turnOnDefault(fileID: Int64, wanted: [String]) async {
-        guard await store.snapshot.subtitleChoices[fileID] == nil else { return }
+        guard remembersChoices(), await store.snapshot.subtitleChoices[fileID] == nil else { return }
         let saved = Self.savedTracks(fileID: fileID, cache: cache)
         guard let pick = SubtitleFinder.bestTrack(saved, for: wanted) else { return }
         let choice = SubtitleFinder.choice(for: pick)

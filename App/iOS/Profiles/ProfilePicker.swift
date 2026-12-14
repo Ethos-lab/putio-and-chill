@@ -39,8 +39,15 @@ struct ProfilePicker: View {
         .overlay(alignment: .topTrailing) {
             if let close { closeButton(close) }
         }
-        // A new profile that took this device's history is the one watching: picked as it's saved.
-        .sheet(item: $editing) { ProfileEditor(profile: $0.profile, tookHistory: { pick($0) }) }
+        // A new profile that took this device's history is the one watching: picked as it's saved. Guest has nothing
+        // to edit: its sheet only says what it is.
+        .sheet(item: $editing) { editing in
+            if editing.profile?.isGuest == true {
+                GuestProfileSheet()
+            } else {
+                ProfileEditor(profile: editing.profile, tookHistory: { pick($0) })
+            }
+        }
         .sheet(item: $askingPin, onDismiss: {
             // Once the PIN sheet has gone: what it was asked for may present the editor.
             guard unlockedHere, let action = afterPin else { return }
@@ -53,7 +60,7 @@ struct ProfilePicker: View {
             }
         }
         .animation(.snappy, value: managing)
-        .animation(.snappy, value: app.profiles.all.map(\.id))
+        .animation(.snappy, value: app.profiles.listed.map(\.id))
         .task {
             // `-demoScreen profile-add`: Add Profile (with `-demoUnclaimedHistory`, its history switch).
             if DemoMode.screen == "profile-add" { editing = .new }
@@ -70,11 +77,19 @@ struct ProfilePicker: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
                 .accessibilityAddTraits(.isHeader)
+            // Every profile (up to 100), then Guest, then Add Profile while there's room; the page scrolls.
             LazyVGrid(columns: columns(width: width), spacing: compact ? 26 : 36) {
-                ForEach(app.profiles.all) { tile($0) }
-                addTile
+                ForEach(app.profiles.listed) { tile($0) }
+                if app.profiles.canAdd { addTile }
             }
             .frame(maxWidth: 760)
+            if managing, !app.profiles.canAdd {
+                Text(Profiles.fullMessage)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("profiles-full")
+            }
             Button(managing ? "Done" : "Manage Profiles") { guarded(.manage) }
                 .buttonStyle(.glassPill)
                 .disabled(switchingTo != nil)
@@ -90,7 +105,7 @@ struct ProfilePicker: View {
         if compact { return Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: 2) }
         let tile = avatarSize + 30, spacing: CGFloat = 28
         let fits = Int((min(width, 760 + 80) - 80 + spacing) / (tile + spacing))
-        let count = app.profiles.all.count + 1
+        let count = app.profiles.listed.count + (app.profiles.canAdd ? 1 : 0)
         return Array(repeating: GridItem(.fixed(tile), spacing: spacing, alignment: .top), count: max(1, min(count, 4, max(2, fits))))
     }
 
@@ -112,7 +127,7 @@ struct ProfilePicker: View {
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
-                        if managing { editBadge }
+                        if managing { editBadge(profile) }
                     }
                     .padding(5)
                     .overlay { if current, !managing { Circle().strokeBorder(.white, lineWidth: 3) } }
@@ -130,14 +145,14 @@ struct ProfilePicker: View {
         .buttonStyle(.lift)
         .disabled(switchingTo != nil)
         .opacity(switchingTo != nil && switchingTo != profile.id ? 0.45 : 1)
-        .accessibilityLabel(managing ? "Edit \(profile.name)" : profile.name)
+        .accessibilityLabel(managing ? (profile.isGuest ? "About Guest" : "Edit \(profile.name)") : profile.name)
         .accessibilityAddTraits(current ? .isSelected : [])
         .accessibilityIdentifier("profile-\(profile.name)")
     }
 
-    /// Manage Profiles: a pencil on each avatar.
-    private var editBadge: some View {
-        Image(systemName: "pencil")
+    /// Manage Profiles: a pencil on each avatar; Guest, which can't be changed, an "i" (its page says what it is).
+    private func editBadge(_ profile: Profile) -> some View {
+        Image(systemName: profile.isGuest ? "info" : "pencil")
             .font(.system(size: avatarSize * 0.15, weight: .bold))
             .foregroundStyle(.black)
             .frame(width: avatarSize * 0.3, height: avatarSize * 0.3)
