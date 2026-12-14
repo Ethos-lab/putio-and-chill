@@ -128,8 +128,11 @@ struct SettingsView: View {
                         }
                     }
                 }
-                Section {
-                    link("Media Servers", "externaldrive.connected.to.line.below.fill", .indigo, value: mediaSourcesSummary) { MediaServersView() }
+                // The account's, not a profile's: not for Guest, a visitor (Kids sees Settings only behind the PIN).
+                if !app.isGuest {
+                    Section {
+                        link("Media Servers", "externaldrive.connected.to.line.below.fill", .indigo, value: mediaSourcesSummary) { MediaServersView() }
+                    }
                 }
                 Section { accountCard }
                     .listRowBackground(Color.clear)
@@ -154,12 +157,18 @@ struct SettingsView: View {
                         if app.canGet {
                             link("Smart Get", "bolt.fill", .yellow, value: draft.oneTapGet ? smartGetSummary : "Off") { smartGetPage }
                         }
-                        link("Sources", "antenna.radiowaves.left.and.right", .purple, value: sourcesSummary) { sourcesPage }
+                        // Written to put.io: not for Guest.
+                        if !app.isGuest {
+                            link("Sources", "antenna.radiowaves.left.and.right", .purple, value: sourcesSummary) { sourcesPage }
+                        }
                     }
                 }
                 Section {
                     link("Library", "square.stack.fill", .teal, value: draft.libraryAutoUpdate ? "Updates automatically" : "Manual") { libraryPage }
-                    link("put.io Folders", "folder.fill", .cyan, value: draft.moviesFolder == nil && draft.tvFolder == nil ? "Default" : "Custom") { foldersPage }
+                    // Where the account's downloads go (and Organize library, which moves files in put.io): not for Guest.
+                    if !app.isGuest {
+                        link("put.io Folders", "folder.fill", .cyan, value: draft.moviesFolder == nil && draft.tvFolder == nil ? "Default" : "Custom") { foldersPage }
+                    }
                     link("Storage & Downloads", "externaldrive.fill", .gray, value: nil) { storagePage }
                 }
                 Section {
@@ -253,7 +262,8 @@ struct SettingsView: View {
                     Text("put.io account").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if app.putio != nil {
+                // Signing the device out of put.io is the account's: not for Guest.
+                if app.putio != nil, !app.isGuest {
                     Button(role: .destructive) { confirmSignOut = true } label: {
                         Text("Sign Out").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.poor)
                             .padding(.horizontal, 16).frame(height: 40)

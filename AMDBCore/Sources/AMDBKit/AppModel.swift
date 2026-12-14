@@ -909,10 +909,11 @@ public final class AppModel {
                               hasher: hasher, remembersChoices: !isGuest)
     }
 
-    /// The subtitles a download starts with: the active profile's languages (none: Off) and what finds the file.
+    /// The subtitles a download starts with: the active profile's languages (none: Off), which profile that is, and
+    /// what finds the file.
     public func offlineSubtitleState(fileName: String?, fileSize: Int64?) -> OfflineSubtitleState {
         OfflineSubtitleState(languages: OfflineSubtitleState.languages(profile: settings.subtitleLanguages),
-                             fileName: fileName, fileSize: fileSize)
+                             fileName: fileName, fileSize: fileSize, profileID: appliedProfileID)
     }
 
     private static let quotaDayKey = "openSubtitlesQuotaReachedAt"
@@ -947,10 +948,17 @@ public final class AppModel {
             PutioSubtitleSource(list: { try await putio.subtitles(fileID: fileID) },
                                 text: { try await putio.subtitleText(fileID: fileID, key: $0) })
         }
+        // Without a key (settings.json may not have brought it yet) OpenSubtitles can't be asked: the day isn't spent.
+        let canAsk = subtitleService != nil
+        // The subtitle is switched on for the profile that started the download, if it's still the app's (not Guest).
+        let starter = state.profileID
         let saver = OfflineSubtitleSaver(putio: source, service: subtitleService,
                                          session: { [weak self] in await self?.openSubtitlesSession() }, hasher: hasher,
                                          cache: subtitleCache, store: store, gate: openSubtitlesGate,
-                                         remembersChoices: { [weak self] in !(self?.isGuest ?? false) })
+                                         remembersChoices: { [weak self] in
+                                             guard let self, starter != Profile.guestID, !self.isGuest else { return false }
+                                             return self.appliedProfileID == starter
+                                         })
         let context = SubtitleContext(fileID: fileID, fileName: state.fileName ?? record.title, title: record.title,
                                       tmdbID: record.tmdbID, kind: record.kind, season: record.season, episode: record.episode)
         let defaults = userDefaults
@@ -972,7 +980,11 @@ public final class AppModel {
             for language in outcome.answered where outcome.missing.contains(where: { OfflineSubtitlePlan.key($0) == language }) {
                 $0.subtitles?.tries[language, default: 0] += 1
             }
-            if outcome.missing.isEmpty { $0.subtitles?.triedAt = nil }
+            if outcome.missing.isEmpty {
+                $0.subtitles?.triedAt = nil
+            } else if !canAsk {
+                $0.subtitles?.triedAt = state.triedAt
+            }
         }
     }
 

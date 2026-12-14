@@ -41,8 +41,11 @@ struct TVSettingsView: View {
                             .accessibilityIdentifier("settings-change-pin")
                     }
                 }
-                Section {
-                    link("Media Servers", "externaldrive.connected.to.line.below.fill", .purple, value: mediaSourcesSummary) { TVMediaServersView() }
+                // The account's, not a profile's: not for Guest, a visitor (Kids sees Settings only behind the PIN).
+                if !app.isGuest {
+                    Section {
+                        link("Media Servers", "externaldrive.connected.to.line.below.fill", .purple, value: mediaSourcesSummary) { TVMediaServersView() }
+                    }
                 }
                 Section {
                     link("Playback", "play.rectangle.fill", .blue, value: draft.autoPlayNextEpisode ? "Auto-play on" : "Auto-play off") { playbackPage }
@@ -54,12 +57,18 @@ struct TVSettingsView: View {
                         if app.canGet {
                             link("Smart Get", "bolt.fill", .yellow, value: draft.oneTapGet ? smartGetSummary : "Off") { smartGetPage }
                         }
-                        link("Sources", "antenna.radiowaves.left.and.right", .purple, value: sourcesSummary) { sourcesPage }
+                        // Written to put.io: not for Guest.
+                        if !app.isGuest {
+                            link("Sources", "antenna.radiowaves.left.and.right", .purple, value: sourcesSummary) { sourcesPage }
+                        }
                     }
                 }
                 Section {
                     link("Library", "square.stack.fill", .teal, value: draft.libraryAutoUpdate ? "Updates automatically" : "Manual") { libraryPage }
-                    link("put.io Folders", "folder.fill", .cyan, value: draft.moviesFolder == nil && draft.tvFolder == nil ? "Default" : "Custom") { foldersPage }
+                    // Where the account's downloads go (and Organize Library, which moves files in put.io): not for Guest.
+                    if !app.isGuest {
+                        link("put.io Folders", "folder.fill", .cyan, value: draft.moviesFolder == nil && draft.tvFolder == nil ? "Default" : "Custom") { foldersPage }
+                    }
                 }
                 Section {
                     link("Connected Services", "link", .green, value: servicesSummary) { servicesPage }
@@ -164,8 +173,11 @@ struct TVSettingsView: View {
                         .font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText)
                 }
             }
-            Button { confirmSignOut = true } label: { Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right") }
-                .tvPill()
+            // Signing the TV out of put.io is the account's: not for Guest.
+            if !app.isGuest {
+                Button { confirmSignOut = true } label: { Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right") }
+                    .tvPill()
+            }
         }
         .padding(40)
         .background(RoundedRectangle(cornerRadius: 36, style: .continuous).fill(.white.opacity(0.06)))

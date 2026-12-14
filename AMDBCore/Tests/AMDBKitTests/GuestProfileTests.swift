@@ -410,6 +410,37 @@ struct AppGuestTests {
         #expect(!app.needsPicker)
     }
 
+    /// Add Profile and Manage Profiles wait for the profile list (put.io's, or this device's copies): a profile added
+    /// before a fresh account's were read would stop the main profile being made.
+    @Test func addingAndManagingWaitForTheProfileList() async throws {
+        let putio = FakePutio()
+        putio.failsListing = true
+        let app = makeApp(putio)
+        #expect(!app.canManageProfiles)
+        await app.startProfiles(now: Self.now)
+        #expect(app.profileLoading == .failed)
+        await app.continueAsGuest()
+        #expect(app.isGuest)
+        #expect(!app.canManageProfiles)
+        // put.io answers: the main profile is made, and profiles can be added.
+        putio.failsListing = false
+        await app.retryProfiles()
+        #expect(app.profiles.all.contains { $0.isMain })
+        #expect(app.canManageProfiles)
+    }
+
+    @Test func thisDevicesCopiesAreEnoughToManageProfiles() async throws {
+        let directory = ProfilesTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let putio = FakePutio()
+        let defaults = testDefaults()
+        let first = makeApp(putio, defaults: defaults, directory: directory)
+        await first.startProfiles(now: Self.now)
+        putio.failsListing = true
+        let again = makeApp(putio, defaults: defaults, directory: directory)
+        #expect(again.canManageProfiles, "this device's copies have the main profile")
+    }
+
     /// Who's watching? always asks once the profiles are read: Guest is a second choice.
     @Test func withOneProfileGuestIsASecondChoice() async throws {
         let app = makeApp()

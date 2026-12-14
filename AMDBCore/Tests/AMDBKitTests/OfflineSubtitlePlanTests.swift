@@ -363,7 +363,93 @@ private final class FakeOpenSubtitles: SubtitleService, @unchecked Sendable {
         await finish(app, languages: ["de"])
         await app.saveOfflineSubtitles(fileID: 7, now: Self.day)
         #expect(app.downloads.record(fileID: 7)?.subtitles?.tries.isEmpty == true)
-        #expect(app.downloads.record(fileID: 7)?.subtitles?.triedAt == Self.day)
+        // Nor is the day: OpenSubtitles couldn't be asked.
+        #expect(app.downloads.record(fileID: 7)?.subtitles?.triedAt == nil)
+    }
+
+    /// The launch retry can run before settings.json brought the OpenSubtitles key: that run doesn't spend the day,
+    /// so once the key is here the same day's retry asks.
+    @Test func aRunBeforeTheKeyArrivedDoesntSpendTheDay() async {
+        let service = FakeOpenSubtitles()
+        let tokens = InMemoryTokenStore([.putio: "p", .tmdb: "t"])
+        let factory = ServiceFactory(makePutio: { _ in FakePutio() }, makeCatalog: { _ in FakeCatalog() }, makeProvider: { _ in nil },
+                                     makeSubtitles: { _ in service })
+        let app = AppModel(tokens: tokens, defaults: testDefaults(), store: LocalStore(fileURL: nil), factory: factory,
+                           subtitleCache: SubtitleFileCache(directory: nil))
+        await finish(app, languages: ["de"])
+        await app.retryOfflineSubtitles(now: Self.day)
+        #expect(service.searches.isEmpty)
+        #expect(app.downloads.record(fileID: 7)?.subtitles?.triedAt == nil)
+        // settings.json brings the key.
+        tokens.write("k", for: .opensubtitles)
+        app.rebuildSubtitles()
+        await app.retryOfflineSubtitles(now: Self.day.addingTimeInterval(60))
+        #expect(service.downloads == [11])
+    }
+
+    /// An OpenSubtitles subtitle saved with a download is kept on this device only: it isn't made the profile's pick
+    /// for the file (which every device shares), but the offline player still turns it on.
+    @Test func anOpenSubtitlesSubtitleIsntThePicksButStillPlaysOffline() async throws {
+        let cache = SubtitleFileCache(directory: nil)
+        let store = LocalStore(fileURL: nil)
+        let app = makeApp(FakePutio(), FakeOpenSubtitles(), store: store, cache: cache)
+        await finish(app, languages: ["de"])
+        await app.saveOfflineSubtitles(fileID: 7, now: Self.day)
+        #expect(cache.readPutio(fileID: 7, key: "ost-11") != nil)
+        #expect(await store.snapshot.subtitleChoices[7] == nil)
+        let offline = SubtitleFinder(context: SubtitleContext(fileID: 7, fileName: "Heat.mkv", title: "Heat", tmdbID: 949, kind: .movie,
+                                                              season: nil, episode: nil),
+                                     service: nil, putio: PutioSubtitleSource(list: { throw URLError(.notConnectedToInternet) },
+                                                                              text: { _ in throw URLError(.notConnectedToInternet) }),
+                                     store: store, cache: cache, language: "en", preferredLanguages: ["de"])
+        await offline.restore()
+        #expect(offline.choice?.putioKey == "ost-11")
+        #expect(offline.text(at: 2) != nil)
+    }
+
+    /// The download's subtitle is switched on for the profile that started it: not for another profile active when it
+    /// finishes, and not at all when Guest started it.
+    @Test func theDefaultGoesToTheProfileThatStartedTheDownload() async {
+        let putio = FakePutio()
+        putio.subtitleTracks = Self.tracks
+        let store = LocalStore(fileURL: nil)
+        let app = makeApp(putio, FakeOpenSubtitles(), store: store)
+        app.appliedProfileID = "sara"
+        var settings = app.settings
+        settings.subtitleLanguages = ["en"]
+        app.updateSettings(settings)
+        let state = app.offlineSubtitleState(fileName: "Heat.1995.mkv", fileSize: 1_000_000)
+        #expect(state.profileID == "sara")
+        // Another profile is the app's when it finishes.
+        await app.downloads.upsert(DownloadRecord(fileID: 7, title: "Heat", posterPath: nil, tmdbID: 949, kind: .movie, season: nil,
+                                                  episode: nil, state: .done(relativePath: "Library/Originals/7.mkv"), subtitles: state))
+        app.appliedProfileID = "omid"
+        await app.saveOfflineSubtitles(fileID: 7, now: Self.day)
+        #expect(await store.snapshot.subtitleChoices[7] == nil)
+        // The one that started it.
+        await app.downloads.upsert(DownloadRecord(fileID: 8, title: "Heat", posterPath: nil, tmdbID: 949, kind: .movie, season: nil,
+                                                  episode: nil, state: .done(relativePath: "Library/Originals/8.mkv"), subtitles: state))
+        app.appliedProfileID = "sara"
+        await app.saveOfflineSubtitles(fileID: 8, now: Self.day)
+        #expect(await store.snapshot.subtitleChoices[8]?.putioKey == "en1")
+        // Started by Guest: no pick for anyone.
+        var guest = state
+        guest.profileID = Profile.guestID
+        await app.downloads.upsert(DownloadRecord(fileID: 9, title: "Heat", posterPath: nil, tmdbID: 949, kind: .movie, season: nil,
+                                                  episode: nil, state: .done(relativePath: "Library/Originals/9.mkv"), subtitles: guest))
+        app.appliedProfileID = Profile.guestID
+        await app.saveOfflineSubtitles(fileID: 9, now: Self.day)
+        #expect(await store.snapshot.subtitleChoices[9] == nil)
+    }
+
+    @Test func theStartingProfileIsKeptOnTheRecord() throws {
+        var state = OfflineSubtitleState(languages: ["en"], fileName: "a.mkv", fileSize: 5)
+        state.profileID = "sara"
+        let decoded = try JSONDecoder().decode(OfflineSubtitleState.self, from: JSONEncoder().encode(state))
+        #expect(decoded.profileID == "sara")
+        // A record written before it was kept.
+        let older = try JSONDecoder().decode(OfflineSubtitleState.self, from: Data(#"{"languages":["en"]}"#.utf8))
+        #expect(older.profileID == nil)
     }
 
     @Test func anOfflineFailureMeansNoTryIsCounted() async {

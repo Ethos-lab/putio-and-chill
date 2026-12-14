@@ -51,9 +51,10 @@ struct TVProfilePicker: View {
         return profiles.activeID ?? profiles.rememberedID ?? profiles.all.first(where: \.isMain)?.id ?? profiles.listed.first?.id
     }
 
-    /// Every profile, then Guest, then Add Profile while there's room.
+    /// Every profile, then Guest, then Add Profile while there's room (once the profile list is here,
+    /// `canManageProfiles`).
     private var tiles: [TVPickerTile] {
-        app.profiles.listed.map(TVPickerTile.profile) + (app.profiles.canAdd ? [.add] : [])
+        app.profiles.listed.map(TVPickerTile.profile) + (app.profiles.canAdd && app.canManageProfiles ? [.add] : [])
     }
 
     private var rows: [TVPickerRow] {
@@ -107,15 +108,18 @@ struct TVProfilePicker: View {
                 .focusSection()
                 // As wide as the screen, so Down from any avatar (the outermost too) lands on it.
                 HStack {
-                    Button(managing ? "Done" : "Manage Profiles") {
-                        if managing { setManaging(false) } else { guarded(.manage) }
+                    // Once the profile list is here (`canManageProfiles`).
+                    if managing || app.canManageProfiles {
+                        Button(managing ? "Done" : "Manage Profiles") {
+                            if managing { setManaging(false) } else { guarded(.manage) }
+                        }
+                        .tvPill()
+                        // Not while a pick is under way (focus is on the avatar picked, so nothing drops it), nor at
+                        // launch before the avatars have had focus (see `gridTookFocus`).
+                        .disabled(switchingTo != nil || (asks && !gridTookFocus))
+                        .focused($focused, equals: Self.manageID)
+                        .accessibilityIdentifier(Self.manageID)
                     }
-                    .tvPill()
-                    // Not while a pick is under way (focus is on the avatar picked, so nothing drops it), nor at launch
-                    // before the avatars have had focus (see `gridTookFocus`).
-                    .disabled(switchingTo != nil || (asks && !gridTookFocus))
-                    .focused($focused, equals: Self.manageID)
-                    .accessibilityIdentifier(Self.manageID)
                 }
                 .frame(maxWidth: .infinity)
                 .focusSection()

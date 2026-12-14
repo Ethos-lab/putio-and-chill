@@ -5,7 +5,7 @@ Downloads (iPhone, iPad, Mac; not on Apple TV)
 • Clear messages instead of errors: "Waiting for a connection", "Not enough space on this device", "This file is no longer in put.io", or "Couldn't download. Tap to try again."
 • 3 downloads run at a time. The rest say "Waiting". You can Pause and Resume each one, or use Pause All and Resume All.
 • One copy per movie or episode. If you already have it, you see "Already on this device".
-• If a file is deleted in put.io or on the device, the app notices. It shows "Removed from this device" and a "Download Again" button.
+• If a downloaded file is deleted on the device, the app notices. It shows "Removed from this device" and a "Download Again" button. If a file is deleted in put.io before its download finishes, it shows "This file is no longer in put.io".
 • Subtitles in your languages are saved with each download.
 • On This Device in Library is now one card per movie or show.
 

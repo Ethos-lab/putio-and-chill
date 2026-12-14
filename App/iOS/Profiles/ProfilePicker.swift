@@ -77,10 +77,11 @@ struct ProfilePicker: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
                 .accessibilityAddTraits(.isHeader)
-            // Every profile (up to 100), then Guest, then Add Profile while there's room; the page scrolls.
+            // Every profile (up to 100), then Guest, then Add Profile while there's room; the page scrolls. Add and
+            // Manage Profiles wait for the profile list (`canManageProfiles`).
             LazyVGrid(columns: columns(width: width), spacing: compact ? 26 : 36) {
                 ForEach(app.profiles.listed) { tile($0) }
-                if app.profiles.canAdd { addTile }
+                if offersAdd { addTile }
             }
             .frame(maxWidth: 760)
             if managing, !app.profiles.canAdd {
@@ -90,10 +91,12 @@ struct ProfilePicker: View {
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("profiles-full")
             }
-            Button(managing ? "Done" : "Manage Profiles") { guarded(.manage) }
-                .buttonStyle(.glassPill)
-                .disabled(switchingTo != nil)
-                .accessibilityIdentifier("profiles-manage")
+            if managing || app.canManageProfiles {
+                Button(managing ? "Done" : "Manage Profiles") { guarded(.manage) }
+                    .buttonStyle(.glassPill)
+                    .disabled(switchingTo != nil)
+                    .accessibilityIdentifier("profiles-manage")
+            }
         }
         .padding(.horizontal, compact ? 20 : 40)
         .padding(.vertical, 40)
@@ -105,7 +108,7 @@ struct ProfilePicker: View {
         if compact { return Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: 2) }
         let tile = avatarSize + 30, spacing: CGFloat = 28
         let fits = Int((min(width, 760 + 80) - 80 + spacing) / (tile + spacing))
-        let count = app.profiles.listed.count + (app.profiles.canAdd ? 1 : 0)
+        let count = app.profiles.listed.count + (offersAdd ? 1 : 0)
         return Array(repeating: GridItem(.fixed(tile), spacing: spacing, alignment: .top), count: max(1, min(count, 4, max(2, fits))))
     }
 
@@ -160,6 +163,9 @@ struct ProfilePicker: View {
             .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
             .transition(.scale.combined(with: .opacity))
     }
+
+    /// Add Profile: while there's room, once the profile list is here.
+    private var offersAdd: Bool { app.profiles.canAdd && app.canManageProfiles }
 
     private var addTile: some View {
         Button { guarded(.add) } label: {

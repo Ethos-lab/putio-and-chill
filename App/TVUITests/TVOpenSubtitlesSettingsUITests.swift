@@ -156,6 +156,16 @@ final class TVOpenSubtitlesSettingsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Who's watching?"].waitForNonExistence(timeout: 15), "in as Guest")
         sleep(2)
         openSettings(app)
+        // A visitor: none of the account's things (Media Servers, Sources, put.io Folders, signing out of put.io).
+        func row(_ title: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        }
+        XCTAssertTrue(row("Playback").waitForExistence(timeout: 10), "Settings")
+        XCTAssertTrue(row("Subtitles").exists, "viewing settings stay")
+        for title in ["Media Servers", "Sources", "put.io Folders", "Sign Out"] {
+            XCTAssertFalse(row(title).exists, "no \(title) for Guest")
+        }
+        shot("tv-final-1-guest-settings")
         openSubtitlesPage(app)
         assertAtTheEnd(app)
         XCTAssertFalse(app.staticTexts[Self.footer].exists, "no OpenSubtitles for Guest")

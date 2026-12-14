@@ -125,6 +125,26 @@ private final class FakeSubtitles: SubtitleService, @unchecked Sendable {
         #expect(third.choice?.isOff == true)
     }
 
+    /// A saved pick that can't be loaded here (a download's OpenSubtitles subtitle, kept on another device or removed
+    /// with the download) falls back to put.io's track in the preferred language, as with no pick.
+    @Test func aSavedPickThatCantBeLoadedFallsBackToThePreferredLanguage() async {
+        let store = LocalStore(fileURL: nil)
+        await store.update {
+            $0.subtitleChoices[77] = SubtitleChoice(subtitleFileID: 0, language: "de", release: "Release.de", putioKey: "ost-11")
+        }
+        let source = PutioSubtitleSource(list: { Self.putioTracks }, text: { key in
+            guard key != "ost-11" else { throw AppError.http(service: "putio", status: 404) }
+            return "1\n00:00:01,000 --> 00:00:03,000\nput.io \(key)\n"
+        })
+        let finder = SubtitleFinder(context: Self.episode, service: nil, putio: source, store: store,
+                                    cache: SubtitleFileCache(directory: nil), language: "en", preferredLanguages: ["fa"])
+        await finder.restore()
+        #expect(finder.text(at: 2) == "put.io fa")
+        #expect(finder.choice?.putioKey == "fa")
+        // The pick stays saved (it's there on the device that has it).
+        #expect(await store.snapshot.subtitleChoices[77]?.putioKey == "ost-11")
+    }
+
     @Test func offlineUsesCachedPutioSubtitles() async {
         let cache = SubtitleFileCache(directory: nil)
         let online = SubtitleFinder(context: Self.episode, service: nil, putio: Self.putioSource(), store: LocalStore(fileURL: nil),

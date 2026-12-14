@@ -88,8 +88,9 @@ private struct OnThisDeviceCard: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("on-this-device-\(group.id)")
         .overlay(alignment: .topLeading) {
-            // A marker for tests: this card has a real poster, not the title on a gradient.
-            if poster != nil {
+            // A marker for tests (demo only, so VoiceOver never meets it): this card has a real poster, not the title
+            // on a gradient.
+            if DemoMode.isEnabled, poster != nil {
                 Color.clear.frame(width: 1, height: 1).allowsHitTesting(false)
                     .accessibilityElement().accessibilityIdentifier("on-this-device-poster-\(group.id)")
             }

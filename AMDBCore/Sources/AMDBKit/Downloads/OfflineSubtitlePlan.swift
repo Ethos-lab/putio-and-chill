@@ -2,15 +2,19 @@ import AMDBCore
 import Foundation
 
 /// What a download should come with, kept on its record when it starts: the languages of the profile that started it
-/// (none: Off), when its missing ones were last tried, and what OpenSubtitles needs to find the file.
+/// (none: Off) and which profile that was, when its missing ones were last tried, and what OpenSubtitles needs to find
+/// the file.
 public struct OfflineSubtitleState: Codable, Sendable, Hashable {
     public var languages: [String]
     /// The last time the missing languages were looked for (at most once a day per download).
     public var triedAt: Date?
     public var fileName: String?
     public var fileSize: Int64?
+    /// The profile that started the download (`AppModel.appliedProfileID`; nil: profiles are off, or a record from
+    /// before it was kept). Its subtitle is switched on for that profile only (`OfflineSubtitleSaver.turnOnDefault`).
+    public var profileID: String?
 
-    enum CodingKeys: String, CodingKey { case languages, triedAt, fileName, fileSize, tries }
+    enum CodingKeys: String, CodingKey { case languages, triedAt, fileName, fileSize, tries, profileID }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -19,12 +23,13 @@ public struct OfflineSubtitleState: Codable, Sendable, Hashable {
         fileName = try c.decodeIfPresent(String.self, forKey: .fileName)
         fileSize = try c.decodeIfPresent(Int64.self, forKey: .fileSize)
         tries = try c.decodeIfPresent([String: Int].self, forKey: .tries) ?? [:]
+        profileID = try c.decodeIfPresent(String.self, forKey: .profileID)
     }
 
     public init(languages: [String], triedAt: Date? = nil, fileName: String? = nil, fileSize: Int64? = nil,
-                tries: [String: Int] = [:]) {
+                tries: [String: Int] = [:], profileID: String? = nil) {
         self.languages = languages; self.triedAt = triedAt; self.fileName = fileName; self.fileSize = fileSize
-        self.tries = tries
+        self.tries = tries; self.profileID = profileID
     }
 
     /// How many days each language was looked for with an answer from OpenSubtitles (`OfflineSubtitlePlan.maxTries`).

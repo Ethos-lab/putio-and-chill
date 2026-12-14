@@ -278,18 +278,19 @@ public final class SubtitleFinder {
     }
 
     /// Loads put.io's tracks, then shows what was picked for this file last time, or else put.io's track in the
-    /// preferred language from Settings.
+    /// preferred language from Settings. A pick that can't be loaded here (a download's subtitle kept on another
+    /// device, or removed with the download) gets the preferred language's track too; the pick stays saved.
     public func restore() async {
         await loadPutioTracks()
         let saved = await store.snapshot.subtitleChoices[context.fileID]
         if let saved {
             guard !saved.isOff else { choice = saved; return }
             if let key = saved.putioKey {
-                if let text = await putioText(key) { show(text, as: saved) }
+                if let text = await putioText(key) { show(text, as: saved); return }
             } else if let text = cache.read(saved.subtitleFileID) {
                 show(text, as: saved)
+                return
             }
-            return
         }
         guard let match = Self.bestTrack(putioTracks, for: preferredLanguages),
               let text = await putioText(match.key) else { return }

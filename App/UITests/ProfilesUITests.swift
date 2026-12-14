@@ -234,5 +234,41 @@ final class ProfilesUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Who's watching?"].exists)
         sleep(2)
         shot("ios-task8-6-continued-as-guest")
+        // The profiles weren't read: Who's watching? offers no Add Profile or Manage Profiles yet.
+        button(app, "profile-switch").tap()
+        XCTAssertTrue(button(app, "profile-Guest").waitForExistence(timeout: 10), "Who's watching?")
+        XCTAssertFalse(button(app, "profile-add").exists, "no Add Profile before the profiles are read")
+        XCTAssertFalse(button(app, "profiles-manage").exists, "no Manage Profiles before the profiles are read")
+        shot("ios-final-1-picker-before-profiles")
+    }
+
+    /// Guest is a visitor: Settings has none of the account's things (Media Servers, Sources, put.io Folders, signing
+    /// out of put.io), and keeps the viewing ones.
+    func testGuestSettingsHaveNoAccountItems() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoResetSettings"]
+        app.launch()
+        let guest = button(app, "profile-Guest")
+        XCTAssertTrue(guest.waitForExistence(timeout: 20), "Who's watching?")
+        for _ in 0..<4 where !guest.isHittable { app.swipeUp() }
+        guest.tap()
+        XCTAssertTrue(app.staticTexts["Who's watching?"].waitForNonExistence(timeout: 15), "in as Guest")
+        let gear = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(gear.waitForExistence(timeout: 15))
+        gear.tap()
+        func row(_ title: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        }
+        XCTAssertTrue(row("Playback").waitForExistence(timeout: 20), "Settings")
+        XCTAssertTrue(row("Subtitles").exists, "viewing settings stay")
+        XCTAssertFalse(row("Media Servers").exists, "no Media Servers for Guest")
+        XCTAssertFalse(app.buttons["Sign Out"].exists, "no put.io sign-out for Guest")
+        shot("ios-final-2-guest-settings-top")
+        for _ in 0..<3 { app.swipeUp() }
+        XCTAssertTrue(row("Storage & Downloads").waitForExistence(timeout: 5), "the end of Settings")
+        XCTAssertTrue(row("Library").exists)
+        XCTAssertFalse(row("put.io Folders").exists, "no put.io Folders for Guest")
+        XCTAssertFalse(row("Sources").exists, "no Sources for Guest")
+        shot("ios-final-3-guest-settings-end")
     }
 }

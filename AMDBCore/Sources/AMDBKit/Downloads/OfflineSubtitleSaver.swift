@@ -24,8 +24,9 @@ public struct OfflineSubtitleSaver {
     let cache: SubtitleFileCache
     let store: LocalStore
     let gate: OpenSubtitlesGate
-    /// Whether the download's subtitle is switched on as the profile's pick for the file (not for the built-in Guest,
-    /// which keeps no picks); asked when it's done.
+    /// Whether the download's subtitle is switched on as the profile's pick for the file: only for the profile that
+    /// started the download, while it's the app's, and never for the built-in Guest, which keeps no picks; asked when
+    /// it's done.
     let remembersChoices: @MainActor () -> Bool
 
     public init(putio: PutioSubtitleSource?, service: (any SubtitleService)?,
@@ -138,11 +139,13 @@ public struct OfflineSubtitleSaver {
     }
 
     /// A downloaded video comes with its subtitle switched on: the first of the profile's languages that is saved.
-    /// A pick the user already made for this file (including Off) stays.
+    /// A pick the user already made for this file (including Off) stays. An OpenSubtitles subtitle is kept on this
+    /// device only, so it isn't made the profile's pick (every device shares those, and it would show nothing where
+    /// it isn't saved): the offline player turns it on anyway, as the preferred language's track.
     private func turnOnDefault(fileID: Int64, wanted: [String]) async {
         guard remembersChoices(), await store.snapshot.subtitleChoices[fileID] == nil else { return }
         let saved = Self.savedTracks(fileID: fileID, cache: cache)
-        guard let pick = SubtitleFinder.bestTrack(saved, for: wanted) else { return }
+        guard let pick = SubtitleFinder.bestTrack(saved, for: wanted), pick.source != OfflineSubtitlePlan.savedSource else { return }
         let choice = SubtitleFinder.choice(for: pick)
         await store.update { $0.subtitleChoices[fileID] = choice }
     }

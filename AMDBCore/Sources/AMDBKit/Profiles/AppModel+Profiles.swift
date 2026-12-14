@@ -104,6 +104,11 @@ extension AppModel {
         return profiles.isEnabled && appliedProfileID == Profile.guestID
     }
 
+    /// Add Profile and Manage Profiles show once the profile list is here: put.io's was read, or this device has
+    /// copies of it. Before that, on an account whose profiles aren't in put.io yet (the first device, offline), a
+    /// profile added would be kept as an ordinary one and the main profile never made.
+    public var canManageProfiles: Bool { profilesStarted || !profiles.all.isEmpty }
+
     /// "Continue as Guest" on "Couldn't load your profiles.": the app opens as Guest, from nothing of anyone's; a start
     /// that reads put.io later keeps the pick.
     public func continueAsGuest() async {
