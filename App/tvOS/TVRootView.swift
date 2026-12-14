@@ -212,6 +212,10 @@ struct TVRootView: View {
             // A "Ready to watch" card is the account's download: not carried into or out of a Kids profile.
             if was != kids { router.ready = nil }
         }
+        // Into Guest on My List or IMDb Watchlist (neither is Guest's): Home.
+        .onChange(of: app.isGuest) { _, guest in
+            if guest, [.myList, .imdb].contains(router.tab) { router.select(.home) }
+        }
         // A show's episode was just watched (here or elsewhere): what comes next, from TMDB, for its Up Next card.
         .task(id: app.library.upNextToFind()) { await app.findUpNext() }
     }
@@ -302,12 +306,15 @@ struct TVRootView: View {
     @TabContentBuilder<TVTab> private var listsSection: some TabContent<TVTab> {
         @Bindable var router = router
         TabSection("Your Lists") {
-            Tab("My List", systemImage: "plus.circle", value: TVTab.myList) {
-                stack($router.listsPath) { TVMyListView() }
+            // Guest keeps no list (its My List buttons are hidden too).
+            if !app.isGuest {
+                Tab("My List", systemImage: "plus.circle", value: TVTab.myList) {
+                    stack($router.listsPath) { TVMyListView() }
+                }
             }
             // A Kids profile has none of these: the IMDb account is the parent's, put.io's folders list files by name,
-            // and the downloads are the account's.
-            if !app.isKidsActive {
+            // and the downloads are the account's. Guest has no IMDb link.
+            if !app.isKidsActive, !app.isGuest {
                 Tab("IMDb Watchlist", systemImage: "bookmark", value: TVTab.imdb) {
                     stack($router.listsPath) { TVIMDbWatchlistView() }
                 }

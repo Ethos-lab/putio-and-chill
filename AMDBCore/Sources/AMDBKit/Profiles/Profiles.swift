@@ -399,7 +399,12 @@ public final class Profiles {
     /// already, or the built-in Guest).
     @discardableResult
     public func add(_ profile: Profile) async -> Bool {
-        guard !profile.isGuest, canAdd || all.contains(where: { $0.id == profile.id }) else { return false }
+        guard !profile.isGuest else { return false }
+        guard canAdd || all.contains(where: { $0.id == profile.id }) else {
+            // Full (another device may have filled it while the editor was open): the editor says so.
+            problem = Self.fullMessage
+            return false
+        }
         keep(profile)
         await save(profile)
         return true

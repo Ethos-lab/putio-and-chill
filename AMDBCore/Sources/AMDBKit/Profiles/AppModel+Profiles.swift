@@ -98,9 +98,10 @@ extension AppModel {
     /// profile file). Positions stay in memory for the session, so Resume works. My List, rating and Mark watched
     /// buttons hide for it.
     public var isGuest: Bool {
-        // Read for observation too: a view showing this updates when the profile changes.
-        guard profiles.isEnabled, profiles.activeID == Profile.guestID || appliedProfileID == Profile.guestID else { return false }
-        return appliedProfileID == Profile.guestID
+        // `appliedProfileID` isn't observed: `activeID` is read first so a view showing this updates on a switch
+        // (it changes with every pick, Guest's too).
+        _ = profiles.activeID
+        return profiles.isEnabled && appliedProfileID == Profile.guestID
     }
 
     /// "Continue as Guest" on "Couldn't load your profiles.": the app opens as Guest, from nothing of anyone's; a start
@@ -373,11 +374,19 @@ extension AppModel {
                                       now: now, inProgress: autoCleanInProgress())
     }
 
-    /// What `work` gives, or nil once `deadline` passed first (the work goes on).
-    static func value<T: Sendable>(by deadline: ContinuousClock.Instant, _ work: @escaping @MainActor () async -> T) async -> T? {
+    /// `work`'s value, or nil once `limit` has passed since `watch` last moved (the work goes on).
+    static func value<T: Sendable>(watching watch: LoadWatch, limit: Duration,
+                                   _ work: @escaping @MainActor () async -> T) async -> T? {
         let box = ValueBox<T>()
-        let task = Task { @MainActor in box.value = await work() }
-        await wait(for: task, atMost: max(.zero, deadline - .now))
+        let task = Task { @MainActor in
+            box.value = await work()
+            box.done = true
+        }
+        while !box.done {
+            let left = watch.last + limit - .now
+            guard left > .zero else { return nil }
+            await wait(for: task, atMost: left)
+        }
         return box.value
     }
 
@@ -813,8 +822,9 @@ extension AppModel {
         await episodeAlerts.load()
         guard generation == profileGeneration else { return }
         // put.io's account not known yet (put.io slow): looked up without holding up the switch. (Guest syncs nothing.)
-        if profile.isGuest {
-        } else if watchLog.account == nil, watchLogBase == nil { Task { await syncWatchLog() } } else { await syncWatchLog() }
+        if !profile.isGuest {
+            if watchLog.account == nil, watchLogBase == nil { Task { await syncWatchLog() } } else { await syncWatchLog() }
+        }
         // The saved library's positions are this profile's too; then nothing is half done.
         await library.saveWatchState()
         guard generation == profileGeneration else { return }
@@ -922,10 +932,15 @@ extension AppModel {
         // After the library's saved copy: its positions are the applied profile's, and go into it below.
         await library.loadCached()
         noteProfileLoading(account: account) { $0.library = true }
-        // put.io gets `profilesLoadLimit` for the account and the profiles together: past it the start goes on from
-        // this device's copies (or says it couldn't load them), and what put.io answers later still arrives.
-        let deadline = ContinuousClock.now + profilesLoadLimit
-        let info = await Self.value(by: deadline) { try? await putio.accountInfo() } ?? nil
+        // put.io gets `profilesLoadLimit` without a step forward (the account, the folder, each profile file): a slow
+        // read that keeps moving (100 profiles on a slow connection) goes on, one that stalls (offline) stops there,
+        // and the start goes on from this device's copies (or says it couldn't load them). What put.io answers later
+        // still arrives.
+        let watch = LoadWatch()
+        let answered = await Self.value(watching: watch, limit: profilesLoadLimit) { try? await putio.accountInfo() }
+        // An answer (even "can't") is a step; no answer within the limit leaves none for the profiles either.
+        if answered != nil { watch.moved() }
+        let info = answered ?? nil
         guard account == profilesAccountGeneration else { return }
         noteProfileLoading(account: account) { $0.account = true }
         if let info {
@@ -937,8 +952,9 @@ extension AppModel {
         if let id = appliedProfileID, profileBaseline?.id != id, let local = profiles.all.first(where: { $0.id == id }) {
             profileBaseline = ProfileBaseline(local)
         }
-        let read = await Self.value(by: deadline) { [weak self] in
+        let read = await Self.value(watching: watch, limit: profilesLoadLimit) { [weak self] in
             await self?.profiles.refresh(now: now) { [weak self] read, total in
+                watch.moved()
                 self?.noteProfileLoading(account: account) { $0.read(read, of: total) }
             } ?? false
         } ?? false
@@ -1170,6 +1186,14 @@ extension AppModel {
 @MainActor
 private final class ValueBox<T> {
     var value: T?
+    var done = false
+}
+
+/// When put.io's profiles last got a step further while they're read at the start (`AppModel.value(watching:…)`).
+@MainActor
+final class LoadWatch {
+    private(set) var last = ContinuousClock.now
+    func moved() { last = .now }
 }
 
 /// One wait that ends at whichever comes first (`AppModel.wait(for:atMost:)`).

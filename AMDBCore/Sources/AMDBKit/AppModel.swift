@@ -513,6 +513,8 @@ public final class AppModel {
 
     /// Connects a public IMDb watchlist from a link the user pasted. Returns what's wrong, or nil when it worked.
     public func connectIMDb(_ link: String, now: Date = Date()) async -> String? {
+        // Guest keeps no IMDb link (and never touches main's).
+        guard !isGuest else { return "Guest has no IMDb link." }
         guard let ref = IMDbListRef.parse(link) else {
             return "That doesn't look like an IMDb profile, watchlist or list link."
         }
@@ -561,6 +563,8 @@ public final class AppModel {
     public static let imdbSyncEvery: Duration = .seconds(15 * 60)
 
     public func disconnectIMDb() {
+        // Guest has no link to remove: main's token is never touched from it.
+        guard !isGuest else { return }
         if var profile = appliedOtherProfile {
             profile.imdbLink = nil
             profile.imdbLinkAt = ProfileFile.rounded(Date())

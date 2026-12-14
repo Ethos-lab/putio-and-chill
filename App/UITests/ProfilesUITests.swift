@@ -172,12 +172,26 @@ final class ProfilesUITests: XCTestCase {
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
     }
 
-    /// Guest, last in Who's watching?: the title page has no My List button and no rating.
+    /// The title page as Alex (main, who rated it 8: `-demoRatings`) has My List and "Your rating"; switched to Guest,
+    /// last in Who's watching?, the same page has neither.
     func testGuestHasNoMyListOrRating() {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoProfiles", "-demoScreen", "title", "-demoResetSettings"]
+        app.launchArguments = ["-demo", "-demoProfiles", "-demoRatings", "-demoResetSettings"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Who's watching?"].waitForExistence(timeout: 20))
+        XCTAssertTrue(button(app, "profile-Alex").waitForExistence(timeout: 10))
+        button(app, "profile-Alex").tap()
+        let rating = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Your rating'")).firstMatch
+        openFuriosa(app)
+        XCTAssertTrue(app.buttons["Add to My List"].waitForExistence(timeout: 10) || app.buttons["Remove from My List"].exists,
+                      "Alex has My List")
+        XCTAssertTrue(rating.waitForExistence(timeout: 10), "Alex's rating shows")
+
+        // Home, then Guest.
+        app.buttons["Home"].tap()
+        app.buttons["Home"].tap()
+        XCTAssertTrue(button(app, "profile-switch").waitForExistence(timeout: 10))
+        button(app, "profile-switch").tap()
         let guest = button(app, "profile-Guest")
         XCTAssertTrue(guest.waitForExistence(timeout: 10), "Guest is offered")
         for _ in 0..<4 where !guest.isHittable { app.swipeUp() }
@@ -185,18 +199,25 @@ final class ProfilesUITests: XCTestCase {
         shot("ios-task8-0-picker-guest")
         guest.tap()
         XCTAssertTrue(app.staticTexts["Who's watching?"].waitForNonExistence(timeout: 15), "in as Guest")
-        let title = app.staticTexts["Furiosa: A Mad Max Saga"]
-        // The demo opens the title page at launch; a pick sometimes lands on Home instead: open it from there.
-        if !title.waitForExistence(timeout: 10) {
-            let poster = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Furiosa'")).firstMatch
-            if poster.waitForExistence(timeout: 5) { poster.tap() }
-        }
-        XCTAssertTrue(title.waitForExistence(timeout: 15), "the title page")
+        openFuriosa(app)
         sleep(2)
         XCTAssertFalse(app.buttons["Add to My List"].exists, "no My List for Guest")
         XCTAssertFalse(app.buttons["Remove from My List"].exists)
-        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Your rating'")).firstMatch.exists)
+        XCTAssertFalse(rating.exists, "no rating for Guest (Alex's isn't Guest's)")
         shot("ios-task8-5-guest-title")
+    }
+
+    /// Opens Furiosa (the demo's first movie) from Search's popular searches. (Its title page shows the title as a
+    /// logo, so Trailer marks it.)
+    private func openFuriosa(_ app: XCUIApplication) {
+        let search = app.tabBars.buttons["Search"].exists ? app.tabBars.buttons["Search"] : app.buttons["Search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 15))
+        search.tap()
+        search.tap()
+        let poster = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Furiosa'")).firstMatch
+        XCTAssertTrue(poster.waitForExistence(timeout: 15), "Furiosa in popular searches")
+        poster.tap()
+        XCTAssertTrue(app.buttons["Trailer"].waitForExistence(timeout: 15), "the title page")
     }
 
     /// put.io's profiles can't be read: Continue as Guest opens the app as Guest.

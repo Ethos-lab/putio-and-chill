@@ -348,8 +348,9 @@ struct TVProfileEditor: View {
             var new = Profile(name: trimmed, icon: icon, isMain: false, settings: app.settings.personal, now: now)
             new.kids = kids
             id = new.id
+            // Refused at 100 profiles: "100 profiles is the most." shows here (`profiles.problem`).
             await profiles.add(new)
-            // Not kept (deleted on another device meanwhile): the problem shows here.
+            // Not kept (deleted on another device meanwhile, or full): the problem shows here.
             guard profiles.all.contains(where: { $0.id == id }) else { return }
         }
         if photoRemoved { await profiles.setPhoto(nil, for: id, now: now) }

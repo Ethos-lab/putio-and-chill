@@ -103,6 +103,7 @@ struct GuestProfilesTests {
         #expect(here.all.count == 100)
         #expect(putio.uploads.count == uploads)
         #expect(Profiles.fullMessage == "100 profiles is the most.")
+        #expect(here.problem == "100 profiles is the most.", "the editor says why")
 
         // Every one of them is read on another device.
         let there = ProfilesTests.device(putio)
@@ -178,6 +179,21 @@ struct AppGuestTests {
 
     func eventually(_ condition: () async -> Bool) async -> Bool {
         await AppProfilesTests().eventually(condition)
+    }
+
+    /// Guest can't link IMDb, and unlinking from Guest never removes main's link.
+    @Test func guestNeverTouchesTheIMDbLink() async throws {
+        let app = makeApp(tokens: Self.withIMDb)
+        await app.startProfiles(now: Self.now)
+        await app.pickProfile(Profile.guestID)
+        #expect(app.isGuest)
+        #expect(await app.connectIMDb("https://www.imdb.com/user/ur7654321/watchlist") != nil)
+        app.disconnectIMDb()
+        #expect(app.tokens.read(.imdb) == AppProfilesTests.mainLink, "main's link is still there")
+        #expect(app.imdbLink == nil)
+        let main = try #require(app.profiles.all.first { $0.isMain })
+        await app.pickProfile(main.id)
+        #expect(app.imdbLink == AppProfilesTests.mainLink)
     }
 
     @Test func pickingGuestStartsClean() async throws {
@@ -451,6 +467,40 @@ struct AppGuestTests {
         #expect(tv.profileLoading == .ready)
         #expect(tv.needsPicker, "Who's watching? from this device's copies")
         #expect(tv.profiles.listed.map(\.name).suffix(2) == ["Sara", "Guest"])
+    }
+
+    /// The limit is on no progress, not the whole read: 13 profiles read slowly but steadily (each file under the
+    /// limit, all of them well past it) still load.
+    @Test func aSlowButSteadyReadIsNotCutOff() async throws {
+        let putio = FakePutio()
+        let first = makeApp(putio)
+        await first.startProfiles(now: Self.now)
+        for number in 1...12 {
+            await first.profiles.add(Profile(name: "P\(number)", icon: .star, isMain: false,
+                                             settings: first.settings.personal, now: Self.now))
+        }
+        let app = makeApp(putio)
+        app.profilesLoadLimit = .milliseconds(300)
+        putio.dataDelay = .milliseconds(150)
+        let started = ContinuousClock.now
+        await app.startProfiles(now: Self.now)
+        #expect(ContinuousClock.now - started > .milliseconds(300), "longer than the limit in all")
+        #expect(app.profileLoading == .ready)
+        #expect(app.profiles.all.count == 13)
+    }
+
+    /// A read that stops moving partway (a profile file never comes) still gives up after the limit.
+    @Test func aReadThatStallsGivesUp() async throws {
+        let putio = FakePutio()
+        let first = makeApp(putio)
+        await first.startProfiles(now: Self.now)
+        let app = makeApp(putio)
+        app.profilesLoadLimit = .milliseconds(200)
+        putio.dataDelay = .seconds(5)
+        let started = ContinuousClock.now
+        await app.startProfiles(now: Self.now)
+        #expect(ContinuousClock.now - started < .seconds(3))
+        #expect(app.profileLoading == .failed)
     }
 
     @Test func aSlowAccountLookupCountsTowardsTheLimit() async throws {

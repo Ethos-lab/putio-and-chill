@@ -25,13 +25,19 @@ struct TVProfilePicker: View {
     @State private var unlockedHere = false
     /// The avatar (or Add Profile) focused last: its row stays in view while Manage Profiles builds the grid afresh.
     @State private var lastTile: String?
-    /// At launch Manage Profiles takes focus only once an avatar has had it: while the grid was still being laid out,
-    /// focus fell to it instead of the last-used profile.
+    /// tvOS workaround, with the first-focus redirect in `onChange(of: focused)`: at launch, after "Getting your
+    /// profiles…", the focus engine picks a first item before the scroll view's avatars are focusable, so
+    /// `defaultFocus`/`prefersDefaultFocus`/`resetFocus` alone left focus on Manage Profiles (2 of 2 runs). So
+    /// Manage Profiles stays disabled at launch until an avatar has had focus (the engine then has to land in the
+    /// grid), and that first focus is moved to the last-used profile. Remove both if a later tvOS honours the
+    /// preferred focus as the grid appears.
     @State private var gridTookFocus = false
 
     static let avatarSize: CGFloat = 220
     /// Avatars to a row: six fit the screen's width with room to lift.
     static let perRow = 6
+    /// The grid's fading top and bottom edges (and its padding inside them).
+    static let edgeFade: CGFloat = 40
     private static let addID = "profile-add"
     private static let manageID = "profiles-manage"
 
@@ -50,16 +56,16 @@ struct TVProfilePicker: View {
         app.profiles.listed.map(TVPickerTile.profile) + (app.profiles.canAdd ? [.add] : [])
     }
 
-    private var rows: [[TVPickerTile]] {
+    private var rows: [TVPickerRow] {
         let tiles = tiles
-        return stride(from: 0, to: tiles.count, by: Self.perRow).map { Array(tiles[$0..<min($0 + Self.perRow, tiles.count)]) }
+        return stride(from: 0, to: tiles.count, by: Self.perRow).map { TVPickerRow(tiles: Array(tiles[$0..<min($0 + Self.perRow, tiles.count)])) }
     }
 
     var body: some View {
         ZStack {
             // A little darker than the welcome's: the avatars sit in the middle, over the brightest posters.
             PosterWall().overlay(Color.black.opacity(0.2).ignoresSafeArea())
-            VStack(spacing: 34) {
+            VStack(spacing: 24) {
                 Text(managing ? "Manage Profiles" : "Who's watching?")
                     .font(.system(size: 76, weight: .bold))
                     .contentTransition(.opacity)
@@ -75,10 +81,21 @@ struct TVProfilePicker: View {
                     ScrollView(.vertical) {
                         grid
                             .padding(.horizontal, TVMetrics.edge)
-                            .padding(.vertical, 44)
+                            // Room for a focused avatar's lift and glow at either end.
+                            .padding(.vertical, Self.edgeFade)
                             .frame(maxWidth: .infinity)
                     }
                     .scrollIndicators(.hidden)
+                    // Not cut hard where it scrolls: rows fade out at the top and bottom edges, so a row half
+                    // scrolled past reads as more to come.
+                    .scrollClipDisabled()
+                    .mask {
+                        VStack(spacing: 0) {
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.edgeFade)
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.edgeFade)
+                        }
+                    }
                     .defaultScrollAnchor(.center, for: .alignment)
                     // Built afresh in and out of Manage Profiles: the rows of the avatar last focused stay in view.
                     .onAppear {
@@ -103,8 +120,8 @@ struct TVProfilePicker: View {
                 .frame(maxWidth: .infinity)
                 .focusSection()
             }
-            .padding(.top, 50)
-            .padding(.bottom, 40)
+            .padding(.top, 30)
+            .padding(.bottom, 30)
             // Focus starts on the last-used profile, also when the picker shows after "Getting your profiles…" (nothing
             // focusable behind it): the scope's preferred avatar, asked for again once the grid has its size.
             .defaultFocus($focused, initialFocus)
@@ -162,27 +179,28 @@ struct TVProfilePicker: View {
 
     /// Rows of six, left-aligned under each other (a single row centred).
     private var grid: some View {
-        VStack(alignment: .leading, spacing: 46) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+        VStack(alignment: .leading, spacing: 40) {
+            // Rows keyed by their first tile (not their place), so tiles that stay put aren't rebuilt when profiles
+            // come and go (a rebuilt focused tile can drop focus).
+            ForEach(rows) { row in
                 HStack(alignment: .top, spacing: 56) {
-                    ForEach(row) { tile in
+                    ForEach(row.tiles) { tile in
                         switch tile {
                         case let .profile(profile): self.tile(profile)
                         case .add: addTile
                         }
                     }
                 }
-                .id(index)
+                .id(row.id)
             }
         }
-
     }
 
     /// The grid row holding a tile (by its focus id).
-    private func row(of tileID: String?) -> Int? {
+    private func row(of tileID: String?) -> String? {
         guard let tileID else { return nil }
         let id = tileID == Self.addID ? "add" : tileID
-        return rows.firstIndex { $0.contains { $0.id == id } }
+        return rows.first { $0.tiles.contains { $0.id == id } }?.id
     }
 
     /// Focus on the last-used profile (else main), as the launch picker shows.
@@ -365,6 +383,12 @@ private enum TVPickerTile: Identifiable {
     var id: String {
         if case let .profile(profile) = self { profile.id } else { "add" }
     }
+}
+
+/// One row of Who's watching?'s grid, known by its first tile.
+private struct TVPickerRow: Identifiable {
+    let tiles: [TVPickerTile]
+    var id: String { tiles.first?.id ?? "" }
 }
 
 /// Who's watching?'s actions that wait for the parent PIN over a Kids profile.
