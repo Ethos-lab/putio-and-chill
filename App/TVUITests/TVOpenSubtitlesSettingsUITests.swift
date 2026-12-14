@@ -162,7 +162,8 @@ final class TVOpenSubtitlesSettingsUITests: XCTestCase {
         }
         XCTAssertTrue(row("Playback").waitForExistence(timeout: 10), "Settings")
         XCTAssertTrue(row("Subtitles").exists, "viewing settings stay")
-        for title in ["Media Servers", "Sources", "put.io Folders", "Sign Out"] {
+        XCTAssertTrue(row("About").exists, "the last section is there, so a row missing from it is really missing")
+        for title in ["Media Servers", "Sources", "put.io Folders", "Connected Services", "Sign Out"] {
             XCTAssertFalse(row(title).exists, "no \(title) for Guest")
         }
         shot("tv-final-1-guest-settings")

@@ -71,7 +71,10 @@ struct TVSettingsView: View {
                     }
                 }
                 Section {
-                    link("Connected Services", "link", .green, value: servicesSummary) { servicesPage }
+                    // This device's service keys (TMDB, MDBList), used by everyone: not for Guest.
+                    if !app.isGuest {
+                        link("Connected Services", "link", .green, value: servicesSummary) { servicesPage }
+                    }
                     link("About", "info.circle.fill", .gray, value: nil) { TVOpenSourceView(versionLine: versionLine) }
                 } footer: {
                     Text(versionLine)

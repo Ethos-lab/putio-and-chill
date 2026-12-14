@@ -172,7 +172,10 @@ struct SettingsView: View {
                     link("Storage & Downloads", "externaldrive.fill", .gray, value: nil) { storagePage }
                 }
                 Section {
-                    link("Connected Services", "link", .green, value: servicesSummary) { servicesPage }
+                    // This device's service keys (TMDB, MDBList), used by everyone: not for Guest.
+                    if !app.isGuest {
+                        link("Connected Services", "link", .green, value: servicesSummary) { servicesPage }
+                    }
                     link("About", "info.circle.fill", .gray, value: nil) { OpenSourceView(versionLine: versionLine) }
                 } footer: {
                     Text(versionLine).frame(maxWidth: .infinity).padding(.top, 18)

@@ -267,6 +267,8 @@ final class ProfilesUITests: XCTestCase {
         for _ in 0..<3 { app.swipeUp() }
         XCTAssertTrue(row("Storage & Downloads").waitForExistence(timeout: 5), "the end of Settings")
         XCTAssertTrue(row("Library").exists)
+        XCTAssertTrue(row("About").exists, "the last section")
+        XCTAssertFalse(row("Connected Services").exists, "no Connected Services for Guest")
         XCTAssertFalse(row("put.io Folders").exists, "no put.io Folders for Guest")
         XCTAssertFalse(row("Sources").exists, "no Sources for Guest")
         shot("ios-final-3-guest-settings-end")
