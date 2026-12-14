@@ -136,6 +136,17 @@ enum DemoMode {
     static var profilesFail: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoProfilesFail") }
     static let profilesFailFor: TimeInterval = 8
     static var hasUnclaimedHistory: Bool { ProcessInfo.processInfo.arguments.contains("-demoUnclaimedHistory") }
+    /// `-demoSubtitlesFile`: the demo put.io's profiles folder has a settings.json with an OpenSubtitles account
+    /// ("tester", as another device saved it), so the app signs in to it by itself. `-demoSubtitlesFileWrong`: its
+    /// password is one OpenSubtitles refuses ("Wrong username or password." in Settings).
+    static var subtitlesFile: AccountSettings? {
+        let args = ProcessInfo.processInfo.arguments
+        guard isEnabled, args.contains("-demoSubtitlesFile") || args.contains("-demoSubtitlesFileWrong") else { return nil }
+        var settings = AccountSettings()
+        settings.openSubtitles.username = "tester"
+        settings.openSubtitles.password = args.contains("-demoSubtitlesFileWrong") ? DemoSubtitles.wrongPassword : "pw"
+        return settings
+    }
 
     /// `-demoNextResume`: Severance S2 E5 has a saved position, so the episode autoplay starts asks where to start.
     static var nextResumes: Bool { ProcessInfo.processInfo.arguments.contains("-demoNextResume") }
@@ -180,6 +191,7 @@ enum DemoMode {
             } : []
             putio.seedProfiles([alex, sam, kids] + more)
         }
+        if let file = subtitlesFile, let data = try? AccountSettingsFile.encode(file) { putio.seedAccountSettings(data) }
         let factory = ServiceFactory(
             makePutio: { _ in putio },
             makeCatalog: { _ in DemoCatalog() },
@@ -576,10 +588,7 @@ final class DemoPutio: PutioService, @unchecked Sendable {
     /// Profiles already in put.io before the app starts (`-demoProfiles`), as `ProfileStore` keeps them.
     func seedProfiles(_ profiles: [Profile]) {
         lock.withLock {
-            nextID += 1
-            let folder = PutioFile(id: nextID, name: ProfileStore.folderName, fileType: "FOLDER", size: 0, parentId: 0,
-                                   createdAt: "2026-10-14T10:00:00")
-            tree[0, default: []].append(folder)
+            let folder = seededFolder()
             for profile in profiles {
                 guard let data = try? ProfileFile.encode(profile) else { continue }
                 nextID += 1
@@ -589,6 +598,28 @@ final class DemoPutio: PutioService, @unchecked Sendable {
                 contents[file.id] = data
             }
         }
+    }
+
+    /// settings.json already in put.io's profiles folder (`-demoSubtitlesFile`), as another device saved it.
+    func seedAccountSettings(_ data: Data) {
+        lock.withLock {
+            let folder = seededFolder()
+            nextID += 1
+            let file = PutioFile(id: nextID, name: AccountSettingsFile.fileName, fileType: "TEXT", size: Int64(data.count),
+                                 parentId: folder.id, createdAt: "2026-10-14T10:00:00", updatedAt: "2026-10-14T10:00:00")
+            tree[folder.id, default: []].append(file)
+            contents[file.id] = data
+        }
+    }
+
+    /// The profiles folder, made the first time (inside the lock).
+    private func seededFolder() -> PutioFile {
+        if let folder = tree[0]?.first(where: { $0.isFolder && $0.name == ProfileStore.folderName }) { return folder }
+        nextID += 1
+        let folder = PutioFile(id: nextID, name: ProfileStore.folderName, fileType: "FOLDER", size: 0, parentId: 0,
+                               createdAt: "2026-10-14T10:00:00")
+        tree[0, default: []].append(folder)
+        return folder
     }
 
     func uploadFile(_ data: Data, name: String, parentID: Int64) async throws -> PutioFile {
@@ -867,8 +898,12 @@ struct DemoSubtitles: SubtitleService {
             "\(i + 1)\n\(Self.clock(i * 4)) --> \(Self.clock(i * 4 + 3))\nDemo subtitle line \(i + 1)\n"
         }.joined(separator: "\n")
     }
+    /// The one password the demo's OpenSubtitles refuses (`-demoSubtitlesFileWrong`).
+    static let wrongPassword = "wrong"
+
     func login(username: String, password: String) async throws -> OpenSubtitlesLogin {
-        OpenSubtitlesLogin(token: "demo", allowedDownloads: 20)
+        if password == Self.wrongPassword { throw OpenSubtitlesError.badCredentials }
+        return OpenSubtitlesLogin(token: "demo", allowedDownloads: 20)
     }
     private static func clock(_ seconds: Int) -> String {
         String(format: "%02d:%02d:%02d,000", seconds / 3600, seconds / 60 % 60, seconds % 60)

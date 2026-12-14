@@ -64,13 +64,20 @@ struct SettingsView: View {
                 }
                 .disabled(subtitlesUser.isEmpty || subtitlesPassword.isEmpty || signingIn)
             }
-            if let subtitlesStatus { Text(subtitlesStatus).font(.footnote).foregroundStyle(.secondary) }
+            // The account in put.io's settings.json that OpenSubtitles refused says so too.
+            if let status = subtitlesStatus ?? (app.openSubtitlesFileRejected ? "Wrong username or password." : nil) {
+                Text(status).font(.footnote).foregroundStyle(.secondary)
+            }
         } header: {
             Text("OpenSubtitles")
         } footer: {
-            Text("In the player, the subtitles button searches OpenSubtitles when put.io's subtitles are missing or out of sync. "
-                 + "Without an account you get a few downloads a day; a free account gives 20, OpenSubtitles VIP about 1,000. "
-                 + (app.usesBundledOpenSubtitles ? "" : "Get an API key at opensubtitles.com → API consumers."))
+            VStack(alignment: .leading, spacing: 6) {
+                Text("In the player, the subtitles button searches OpenSubtitles when put.io's subtitles are missing or out of sync. "
+                     + "Without an account you get a few downloads a day; a free account gives 20, OpenSubtitles VIP about 1,000. "
+                     + (app.usesBundledOpenSubtitles ? "" : "Get an API key at opensubtitles.com → API consumers."))
+                // In settings.json in put.io's profiles folder (without put.io, on this device only).
+                if app.putio != nil { Text("Saved in your put.io, so all your devices use it.") }
+            }
         }
     }
 
@@ -390,7 +397,8 @@ struct SettingsView: View {
             } footer: {
                 Text("In the player, the subtitles button lists put.io's subtitles and searches OpenSubtitles.")
             }
-            openSubtitlesSection
+            // The account's, not a profile's: not for Kids or Guest.
+            if !app.isKidsActive, !app.isGuest { openSubtitlesSection }
         }
         .environment(\.editMode, $subtitleEditMode)
         .toolbar { if !draft.subtitleLanguages.isEmpty { EditButton() } }

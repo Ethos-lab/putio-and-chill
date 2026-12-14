@@ -272,7 +272,8 @@ struct TVSettingsView: View {
             } footer: {
                 Text("While watching, swipe down on the remote for Subtitles (by language) and Timing.")
             }
-            openSubtitles
+            // The account's, not a profile's: not for Kids or Guest.
+            if !app.isKidsActive, !app.isGuest { openSubtitles }
         }
     }
 
@@ -479,11 +480,18 @@ struct TVSettingsView: View {
                 Button(signingIn ? "Signing In…" : "Sign In") { Task { await signIn() } }
                     .disabled(subtitlesUser.isEmpty || subtitlesPassword.isEmpty || signingIn)
             }
-            if let subtitlesStatus { Text(subtitlesStatus).foregroundStyle(.secondary) }
+            // The account in put.io's settings.json that OpenSubtitles refused says so too.
+            if let status = subtitlesStatus ?? (app.openSubtitlesFileRejected ? "Wrong username or password." : nil) {
+                Text(status).foregroundStyle(.secondary)
+            }
         } header: {
             Text("OpenSubtitles")
         } footer: {
-            Text("Used when put.io's subtitles are missing or out of sync. Without an account you get a few downloads a day; a free account gives 20, VIP about 1,000.")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Used when put.io's subtitles are missing or out of sync. Without an account you get a few downloads a day; a free account gives 20, VIP about 1,000.")
+                // In settings.json in put.io's profiles folder (without put.io, on this device only).
+                if app.putio != nil { Text("Saved in your put.io, so all your devices use it.") }
+            }
         }
     }
 

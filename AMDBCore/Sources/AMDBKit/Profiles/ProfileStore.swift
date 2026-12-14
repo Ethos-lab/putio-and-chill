@@ -130,6 +130,47 @@ public struct ProfileStore: Sendable {
         if !ids.isEmpty { try await putio.deleteFiles(ids: ids) }
     }
 
+    // MARK: settings.json
+
+    /// put.io has a settings.json, but none of its copies reads (not taken for "none": what it says isn't known).
+    public struct UnreadableSettings: Error {}
+
+    /// What put.io's settings.json says: nil when there's none. The newest copy that reads wins; older copies are
+    /// deleted once it has. put.io being unreachable throws, and so does a file none of whose copies reads.
+    public func accountSettings() async throws -> AccountSettings? {
+        guard let folder = try await folder() else { return nil }
+        let copies = Self.newestFirst(Self.settingsFiles(in: try await putio.listFiles(parentID: folder.id).files))
+        guard !copies.isEmpty else { return nil }
+        for (index, file) in copies.enumerated() {
+            guard let data = try await Self.readable({ try await putio.fileData(id: file.id, maxBytes: AccountSettingsFile.maxBytes) }),
+                  let settings = try? AccountSettingsFile.decode(data) else { continue }
+            let older = copies.dropFirst(index + 1).map(\.id)
+            if !older.isEmpty { await deleteSuperseded(older) }
+            return settings
+        }
+        throw UnreadableSettings()
+    }
+
+    /// Changes settings.json: reads it (none, or none that reads: from nothing), changes it, uploads it, and deletes the
+    /// copies older than the upload. Returns what was written. put.io being unreachable throws.
+    @discardableResult
+    public func updateAccountSettings(_ change: @Sendable (inout AccountSettings) -> Void) async throws -> AccountSettings {
+        var settings: AccountSettings
+        do { settings = try await accountSettings() ?? AccountSettings() } catch is UnreadableSettings { settings = AccountSettings() }
+        change(&settings)
+        let data = try AccountSettingsFile.encode(settings)
+        let folder = try await folderCreatingIfNeeded()
+        let uploaded = try await putio.uploadFile(data, name: AccountSettingsFile.fileName, parentID: folder.id)
+        let files = try await putio.listFiles(parentID: folder.id).files
+        let stale = Self.settingsFiles(in: files).map(\.id).filter { $0 < uploaded.id }
+        if !stale.isEmpty { await deleteSuperseded(stale) }
+        return settings
+    }
+
+    private static func settingsFiles(in files: [PutioFile]) -> [PutioFile] {
+        files.filter { !$0.isFolder && AccountSettingsFile.isCopy($0.name) }
+    }
+
     /// Deletes copies a newer one replaced (best effort). Not left in put.io's trash, where a copy per save would pile
     /// up: put.io's documented `files/delete` has no way to skip the trash (an undocumented `skip_trash` isn't relied
     /// on), so they're removed from the trash right after (`trash/delete`; nothing is there when the trash is off).

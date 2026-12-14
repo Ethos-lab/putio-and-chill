@@ -444,6 +444,8 @@ extension AppModel {
         guard profilesStarted, profilesStart == nil, profiles.isEnabled else { return }
         if !force, let last = lastProfilesRefresh, now.timeIntervalSince(last) < Self.profilesRefreshInterval { return }
         lastProfilesRefresh = now
+        // settings.json too (another device may have changed the OpenSubtitles account).
+        readAccountSettings()
         let account = profilesAccountGeneration
         // This device's changes go into its copy first: what the read brings on top is what changed elsewhere.
         _ = await keepActiveProfileIfChanged(now: now)
@@ -927,6 +929,8 @@ extension AppModel {
     private func startProfilesOnce(now: Date) async {
         let account = profilesAccountGeneration
         guard let putio, profiles.isEnabled else { return }
+        // settings.json (the OpenSubtitles account) is read beside the profiles; the loading screen doesn't wait for it.
+        readAccountSettings()
         // A reset (launch, sign-out) finishes first: what it clears isn't captured into a profile.
         await profileReset?.value
         // After the library's saved copy: its positions are the applied profile's, and go into it below.
