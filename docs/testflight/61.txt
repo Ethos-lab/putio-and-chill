@@ -1,0 +1,35 @@
+Build 61
+
+Downloads (iPhone, iPad, Mac; not on Apple TV)
+• If a download fails, the app now tries the original file instead. On a Mac it asks put.io to convert the file first ("Converting for Mac…").
+• Clear messages instead of errors: "Waiting for a connection", "Not enough space on this device", "This file is no longer in put.io", or "Couldn't download. Tap to try again."
+• 3 downloads run at a time. The rest say "Waiting". You can Pause and Resume each one, or use Pause All and Resume All.
+• One copy per movie or episode. If you already have it, you see "Already on this device".
+• If a file is deleted in put.io or on the device, the app notices. It shows "Removed from this device" and a "Download Again" button.
+• Subtitles in your languages are saved with each download.
+• On This Device in Library is now one card per movie or show.
+
+Menus (iPhone, iPad, Mac, Apple TV)
+• Every long-press menu has "Go to Movie" or "Go to Show".
+• "Mark as Watched" and "Mark as Unwatched" for episodes, seasons, movies and shows. Title pages have a new ⋯ button for it.
+
+Player (iPhone, iPad, Mac, Apple TV)
+• An Audio button next to Subtitles when a file has more than one audio track. On Apple TV, Apple's player has its own Audio menu.
+
+Profiles (iPhone, iPad, Mac, Apple TV)
+• A new device shows "Getting your profiles…" before "Who's watching?".
+• Up to 100 profiles.
+• Guest is built in and can't be deleted. It keeps no history, My List, ratings or IMDb.
+
+OpenSubtitles (iPhone, iPad, Mac, Apple TV)
+• Enter it once. It is saved in your put.io, so all your devices use it.
+• If you delete the settings file in put.io, every device is signed out of OpenSubtitles.
+
+Please try
+• Download several things at once, then pause and resume them.
+• Delete a downloaded file and see the app notice.
+• Mark a season as unwatched.
+• Play a file from put.io with more than one audio language and check that the Audio button lists every language. We couldn't check this one ourselves.
+• Add put.io on a new device and watch the loading screen.
+• Pick Guest and check that nothing is remembered.
+• Enter OpenSubtitles on one device and see another device pick it up.

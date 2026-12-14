@@ -39,8 +39,9 @@ Causes (read from main 10246b5; file:line in the investigation notes):
   put.io's "needs converting" flag is missing.
 - iPhone/iPad: when an Apple-stream download fails at any step (playlist check, task error), delete its partial
   download, remember "built-in player" for the file (as the player does) and download the original file instead.
-- Mac: when the Apple-stream download fails, ask put.io for the MP4 (the path the Mac player uses), show
-  "Converting for Mac…" while put.io converts, then download the MP4.
+- Mac: when the Apple-stream download fails, ask put.io to convert the file (the path the Mac player uses), show
+  "Converting for Mac…" while put.io converts, then stream the converted file. (As built: put.io gives no MP4 download
+  link, so the Mac downloads the converted stream, not an MP4 file.)
 - Never show a raw system error. Messages:
   - no connection: "Waiting for a connection" (the download continues by itself when the connection is back)
   - not enough space: "Not enough space on this device"
@@ -111,14 +112,19 @@ Causes (read from main 10246b5; file:line in the investigation notes):
   every episode.
 - Watched writes a watched title mark (newest wins), the finished position and a watch-log entry, the same as finishing
   playback. Unwatched writes an unwatched title mark, clears the positions of every copy, drops the auto-clean
-  "finished" entry and adds a watch-log entry with watched = false so other devices follow. For the main profile it
+  "finished" entry and adds a watch-log entry with a new `unwatched: true` key (not `watched = false`) so other devices follow. For the main profile it
   also clears put.io's `start_from` and marks the item played / unplayed on Plex and Jellyfin.
+- A show's "all watched" is judged by its copies in the library (the episodes the library knows about).
+- Known gaps: copies that exist only on a device (not in the library) are not counted; and a put.io reset race (a reset
+  from put.io can bring back a position that was just cleared).
 - Guest can't mark (nothing is recorded); the items are hidden there.
 
 ## 9. Audio button (iOS, Mac; check Apple TV)
 
 - When the playing file has more than one audio track, an "Audio" button (speaker icon) sits next to "Subtitles" in
-  every player layout. It opens a menu of the tracks (language, name, channels such as "5.1"), the current one checked.
+  every player layout. It opens a menu of the tracks (language, name, channels such as "5.1"), the current one checked. As built: put.io's HLS track
+  labels carry no channel count, so none is shown for them. The audio choice moved out of the Subtitles sheet into
+  this button.
 - Apple TV: keep the built-in player's Audio menu; make sure Apple's player offers its own audio picker for a
   multi-audio file, and add an Audio menu to its transport bar if it doesn't.
 - Check whether put.io's stream carries every audio track. If it carries only one, the Audio menu adds
@@ -162,7 +168,8 @@ Causes (read from main 10246b5; file:line in the investigation notes):
   kept as read).
 - Entering them in Settings on any device writes the file; every device reads it at launch and after a profile refresh
   and signs in by itself. Signing out of OpenSubtitles removes the account from the file. The Keychain keeps a copy for
-  offline use. The bundled key, when the app has one, is still used when the file has no key.
+  offline use. A device copies its Keychain values into the file only on its first read per put.io account; an
+  account switch forgets the Keychain values; deleting the file in put.io signs every device out of OpenSubtitles. The bundled key, when the app has one, is still used when the file has no key.
 - Settings footer: "Saved in your put.io, so all your devices use it."
 - Kids and Guest don't see this section.
 
