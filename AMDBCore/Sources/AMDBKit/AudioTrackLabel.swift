@@ -61,8 +61,14 @@ public enum AudioTrackLabel {
 
     private static func label(_ track: AudioTrackInfo, number: Int, locale: Locale) -> String {
         let language = languageName(track.language, locale: locale)
-        let channels = channelsText(track.channels)
-        let name = usefulName(track.name, language: language, code: track.language, channels: channels)
+        var channels = channelsText(track.channels)
+        var name = usefulName(track.name, language: language, code: track.language, channels: channels)
+        // A layout in the name ("English (5.1)", "Commentary (5.1)") reads as the channels, which a stream may not tell.
+        if let found = name.map(splitLayout) {
+            name = found.name
+            if channels == nil { channels = found.layout }
+        }
+        if let current = name, let channels, current.caseInsensitiveCompare(channels) == .orderedSame { name = nil }
         let first = language ?? name ?? "Track \(number)"
         let rest = language == nil ? [channels] : [name, channels]
         return ([first] + rest.compactMap { $0 }).joined(separator: " · ")
@@ -101,11 +107,43 @@ public enum AudioTrackLabel {
                 name = String(name.dropFirst(language.count)).trimmingCharacters(in: .whitespaces)
             }
         }
+        // What's left in brackets: "(5.1)", "(Commentary)".
+        if name.hasPrefix("("), name.hasSuffix(")"), name.count > 2 {
+            name = String(name.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+        }
         let lower = name.lowercased()
         if let code, !code.isEmpty, lower == code.lowercased() || LanguageMatcher.normalize(lower) == LanguageMatcher.normalize(code) {
             return nil
         }
         if let channels, lower == channels.lowercased() { return nil }
         return name.isEmpty ? nil : name
+    }
+
+    /// A channel layout as the menu says it ("5.1", "Stereo"), when the text is one: "2.0", "stereo", "5.1", "6ch".
+    private static func layout(_ text: String) -> String? {
+        let lower = text.trimmingCharacters(in: .whitespaces).lowercased()
+        switch lower {
+        case "mono", "1.0": return "Mono"
+        case "stereo", "2.0": return "Stereo"
+        default: break
+        }
+        if lower.range(of: #"^\d\.\d$"#, options: .regularExpression) != nil { return lower }
+        if let match = lower.firstMatch(of: /^(\d+) ?ch(annels)?$/), let count = Int(match.1) { return channelsText(count) }
+        return nil
+    }
+
+    /// A name that is a layout, or ends with one in brackets or after a space: the rest of the name and the layout.
+    private static func splitLayout(_ name: String) -> (name: String?, layout: String?) {
+        if let whole = layout(name) { return (nil, whole) }
+        if name.hasSuffix(")"), let open = name.lastIndex(of: "("),
+           let found = layout(String(name[name.index(after: open)..<name.index(before: name.endIndex)])) {
+            let rest = name[..<open].trimmingCharacters(in: .whitespaces)
+            return (rest.isEmpty ? nil : rest, found)
+        }
+        if let space = name.lastIndex(of: " "), let found = layout(String(name[name.index(after: space)...])) {
+            let rest = name[..<space].trimmingCharacters(in: .whitespaces)
+            return (rest.isEmpty ? nil : rest, found)
+        }
+        return (name, nil)
     }
 }

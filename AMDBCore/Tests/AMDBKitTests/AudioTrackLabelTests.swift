@@ -41,6 +41,18 @@ struct AudioTrackLabelTests {
             == ["English · Stereo", "Spanish · 5.1", "Spanish · Commentary", "German · 5.1", "French"])
     }
 
+    /// put.io-style names that carry the layout in brackets: "English (5.1)" reads "English · 5.1", and a name's own
+    /// layout fills in channels the stream doesn't tell.
+    @Test func layoutInTheName() {
+        #expect(labels([AudioTrackInfo(language: "en", name: "English (5.1)")]) == ["English · 5.1"])
+        #expect(labels([AudioTrackInfo(language: "en", name: "English (5.1)", channels: 6)]) == ["English · 5.1"])
+        #expect(labels([AudioTrackInfo(language: "es", name: "Spanish (Commentary)"),
+                        AudioTrackInfo(language: "fr", name: "Commentary (5.1)"),
+                        AudioTrackInfo(language: "de", name: "Stereo"),
+                        AudioTrackInfo(language: "it", name: "Italian 2.0", channels: 2)])
+            == ["Spanish · Commentary", "French · Commentary · 5.1", "German · Stereo", "Italian · Stereo"])
+    }
+
     /// The built-in player names an untitled track "ENG (dca)" or "Track 2 (ac3)": nothing to add.
     @Test func madeUpNamesAreDropped() {
         #expect(labels([AudioTrackInfo(language: "eng", name: "ENG (dca)", channels: 2),

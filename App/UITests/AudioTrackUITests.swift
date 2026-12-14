@@ -2,8 +2,8 @@ import XCTest
 
 /// The player's Audio button: only with more than one audio track, a menu of the tracks (language, name, channels),
 /// the one playing checked. Needs the test videos served locally (see BuiltInPlayerUITests): multi_audio.mkv and
-/// multi_audio.mp4 (English stereo + Spanish 5.1 "Commentary"), and h264_dts_nosubs.mkv (one track). Skipped when the
-/// server isn't running.
+/// multi_audio.mp4 (English stereo + Spanish 5.1, called "Commentary" in the MKV), and h264_dts_nosubs.mkv (one
+/// track). Skipped when the server isn't running.
 @MainActor
 final class AudioTrackUITests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
@@ -18,11 +18,43 @@ final class AudioTrackUITests: XCTestCase {
         try chooseSecondTrack(app, first: "English · Stereo", second: "Spanish · Commentary · 5.1", shots: "\(device)-builtin")
     }
 
-    /// MP4 (AAC stereo + Dolby Digital 5.1): Apple's player plays it, and its tracks come from the media selection.
+    /// MP4 (AAC stereo + AAC 5.1, 6 channels): Apple's player plays it, and its tracks come from the media selection.
     func testApplePlayerAudioMenu() throws {
         try requireServer("multi_audio.mp4")
         let app = launch("multi_audio.mp4")
         try chooseSecondTrack(app, first: "English · Stereo", second: "Spanish · 5.1", shots: "\(device)-apple")
+    }
+
+    /// The controls hide again a few seconds after the menu closes: after a choice, and after closing it untouched.
+    func testControlsHideAfterTheAudioMenu() throws {
+        try requireServer("multi_audio.mp4")
+        let app = launch("multi_audio.mp4")
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 20))
+        let audio = app.buttons["Audio"]
+        for _ in 0..<20 where !audio.exists {
+            sleep(1)
+            showControls(app)
+        }
+        XCTAssertTrue(audio.exists, "the Audio button shows with two tracks")
+
+        // Choose a track: the controls hide.
+        openAudio(app)
+        let spanish = app.buttons["Spanish · 5.1"]
+        XCTAssertTrue(spanish.waitForExistence(timeout: 5))
+        sleep(5)
+        // (The open menu covers the rest, so nothing else is hittable: the controls are there, and the menu with them.)
+        XCTAssertTrue(app.buttons["Close"].exists, "the controls stay up while the menu is open")
+        XCTAssertTrue(spanish.exists, "the menu stays open")
+        spanish.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(6)
+        XCTAssertFalse(app.buttons["Close"].exists, "the controls hide after a choice")
+
+        // Close the menu without choosing: they hide too.
+        openAudio(app)
+        XCTAssertTrue(app.buttons["English · Stereo"].waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        sleep(6)
+        XCTAssertFalse(app.buttons["Close"].exists, "the controls hide after the menu closes")
     }
 
     /// One audio track: no Audio button (Subtitles still there).
@@ -50,9 +82,12 @@ final class AudioTrackUITests: XCTestCase {
         }
         XCTAssertTrue(audio.exists, "the Audio button shows with two tracks")
         XCTAssertEqual(audio.value as? String, first, "the first track plays")
-        // Next to Subtitles.
+        // Right after Subtitles, on the same row.
         let subtitles = app.buttons["Subtitles"]
-        if subtitles.exists { XCTAssertEqual(subtitles.frame.midY, audio.frame.midY, accuracy: 30) }
+        XCTAssertTrue(subtitles.exists)
+        XCTAssertEqual(subtitles.frame.midY, audio.frame.midY, accuracy: 30)
+        XCTAssertGreaterThanOrEqual(audio.frame.minX, subtitles.frame.maxX, "Audio comes after Subtitles")
+        XCTAssertLessThan(audio.frame.minX - subtitles.frame.maxX, 30, "with nothing between them")
         shot("\(shots)-audio-button")
 
         openAudio(app)

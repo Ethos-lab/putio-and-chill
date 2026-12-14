@@ -567,15 +567,7 @@ struct PlayerControlsView: View {
 
     private func pillButton(_ symbol: String, title: String?, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol)
-                if let title { Text(title) }
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
-            .glassCapsule()
-            .contentShape(Capsule())
+            PillFace(symbol: symbol, title: title)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -584,10 +576,9 @@ struct PlayerControlsView: View {
     /// The file has more than one audio track: the Audio button shows (every layout, next to Subtitles).
     private var hasAudioChoice: Bool { engine.audioTracks.count > 1 }
 
-    /// "Audio": a menu of the tracks; the controls stay up while it's open (it closes with them).
+    /// "Audio": a menu of the tracks; the controls stay up while it's open and hide a few seconds after it closes.
     private func audioMenu(_ look: AudioMenu.Look) -> some View {
         AudioMenu(engine: engine, tracks: engine.audioTracks, current: engine.currentAudioID, look: look, open: $audioMenuOpen)
-            .equatable()
     }
 
     /// The elapsed time, which opens Go to Time (every layout). VoiceOver reads "Go to Time" and the time.
@@ -977,11 +968,7 @@ extension PlayerControlsView {
 
     private func deckTile(_ symbol: String, title: String, glow: Double, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            SideItem(symbol: symbol, title: title, large: true)
-                .frame(maxWidth: .infinity)
-                .frame(height: 64)
-                .modifier(FoldTileBackground(glow: glow, plain: !foldEffects))
-                .contentShape(RoundedRectangle(cornerRadius: 18))
+            DeckTileFace(symbol: symbol, title: title, glow: glow, plain: !foldEffects)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -1048,11 +1035,12 @@ private struct SideColumnClearance: ViewModifier {
     }
 }
 
-/// The Audio button's menu: the tracks (language, name, channels), the one playing checked. VoiceOver reads the one
-/// playing as its value. It redraws only when the tracks, the one playing or its look change: rebuilt on every tick
-/// of the clock, an open menu dropped its taps.
-private struct AudioMenu: View, Equatable {
-    enum Look: Equatable {
+/// The Audio button: its face drawn like the buttons beside it, and over it a UIKit menu button listing the tracks
+/// (language, name, channels), the one playing checked. VoiceOver reads the one playing as its value.
+/// UIKit, not a SwiftUI Menu: it says when the menu opens and closes (a SwiftUI Menu doesn't, and the controls then
+/// never hid again), and redrawing the face on every tick of the clock or glow doesn't rebuild an open menu.
+private struct AudioMenu: View {
+    enum Look {
         /// The bottom bar's capsule, "Audio" beside the icon on a regular width.
         case pill(title: Bool)
         /// iPhone Duo open: the side column.
@@ -1067,60 +1055,149 @@ private struct AudioMenu: View, Equatable {
     let look: Look
     @Binding var open: Bool
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.tracks == rhs.tracks && lhs.current == rhs.current && lhs.look.rounded == rhs.look.rounded
-    }
-
     var body: some View {
-        Menu {
-            Picker("Audio", selection: Binding(get: { current ?? "" }, set: { engine.selectAudio(id: $0) })) {
-                ForEach(tracks) { track in
-                    Text(track.name).tag(track.id)
-                }
+        face
+            .accessibilityHidden(true)
+            .overlay {
+                AudioMenuButton(tracks: tracks, current: current,
+                                choose: { engine.selectAudio(id: $0) }, setOpen: { open = $0 })
             }
-            .pickerStyle(.inline)
-            .onAppear { open = true }
-            .onDisappear { open = false }
-        } label: {
-            label
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .tint(.white)
-        .accessibilityLabel("Audio")
-        .accessibilityValue(tracks.first { $0.id == current }?.name ?? "")
-        .accessibilityIdentifier("player-audio")
     }
 
-    @ViewBuilder private var label: some View {
+    @ViewBuilder private var face: some View {
         switch look {
         case let .pill(title):
-            HStack(spacing: 6) {
-                Image(systemName: "speaker.wave.2")
-                if title { Text("Audio") }
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
-            .glassCapsule()
-            .contentShape(Capsule())
+            PillFace(symbol: "speaker.wave.2", title: title ? "Audio" : nil)
         case let .side(title):
             SideItem(symbol: "speaker.wave.2", title: title ? "Audio" : nil)
         case let .deck(glow, plain):
-            SideItem(symbol: "speaker.wave.2", title: "Audio", large: true)
-                .frame(maxWidth: .infinity)
-                .frame(height: 64)
-                .modifier(FoldTileBackground(glow: glow, plain: plain))
-                .contentShape(RoundedRectangle(cornerRadius: 18))
+            DeckTileFace(symbol: "speaker.wave.2", title: "Audio", glow: glow, plain: plain)
         }
     }
 }
 
-private extension AudioMenu.Look {
-    /// The glow in steps of 0.05, so a glow drifting with the picture doesn't redraw the menu all the time.
-    var rounded: Self {
-        if case let .deck(glow, plain) = self { return .deck(glow: (glow * 20).rounded() / 20, plain: plain) }
-        return self
+/// A clear button over the Audio face whose tap opens the tracks' menu.
+private struct AudioMenuButton: UIViewRepresentable {
+    let tracks: [PlayerAudioTrack]
+    let current: String?
+    let choose: (String) -> Void
+    let setOpen: (Bool) -> Void
+
+    func makeUIView(context: Context) -> MenuButton {
+        let button = MenuButton(type: .custom)
+        button.showsMenuAsPrimaryAction = true
+        // English first, top to bottom, whichever way the menu opens.
+        button.preferredMenuElementOrder = .fixed
+        button.accessibilityLabel = "Audio"
+        button.accessibilityIdentifier = "player-audio"
+        button.showsLargeContentViewer = true
+        button.largeContentTitle = "Audio"
+        button.largeContentImage = UIImage(systemName: "speaker.wave.2")
+        return button
+    }
+
+    func updateUIView(_ button: MenuButton, context: Context) {
+        button.setOpen = setOpen
+        button.accessibilityValue = tracks.first { $0.id == current }?.name
+        // Only a change of tracks or of the one playing rebuilds the menu (an open menu keeps its taps).
+        let shown = tracks.map(\.id) + tracks.map(\.name) + [current ?? ""]
+        guard shown != button.shown else { return }
+        button.shown = shown
+        // Before a track is known none is checked.
+        button.menu = UIMenu(options: .singleSelection, children: tracks.map { track in
+            UIAction(title: track.name, state: track.id == current ? .on : .off) { [weak button] _ in
+                choose(track.id)
+                button?.setOpen?(false)
+            }
+        })
+    }
+}
+
+/// Says when its menu opens and closes (however it closes: a choice, a tap outside, Esc).
+/// On a Mac the menu is AppKit's: the interaction ends as soon as it opens, and AppKit says when it closes.
+private final class MenuButton: UIButton {
+    var setOpen: ((Bool) -> Void)?
+    var shown: [String] = []
+    #if targetEnvironment(macCatalyst)
+    /// This button just opened a menu, which AppKit is about to show; then AppKit is showing it.
+    private var opening = false
+    private var showing = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(appKitMenuBegan), name: Notification.Name("NSMenuDidBeginTrackingNotification"), object: nil)
+        center.addObserver(self, selector: #selector(appKitMenuEnded), name: Notification.Name("NSMenuDidEndTrackingNotification"), object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func appKitMenuBegan() {
+        guard opening else { return }
+        opening = false
+        showing = true
+        setOpen?(true)
+    }
+
+    @objc private func appKitMenuEnded() {
+        guard showing else { return }
+        showing = false
+        setOpen?(false)
+    }
+    #endif
+
+    override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                         willDisplayMenuFor configuration: UIContextMenuConfiguration,
+                                         animator: (any UIContextMenuInteractionAnimating)?) {
+        super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+        #if targetEnvironment(macCatalyst)
+        opening = true
+        #else
+        setOpen?(true)
+        #endif
+    }
+
+    override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                         willEndFor configuration: UIContextMenuConfiguration,
+                                         animator: (any UIContextMenuInteractionAnimating)?) {
+        super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+        #if !targetEnvironment(macCatalyst)
+        setOpen?(false)
+        #endif
+    }
+}
+
+/// The bottom bar's capsule button face: an icon, with its title on a regular width.
+private struct PillFace: View {
+    let symbol: String
+    let title: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+            if let title { Text(title) }
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+        .glassCapsule()
+        .contentShape(Capsule())
+    }
+}
+
+/// A half-folded tile's face (below the fold).
+private struct DeckTileFace: View {
+    let symbol: String
+    let title: String
+    let glow: Double
+    let plain: Bool
+
+    var body: some View {
+        SideItem(symbol: symbol, title: title, large: true)
+            .frame(maxWidth: .infinity)
+            .frame(height: 64)
+            .modifier(FoldTileBackground(glow: glow, plain: plain))
+            .contentShape(RoundedRectangle(cornerRadius: 18))
     }
 }
 

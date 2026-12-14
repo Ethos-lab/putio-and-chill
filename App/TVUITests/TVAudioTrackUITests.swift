@@ -27,6 +27,9 @@ final class TVAudioTrackUITests: XCTestCase {
         XCTAssertTrue(audio.waitForExistence(timeout: 5), "Apple's player shows its Audio button")
         XCTAssertEqual(audio.label, "Audio")
         XCTAssertEqual(app.cells.matching(NSPredicate(format: "label == 'Audio'")).count, 1, "one Audio button, Apple's")
+        // Focus starts on the first of the app's three items (Subtitles, Go to Time, Sleep Timer); Apple's Audio
+        // comes after them. AVKit doesn't report focus on its own items, so a change to the app's items changes this
+        // count (the test then fails at the menu below, not falsely passes).
         for _ in 0..<3 { remote.press(.right); usleep(500_000) }
         attach("tv-apple-audio-button")
         remote.press(.select)
