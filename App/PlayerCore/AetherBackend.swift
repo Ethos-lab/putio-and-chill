@@ -81,7 +81,8 @@ final class AetherBackend: NSObject, PlayerBackend {
             .store(in: &subscriptions)
         player.$audioTracks.combineLatest(player.$activeAudioTrackIndex)
             .sink { [weak self] tracks, active in
-                self?.engine?.audioTracks = tracks.map { PlayerAudioTrack(id: String($0.id), name: Self.audioName($0)) }
+                let names = Self.audioNames(tracks)
+                self?.engine?.audioTracks = zip(tracks, names).map { PlayerAudioTrack(id: String($0.id), name: $1) }
                 self?.engine?.currentAudioID = active.map(String.init)
             }
             .store(in: &subscriptions)
@@ -310,15 +311,12 @@ final class AetherBackend: NSObject, PlayerBackend {
 
     static let imageCodecs: Set<String> = ["hdmv_pgs_subtitle", "pgssub", "dvb_subtitle", "dvbsub", "dvd_subtitle", "dvdsub", "xsub"]
 
-    /// "English · DTS 5.1"
-    static func audioName(_ track: TrackInfo) -> String {
-        let language = track.language.flatMap { Locale.current.localizedString(forLanguageCode: $0) }
-        let codec = ["dts": "DTS", "truehd": "TrueHD", "ac3": "Dolby Digital", "eac3": "Dolby Digital+", "aac": "AAC", "mp3": "MP3",
-                     "flac": "FLAC", "opus": "Opus", "vorbis": "Vorbis"][track.codec] ?? track.codec.uppercased()
-        let channels = switch track.channels { case 1: "Mono"; case 2: "Stereo"; case 6: "5.1"; case 8: "7.1"; default: "" }
-        let detail = [codec, channels].filter { !$0.isEmpty }.joined(separator: " ")
-        let name = track.name.isEmpty ? nil : track.name
-        return [language ?? name ?? "Track \(track.id)", detail].joined(separator: " · ")
+    /// The Audio menu's rows: "English · Stereo", "Spanish · Commentary · 5.1" (see `AudioTrackLabel`).
+    static func audioNames(_ tracks: [TrackInfo]) -> [String] {
+        AudioTrackLabel.labels(tracks.map {
+            AudioTrackInfo(language: $0.language, name: $0.name.isEmpty && $0.isCommentary ? "Commentary" : $0.name,
+                           channels: $0.channels, codec: AudioTrackLabel.codecName($0.codec))
+        })
     }
 
     static func subtitleName(_ track: TrackInfo) -> String {

@@ -562,6 +562,7 @@ private struct TVBuiltInPanel: View {
                                     .font(.system(size: 26))
                                 }
                                 .buttonStyle(TVPanelRowStyle())
+                                .accessibilityAddTraits(item.isOn ? .isSelected : [])
                             } else {
                                 Text(item.title).font(.system(size: 22, weight: .semibold)).foregroundStyle(TVMetrics.secondaryText)
                                     .padding(.top, 12).padding(.leading, 20)

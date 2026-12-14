@@ -127,6 +127,9 @@ final class PlayerViewController: UIViewController, @MainActor AVPictureInPictur
             return
         }
         pip?.delegate = nil
+        // Let go of the old controller first: made for the same layer while the old one lived, the new one read the
+        // old one through the layer after it was gone (a crash on iPad when an audio switch rebuilt the picture).
+        pip = nil
         pip = engine.backend.makePictureInPicture()
         pip?.canStartPictureInPictureAutomaticallyFromInline = true
         pip?.delegate = self

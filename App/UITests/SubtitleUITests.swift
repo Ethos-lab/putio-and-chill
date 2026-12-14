@@ -84,8 +84,8 @@ final class SubtitleUITests: XCTestCase {
         let timingHeader = app.staticTexts["subtitles-section-timing"]
         XCTAssertTrue(timingHeader.waitForExistence(timeout: 5), "the Timing section has its header")
         XCTAssertLessThan(timingHeader.frame.minY, timing.frame.minY)
-        // At the top of the sheet nothing else sits above Timing (AirPlay, Audio, Style, Off come after it).
-        let others = [app.staticTexts["subtitles-section-airplay"], app.staticTexts["subtitles-section-audio"],
+        // At the top of the sheet nothing else sits above Timing (AirPlay, Style, Off come after it).
+        let others = [app.staticTexts["subtitles-section-airplay"],
                       app.descendants(matching: .any)["subtitle-style"].firstMatch, app.buttons["subtitle-off"]]
         let present = others.filter(\.exists)
         XCTAssertFalse(present.isEmpty, "some section follows Timing on screen")

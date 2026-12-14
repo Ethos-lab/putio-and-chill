@@ -85,6 +85,7 @@ struct PlayerControlsView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var scrubbing: Double?
     @State private var showOptions = false
+    @State private var audioMenuOpen = false
     /// Go to Time (tap the elapsed time): the alert, what's typed, and whether the last try wasn't a time.
     @State private var goToTimeShown = false
     @State private var goToTimeText = ""
@@ -143,6 +144,7 @@ struct PlayerControlsView: View {
         // Playing or pausing (from here, Control Center or the sleep timer) shows them for a few seconds.
         .onChange(of: engine.isPlaying) { _, _ in poke() }
         .onChange(of: showOptions) { _, open in if !open { poke() } }
+        .onChange(of: audioMenuOpen) { _, open in if !open { poke() } }
     }
 
     // MARK: Layout
@@ -368,6 +370,9 @@ struct PlayerControlsView: View {
                     pillButton(showing ? "captions.bubble.fill" : "captions.bubble",
                                title: regular ? "Subtitles" : nil, label: "Subtitles") { showOptions = true }
                 }
+                if hasAudioChoice {
+                    audioMenu(.pill(title: regular))
+                }
                 if let label = chrome.nextLabel {
                     pillButton("forward.end.fill", title: regular ? "Next" : nil, label: "Next episode \(label)") { chrome.onNext() }
                 }
@@ -535,7 +540,7 @@ struct PlayerControlsView: View {
     /// They stay up while something is open, at the end of the video, after an error, and with VoiceOver on.
     private func autoHide() async {
         try? await Task.sleep(for: .seconds(3))
-        guard !Task.isCancelled, scrubbing == nil, !showOptions, !goToTimeShown, !halfFolded, !atEnd,
+        guard !Task.isCancelled, scrubbing == nil, !showOptions, !audioMenuOpen, !goToTimeShown, !halfFolded, !atEnd,
               !engine.status.isFailed, !UIAccessibility.isVoiceOverRunning else { return }
         withAnimation(.easeInOut(duration: 0.3)) { chrome.controlsVisible = false }
     }
@@ -574,6 +579,15 @@ struct PlayerControlsView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+
+    /// The file has more than one audio track: the Audio button shows (every layout, next to Subtitles).
+    private var hasAudioChoice: Bool { engine.audioTracks.count > 1 }
+
+    /// "Audio": a menu of the tracks; the controls stay up while it's open (it closes with them).
+    private func audioMenu(_ look: AudioMenu.Look) -> some View {
+        AudioMenu(engine: engine, tracks: engine.audioTracks, current: engine.currentAudioID, look: look, open: $audioMenuOpen)
+            .equatable()
     }
 
     /// The elapsed time, which opens Go to Time (every layout). VoiceOver reads "Go to Time" and the time.
@@ -686,9 +700,10 @@ extension PlayerControlsView {
             if chrome.subtitles != nil {
                 sideButton(subtitlesShowing ? "captions.bubble.fill" : "captions.bubble", title: labels ? "Subtitles" : nil,
                            label: "Subtitles") { showOptions = true }
-                if engine.audioTracks.count > 1 {
-                    sideButton("speaker.wave.2", title: labels ? "Audio" : nil, label: "Audio") { showOptions = true }
-                }
+            }
+            if hasAudioChoice {
+                audioMenu(.side(title: labels))
+                    .accessibilityShowsLargeContentViewer { Label("Audio", systemImage: "speaker.wave.2") }
             }
             if chrome.pipSupported {
                 sideButton(chrome.pipActive ? "pip.exit" : "pip.enter", title: labels ? "PiP" : nil, label: "Picture in Picture") {
@@ -914,9 +929,9 @@ extension PlayerControlsView {
                     deckTile(subtitlesShowing ? "captions.bubble.fill" : "captions.bubble", title: "Subtitles", glow: glow) {
                         showOptions = true
                     }
-                    if engine.audioTracks.count > 1 {
-                        deckTile("speaker.wave.2", title: "Audio", glow: glow) { showOptions = true }
-                    }
+                }
+                if hasAudioChoice {
+                    audioMenu(.deck(glow: glow, plain: !foldEffects))
                 }
                 if let details = chrome.detailsLabel {
                     let show = chrome.subtitle != nil
@@ -1030,6 +1045,82 @@ private struct SideColumnClearance: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// The Audio button's menu: the tracks (language, name, channels), the one playing checked. VoiceOver reads the one
+/// playing as its value. It redraws only when the tracks, the one playing or its look change: rebuilt on every tick
+/// of the clock, an open menu dropped its taps.
+private struct AudioMenu: View, Equatable {
+    enum Look: Equatable {
+        /// The bottom bar's capsule, "Audio" beside the icon on a regular width.
+        case pill(title: Bool)
+        /// iPhone Duo open: the side column.
+        case side(title: Bool)
+        /// iPhone Duo half-folded: a tile below the fold.
+        case deck(glow: Double, plain: Bool)
+    }
+
+    let engine: PlayerEngine
+    let tracks: [PlayerAudioTrack]
+    let current: String?
+    let look: Look
+    @Binding var open: Bool
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.tracks == rhs.tracks && lhs.current == rhs.current && lhs.look.rounded == rhs.look.rounded
+    }
+
+    var body: some View {
+        Menu {
+            Picker("Audio", selection: Binding(get: { current ?? "" }, set: { engine.selectAudio(id: $0) })) {
+                ForEach(tracks) { track in
+                    Text(track.name).tag(track.id)
+                }
+            }
+            .pickerStyle(.inline)
+            .onAppear { open = true }
+            .onDisappear { open = false }
+        } label: {
+            label
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .tint(.white)
+        .accessibilityLabel("Audio")
+        .accessibilityValue(tracks.first { $0.id == current }?.name ?? "")
+        .accessibilityIdentifier("player-audio")
+    }
+
+    @ViewBuilder private var label: some View {
+        switch look {
+        case let .pill(title):
+            HStack(spacing: 6) {
+                Image(systemName: "speaker.wave.2")
+                if title { Text("Audio") }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+            .glassCapsule()
+            .contentShape(Capsule())
+        case let .side(title):
+            SideItem(symbol: "speaker.wave.2", title: title ? "Audio" : nil)
+        case let .deck(glow, plain):
+            SideItem(symbol: "speaker.wave.2", title: "Audio", large: true)
+                .frame(maxWidth: .infinity)
+                .frame(height: 64)
+                .modifier(FoldTileBackground(glow: glow, plain: plain))
+                .contentShape(RoundedRectangle(cornerRadius: 18))
+        }
+    }
+}
+
+private extension AudioMenu.Look {
+    /// The glow in steps of 0.05, so a glow drifting with the picture doesn't redraw the menu all the time.
+    var rounded: Self {
+        if case let .deck(glow, plain) = self { return .deck(glow: (glow * 20).rounded() / 20, plain: plain) }
+        return self
     }
 }
 

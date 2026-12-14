@@ -96,25 +96,6 @@ struct SubtitleSheet: View {
                         Text("AirPlay").accessibilityIdentifier("subtitles-section-airplay")
                     }
                 }
-                if let engine, engine.audioTracks.count > 1 {
-                    Section {
-                        ForEach(engine.audioTracks) { track in
-                            Button { engine.selectAudio(id: track.id) } label: {
-                                HStack {
-                                    Text(track.name).foregroundStyle(.primary)
-                                    Spacer()
-                                    if engine.currentAudioID == track.id {
-                                        Image(systemName: "checkmark").foregroundStyle(Theme.good).fontWeight(.semibold)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    } header: {
-                        Text("Audio").accessibilityIdentifier("subtitles-section-audio")
-                    }
-                }
                 Section {
                     if let style {
                         NavigationLink { SubtitleStyleEditor(style: style) } label: {
@@ -185,7 +166,7 @@ struct SubtitleSheet: View {
                     } header: { Text("OpenSubtitles") }
                 }
             }
-            .navigationTitle((engine?.audioTracks.count ?? 0) > 1 ? "Audio & Subtitles" : "Subtitles")
+            .navigationTitle("Subtitles")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }

@@ -313,10 +313,41 @@ final class AVPlayerBackend: PlayerBackend {
         guard let item = player.currentItem, let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) else { return }
         audioGroup = group
         audioOptions = group.options
-        engine?.audioTracks = group.options.enumerated().map { PlayerAudioTrack(id: String($0.offset), name: $0.element.displayName) }
+        let names = AudioTrackLabel.labels(await Self.audioInfo(group.options, in: item.asset))
+        engine?.audioTracks = names.enumerated().map { PlayerAudioTrack(id: String($0.offset), name: $0.element) }
         if let selected = item.currentMediaSelection.selectedMediaOption(in: group), let index = group.options.firstIndex(of: selected) {
             engine?.currentAudioID = String(index)
         }
+    }
+
+    /// What the Audio menu says about each track: its language, its name (an HLS rendition's NAME), and for a file
+    /// (a downloaded copy, an MP4) its channels, from the track the option stands for.
+    private static func audioInfo(_ options: [AVMediaSelectionOption], in asset: AVAsset) async -> [AudioTrackInfo] {
+        let tracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+        var channelsByID: [CMPersistentTrackID: Int] = [:]
+        for track in tracks {
+            let formats = (try? await track.load(.formatDescriptions)) ?? []
+            if let channels = formats.first.flatMap({ CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mChannelsPerFrame }) {
+                channelsByID[track.trackID] = Int(channels)
+            }
+        }
+        var infos: [AudioTrackInfo] = []
+        for (index, option) in options.enumerated() {
+            let title = AVMetadataItem.metadataItems(from: option.commonMetadata, filteredByIdentifier: .commonIdentifierTitle).first
+            let name = try? await title?.load(.stringValue)
+            // A file's option names its track (an undocumented key: fall back to the order when it's missing).
+            let trackID = (option.propertyList() as? [String: Any])?["MediaSelectionOptionsPersistentID"] as? Int
+            let channels = trackID.flatMap { channelsByID[CMPersistentTrackID($0)] }
+                ?? (options.count == tracks.count ? channelsByID[tracks[index].trackID] : nil)
+            let codec = option.mediaSubTypes.first.flatMap { AudioTrackLabel.codecName(Self.fourCC($0.uint32Value)) }
+            infos.append(AudioTrackInfo(language: option.extendedLanguageTag ?? option.locale?.identifier, name: name,
+                                        channels: channels, codec: codec))
+        }
+        return infos
+    }
+
+    private static func fourCC(_ code: UInt32) -> String {
+        String(bytes: [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }, encoding: .ascii) ?? ""
     }
 
     /// A file's chapters, for credits detection (see `AssetChapters`).
