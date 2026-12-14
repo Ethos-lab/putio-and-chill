@@ -423,7 +423,12 @@ struct FakeCatalog: CatalogService {
         guard let detail = details[id] else { throw AppError.http(service: "tmdb", status: 404) }
         return try guarded(detail)
     }
-    func season(tvID: Int, number: Int) async throws -> [Episode] { try guarded(seasons[number] ?? []) }
+    /// Makes season lookups slow, to switch profile while a mark waits for TMDB.
+    var seasonDelay: Duration = .zero
+    func season(tvID: Int, number: Int) async throws -> [Episode] {
+        if seasonDelay > .zero { try? await Task.sleep(for: seasonDelay) }
+        return try guarded(seasons[number] ?? [])
+    }
     var people: [Int: PersonDetail] = [:]
     var collections: [Int: CollectionDetail] = [:]
     var discovered: [CatalogItem] = []

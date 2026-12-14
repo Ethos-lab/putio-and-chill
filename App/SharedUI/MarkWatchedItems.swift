@@ -8,11 +8,18 @@ import SwiftUI
 struct MarkWatchedItems: View {
     let state: WatchedState
     var season = false
+    /// TMDB is listing the show's episodes for a mark already chosen: one disabled "Marking…" item instead.
+    var busy = false
     let mark: @MainActor (Bool) async -> Void
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if !app.isGuest {
+        if app.isGuest {
+            EmptyView()
+        } else if busy {
+            Button {} label: { Label("Marking…", systemImage: "hourglass") }
+                .disabled(true)
+        } else {
             if state.offersWatched {
                 Button { Task { await mark(true) } } label: {
                     Label(season ? "Mark Season as Watched" : "Mark as Watched", systemImage: "checkmark.circle")
@@ -32,7 +39,7 @@ extension MarkWatchedItems {
     init(title item: CatalogItem, app: AppModel) {
         let tmdbID = item.tmdbID
         if item.mediaType == .tv {
-            self.init(state: app.library.showWatchState(tmdbID: tmdbID)) { watched in
+            self.init(state: app.library.showWatchState(tmdbID: tmdbID), busy: app.markingTitles.contains(tmdbID)) { watched in
                 await app.setWatched(watched, .show(tmdbID: tmdbID))
             }
         } else {
@@ -49,12 +56,12 @@ extension MarkWatchedItems {
         }
     }
 
-    /// A season of the page's show: its aired episodes, as TMDB lists them.
+    /// A season of the page's show: its aired episodes as shown (another season's: `AppModel.setWatched` asks TMDB).
     init(season: Int, of model: TitleModel, app: AppModel) {
         let tmdbID = model.item.tmdbID
-        self.init(state: model.seasonWatchState(season), season: true) { watched in
-            let episodes = watched ? await model.airedEpisodeNumbers(season: season) : []
-            await app.setWatched(watched, .season(tmdbID: tmdbID, season: season, episodes: episodes))
+        let episodes = model.airedEpisodeNumbers(season: season)
+        self.init(state: model.seasonWatchState(season), season: true, busy: app.markingTitles.contains(tmdbID)) { watched in
+            await app.setWatched(watched, .season(tmdbID: tmdbID, season: season, episodes: watched ? episodes : []))
         }
     }
 }

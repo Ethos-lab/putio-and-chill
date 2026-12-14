@@ -351,6 +351,23 @@ public actor LocalStore {
         persist()
     }
 
+    /// Watched to the end (by playback or "Mark as Watched"): on the finished list, so auto-clean may delete them.
+    /// Ones already there keep their date.
+    public func noteFinished(_ ids: Set<Int64>, at: Date) {
+        let new = ids.filter { id in !state.finished.contains { $0.fileID == id } }
+        guard !new.isEmpty else { return }
+        state.finished += new.sorted().map { FinishedFile(fileID: $0, at: at) }
+        persist()
+    }
+
+    /// Being watched again, or marked unwatched: off the finished list, so auto-clean doesn't delete them from under
+    /// the user.
+    public func dropFinished(_ ids: Set<Int64>) {
+        guard state.finished.contains(where: { ids.contains($0.fileID) }) else { return }
+        state.finished.removeAll { ids.contains($0.fileID) }
+        persist()
+    }
+
     public func addRecentSearch(_ raw: String) {
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }

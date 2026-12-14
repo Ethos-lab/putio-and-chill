@@ -158,13 +158,11 @@ public final class PlaybackSession {
         if let store {
             let id = fileID
             if watchedToEnd {
-                await store.update { state in
-                    if !state.finished.contains(where: { $0.fileID == id }) { state.finished.append(FinishedFile(fileID: id, at: Date())) }
-                }
+                await store.noteFinished([id], at: Date())
             } else if value >= Watched.rewatchSeconds, !unfinished {
                 // Being watched again: no longer a finished movie that auto-clean may delete from under the user.
                 unfinished = true
-                await store.update { state in state.finished.removeAll { $0.fileID == id } }
+                await store.dropFinished([id])
             }
         }
         // The shared play log is put.io's (its ids are the same on every device); another source (a Jellyfin server)

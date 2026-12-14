@@ -231,16 +231,12 @@ public final class TitleModel {
         return episodes.filter { episode in episode.airDate.map { $0.isEmpty || $0 <= day } ?? true }
     }
 
-    /// A season's aired episode numbers, for Mark Season as Watched: the selected season's as shown, another's as
-    /// TMDB lists them (none when it doesn't answer: the library's own episodes still get marked).
-    public func airedEpisodeNumbers(season: Int, today: Date = Date()) async -> [Int] {
-        if selectedSeason == season, !episodes.isEmpty { return airedEpisodes(today: today).map(\.number) }
-        let loaded = (try? await catalog.season(tvID: item.tmdbID, number: season)) ?? []
-        return Self.aired(loaded, today: today).map(\.number)
+    /// A season's aired episode numbers as the page shows them, for Mark Season as Watched: the selected season's once
+    /// loaded; none for another (`AppModel.setWatched` asks TMDB then).
+    public func airedEpisodeNumbers(season: Int, today: Date = Date()) -> [Int] {
+        guard selectedSeason == season else { return [] }
+        return airedEpisodes(today: today).map(\.number)
     }
-
-    /// The selected season's aired episode numbers as shown (none before they're loaded).
-    public func airedEpisodeNumbers(today: Date = Date()) -> [Int] { airedEpisodes(today: today).map(\.number) }
 
     /// A season's mark: downloading (a season download's progress, or nil text when only some of its episodes are),
     /// or all in put.io. The selected season counts its aired episodes; another season, TMDB's episode count.

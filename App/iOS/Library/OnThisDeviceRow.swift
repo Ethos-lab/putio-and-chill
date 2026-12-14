@@ -95,6 +95,7 @@ private struct OnThisDeviceCard: View {
             }
         }
         .titleMenu(catalogItem) {
+            if let catalogItem { MarkWatchedItems(title: catalogItem, app: app) }
             Button(role: .destructive) {
                 if group.isShow { confirmRemove = true } else { remove() }
             } label: { Label(group.isShow ? "Remove All Downloads" : "Remove Download", systemImage: "trash") }

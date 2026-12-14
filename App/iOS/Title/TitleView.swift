@@ -414,14 +414,21 @@ private struct TitleMoreMenu: View {
         Menu {
             MarkWatchedItems(title: item, app: app)
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.headline)
-                .frame(width: 44, height: 44)
-                .foregroundStyle(.white)
-                .glassCapsule()
-                .contentShape(Circle())
+            // A whole show being marked (TMDB lists its episodes first): a spinner till it's done.
+            Group {
+                if app.markingTitles.contains(item.tmdbID) {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: "ellipsis").font(.headline)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .foregroundStyle(.white)
+            .glassCapsule()
+            .contentShape(Circle())
         }
         .accessibilityLabel("More")
+        .accessibilityValue(app.markingTitles.contains(item.tmdbID) ? "Marking" : "")
         .accessibilityIdentifier("title-more")
         .hiddenForGuest()
     }

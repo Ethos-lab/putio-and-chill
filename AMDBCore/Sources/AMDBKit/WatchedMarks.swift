@@ -5,8 +5,8 @@ import Foundation
 public enum MarkTarget: Sendable, Equatable {
     case movie(tmdbID: Int)
     case episode(EpisodeKey)
-    /// A season: `episodes` (its aired ones, as far as the page knows them), and every episode of it the library has
-    /// (watched) or the profile has seen (unwatched).
+    /// A season: `episodes` (its aired ones as the page shows them; `AppModel.setWatched` asks TMDB when none are
+    /// given), and every episode of it the library has (watched) or the profile has seen (unwatched).
     case season(tmdbID: Int, season: Int, episodes: [Int])
     /// A whole show, every episode: `episodes` (every season's aired ones; `AppModel.setWatched` asks TMDB when none
     /// are given), and every episode the library has (watched) or the profile has seen (unwatched); and the show
@@ -51,29 +51,23 @@ extension AppModel {
 
     /// "Mark as Watched" (`watched`) or "Mark as Unwatched", for this profile. Watched: the same as finishing playback
     /// (a watched mark, the finished position, the finished list for auto-clean, a watch-log entry). Unwatched: an
-    /// unwatched mark, every copy's position cleared, off the finished list, and a watch-log entry with watched =
-    /// false so the profile's other devices follow. The main profile's also clear put.io's start-from and mark the
-    /// copies played or unplayed on Plex and Jellyfin. Guest keeps nothing: refused. Kids profiles mark their own.
+    /// unwatched mark, every copy's position cleared, off the finished list, and a watch-log entry marked `unwatched`
+    /// so the profile's other devices follow. The main profile's also clear put.io's start-from and mark the copies
+    /// played or unplayed on Plex and Jellyfin. Guest keeps nothing: refused. Kids profiles mark their own.
+    ///
+    /// A season or show marked watched without its episodes gets them from TMDB first (`markingTitles` meanwhile).
+    /// Another profile picked during any wait: the mark is dropped, never written to that profile.
     public func setWatched(_ watched: Bool, _ target: MarkTarget, now: Date = Date()) async {
         guard !isGuest else { return }
-        var target = target
-        if watched, case let .show(tmdbID, episodes) = target, episodes.isEmpty, let catalog {
-            target = .show(tmdbID: tmdbID, episodes: await ShowEpisodes.aired(tmdbID: tmdbID, catalog: catalog, today: now))
-            // Another profile picked while TMDB answered: not its mark.
-            guard !isGuest else { return }
-        }
+        let generation = profileGeneration
+        func stillSame() -> Bool { generation == profileGeneration && !isGuest }
+        let target = watched ? await withAiredEpisodes(target, today: now) : target
+        guard stillSame() else { return }
         let copies = library.setWatched(watched, target, now: now)
         let ids = Set(copies.map(\.id))
         if !ids.isEmpty {
-            await store.update { state in
-                if watched {
-                    for id in ids where !state.finished.contains(where: { $0.fileID == id }) {
-                        state.finished.append(FinishedFile(fileID: id, at: now))
-                    }
-                } else {
-                    state.finished.removeAll { ids.contains($0.fileID) }
-                }
-            }
+            if watched { await store.noteFinished(ids, at: now) } else { await store.dropFinished(ids) }
+            guard stillSame() else { return }
         }
         // The shared play log is put.io's (its ids mean the same on every device), as for a play.
         let at = ProfileFile.rounded(now)
@@ -89,5 +83,23 @@ extension AppModel {
                                  unwatched: watched ? nil : true)
         })
         await library.sendWatched(watched, copies: copies)
+    }
+
+    /// A season or show without its episodes: TMDB's aired ones (the show's menus show `markingTitles` meanwhile).
+    private func withAiredEpisodes(_ target: MarkTarget, today: Date) async -> MarkTarget {
+        guard let catalog else { return target }
+        switch target {
+        case let .season(tmdbID, season, episodes) where episodes.isEmpty:
+            markingTitles.insert(tmdbID)
+            defer { markingTitles.remove(tmdbID) }
+            let loaded = (try? await catalog.season(tvID: tmdbID, number: season)) ?? []
+            return .season(tmdbID: tmdbID, season: season, episodes: TitleModel.aired(loaded, today: today).map(\.number))
+        case let .show(tmdbID, episodes) where episodes.isEmpty:
+            markingTitles.insert(tmdbID)
+            defer { markingTitles.remove(tmdbID) }
+            return .show(tmdbID: tmdbID, episodes: await ShowEpisodes.aired(tmdbID: tmdbID, catalog: catalog, today: today))
+        default:
+            return target
+        }
     }
 }

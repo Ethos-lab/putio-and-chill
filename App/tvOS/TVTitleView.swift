@@ -403,9 +403,13 @@ struct TVTitleMoreButton: View {
     @State private var asking = false
 
     var body: some View {
-        Button { asking = true } label: { Image(systemName: "ellipsis") }
+        // A whole show being marked (TMDB lists its episodes first): a spinner till it's done.
+        Button { asking = true } label: {
+            if app.markingTitles.contains(item.tmdbID) { ProgressView() } else { Image(systemName: "ellipsis") }
+        }
             .tvCircle()
             .accessibilityLabel("More")
+            .accessibilityValue(app.markingTitles.contains(item.tmdbID) ? "Marking" : "")
             .accessibilityIdentifier("title-more")
             .confirmationDialog(item.title, isPresented: $asking, titleVisibility: .visible) {
                 MarkWatchedItems(title: item, app: app)

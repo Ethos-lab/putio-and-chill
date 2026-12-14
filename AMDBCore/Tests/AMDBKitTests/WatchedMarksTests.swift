@@ -375,6 +375,71 @@ import Testing
         #expect(putio.startFromResets.isEmpty && putio.startFromSets.isEmpty)
     }
 
+    /// A slow TMDB (Severance's two seasons, Season 1 aired, Season 2 not in the library).
+    static func slowCatalog() -> FakeCatalog {
+        var catalog = FakeCatalog()
+        let item = CatalogItem(tmdbID: 95396, mediaType: .tv, title: "Severance")
+        catalog.details[95396] = TitleDetail(item: item, imdbID: nil, seasons: [
+            SeasonSummary(number: 1, name: "Season 1", episodeCount: 2, posterPath: nil),
+        ])
+        catalog.seasons = [1: [Episode(number: 1, name: "One", airDate: "2022-02-18"),
+                               Episode(number: 2, name: "Two", airDate: "2022-02-25")]]
+        catalog.seasonDelay = .milliseconds(400)
+        return catalog
+    }
+
+    func makeApp(catalog: FakeCatalog) -> AppModel {
+        let factory = ServiceFactory(makePutio: { _ in FakePutio() }, makeCatalog: { _ in catalog }, makeProvider: { _ in nil },
+                                     imdbLists: IMDbWatchlistTests.FakeList(), imdbHistory: WatchHistoryTests.FakeHistory())
+        return AppModel(tokens: InMemoryTokenStore([.putio: "p", .tmdb: "t"]), defaults: testDefaults(),
+                        store: LocalStore(fileURL: nil), factory: factory, libraryCache: LibraryCache(fileURL: nil),
+                        watchLogStore: InMemoryWatchLogStore(), profilesDirectory: nil)
+    }
+
+    /// A whole show or a season not shown asks TMDB for its episodes first: they're marked, and `markingTitles` says
+    /// so meanwhile.
+    @Test func aShowOrSeasonWithoutEpisodesAsksTMDB() async throws {
+        let app = makeApp(catalog: Self.slowCatalog())
+        await app.startProfiles(now: Self.now)
+        let mark = Task { await app.setWatched(true, .season(tmdbID: 95396, season: 1, episodes: []), now: Self.now) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(app.markingTitles == [95396], "the menus show it's being marked")
+        await mark.value
+        #expect(app.markingTitles.isEmpty)
+        #expect(app.library.watchedEpisodes(tmdbID: 95396, season: 1) == [1, 2])
+
+        await app.setWatched(false, .show(tmdbID: 95396), now: Self.now.addingTimeInterval(60))
+        #expect(app.library.watchedEpisodes(tmdbID: 95396, season: 1).isEmpty)
+        await app.setWatched(true, .show(tmdbID: 95396), now: Self.now.addingTimeInterval(120))
+        #expect(app.library.watchedEpisodes(tmdbID: 95396, season: 1) == [1, 2])
+        #expect(app.library.showWatchState(tmdbID: 95396).all)
+    }
+
+    /// Another profile picked while TMDB lists the episodes: the mark is dropped. Nothing lands on the new profile
+    /// (no marks, no finished list, no log), and the old one didn't get it either (it wasn't active any more).
+    @Test func aProfileSwitchDuringTheTMDBWaitDropsTheMark() async throws {
+        let app = makeApp(catalog: Self.slowCatalog())
+        await app.startProfiles(now: Self.now)
+        await app.library.record(file: PutioFile(id: 41, name: "Severance.S01E01.mkv", fileType: "VIDEO"),
+                                 match: LibraryMatch(tmdbID: 95396, mediaType: .tv, season: 1, episode: 1, confidence: 1,
+                                                     title: "Severance"))
+        let sara = AppProfilesTests().sara(app)
+        await app.profiles.add(sara)
+
+        for target in [MarkTarget.show(tmdbID: 95396), .season(tmdbID: 95396, season: 1, episodes: [])] {
+            let mark = Task { await app.setWatched(true, target, now: Self.now) }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(!app.markingTitles.isEmpty, "waiting for TMDB")
+            let switchTo = app.profiles.active?.id == sara.id ? try #require(app.profiles.all.first(where: \.isMain)?.id) : sara.id
+            await app.switchProfile(to: switchTo)
+            await mark.value
+            #expect(app.library.exportWatchState().titles.isEmpty, "nothing on \(switchTo)")
+            #expect(!app.library.isWatched(fileID: 41))
+            #expect(app.watchLog.entries.isEmpty)
+            #expect(await app.store.snapshot.finished.isEmpty)
+        }
+    }
+
     @Test func kidsCanMarkTheirOwn() async throws {
         let app = makeApp()
         await app.startProfiles(now: Self.now)

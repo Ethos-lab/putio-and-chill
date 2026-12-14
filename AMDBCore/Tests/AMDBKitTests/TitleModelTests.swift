@@ -205,7 +205,7 @@ import Testing
     }
 
     /// The season menu's Mark items: "as Watched" unless every episode is, "as Unwatched" once any is (both when partly
-    /// watched); "as Watched" takes the season's aired episodes, the selected one's as shown, another's from TMDB.
+    /// watched); "as Watched" takes the selected season's aired episodes as shown (another's come from TMDB later).
     @Test func aSeasonOffersMarksByWhatsWatched() async throws {
         let store = LocalStore(fileURL: nil)
         let library = LibraryIndex(store: store)
@@ -217,9 +217,9 @@ import Testing
         library.markTitleSeen(key: "e:95396:2:3", at: Date())
         let partly = model.seasonWatchState(2)
         #expect(partly.offersWatched && partly.offersUnwatched)
-        #expect(await model.airedEpisodeNumbers(season: 1) == [1])
-        #expect(await model.airedEpisodeNumbers(season: 2) == [4])
-        library.setWatched(true, .season(tmdbID: 95396, season: 1, episodes: await model.airedEpisodeNumbers(season: 1)))
+        #expect(model.airedEpisodeNumbers(season: 1) == [1])
+        #expect(model.airedEpisodeNumbers(season: 2).isEmpty, "not shown: AppModel asks TMDB")
+        library.setWatched(true, .season(tmdbID: 95396, season: 1, episodes: model.airedEpisodeNumbers(season: 1)))
         #expect(model.seasonWatchState(1) == WatchedState(any: true, all: true))
     }
 

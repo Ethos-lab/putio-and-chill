@@ -8,8 +8,9 @@ import Foundation
 extension LibraryIndex {
     /// Marks `target` watched or unwatched for the profile, as of `now`: its titles' marks, and the positions of every
     /// copy the library has of them (finished; or cleared, also of a copy only started). Returns those copies (for the
-    /// finished list, the watch log, put.io and the servers: `sendWatched`). Watched skips what's watched already (it
-    /// keeps its date); unwatched what isn't. The built-in Guest's library keeps nothing: nothing changes.
+    /// finished list, the watch log, put.io and the servers: `sendWatched`). A movie or an episode is marked anew either
+    /// way; a season or a show skips its episodes already as asked (they keep their dates), so marking the rest of a
+    /// partly watched season touches only the rest. The built-in Guest's library keeps nothing: nothing changes.
     @discardableResult
     public func setWatched(_ watched: Bool, _ target: MarkTarget, now: Date = Date()) -> [LibraryEntry] {
         guard !keepsWatchStateInMemory else { return [] }
@@ -34,6 +35,7 @@ extension LibraryIndex {
                 sourcePlayed.remove(entry.id)
             }
         }
+        guard marks != titleMarks || !copies.isEmpty else { return [] }
         if marks != titleMarks { titleMarks = marks }
         Task { await persist() }
         return copies
@@ -88,7 +90,8 @@ extension LibraryIndex {
 
     /// Another device marked a title unwatched at `at` (its watch log's entry, or its profile file's cleared position):
     /// the title's mark, when nothing newer is known; and the positions of `fileID` and every copy of the title here
-    /// watched or started before then, cleared.
+    /// watched or started before then, cleared. Saved by its callers (`noteOtherDevices`, `noteProfileCopy`), once for
+    /// all they took in: a replayed entry that changes nothing writes nothing more.
     func followUnwatched(key: String?, fileID: Int64, at: Date) {
         let at = ProfileFile.rounded(at)
         if let key {
@@ -109,7 +112,6 @@ extension LibraryIndex {
             guard current.at < at, current.isWatched || current.seconds > 0 else { continue }
             positions[id] = WatchProgress(seconds: 0, at: at, source: .otherDevice, watchedAt: current.watchedAt)
         }
-        Task { await persist() }
     }
 
     // MARK: State

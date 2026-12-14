@@ -238,6 +238,8 @@ public final class AppModel {
     @ObservationIgnored var profileBaseline: ProfileBaseline?
     /// Bumped when a profile is applied: a capture that spanned one is thrown away.
     @ObservationIgnored var profileGeneration = 0
+    /// Shows (TMDB ids) being marked watched while TMDB lists their episodes (`setWatched`): their menus show it.
+    public internal(set) var markingTitles: Set<Int> = []
     /// Profiles being applied right now (their lists not all in place yet): nothing is captured meanwhile.
     @ObservationIgnored var applyingProfile = 0
     /// Bumped when put.io is connected, disconnected or another account: profile work for the old one stops.
