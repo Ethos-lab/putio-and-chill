@@ -41,6 +41,18 @@ final class OpenSubtitlesSettingsUITests: XCTestCase {
                       "the Subtitles page")
     }
 
+    /// The Subtitles page scrolled to its end: the Style footer, the last row without the OpenSubtitles section, is on
+    /// screen (so a section missing below it is really missing, not just off screen).
+    private func assertAtTheEnd(_ app: XCUIApplication) {
+        app.swipeUp()
+        app.swipeUp()
+        sleep(1)
+        let last = app.staticTexts["In the player, the subtitles button lists put.io's subtitles and searches OpenSubtitles."]
+        XCTAssertTrue(last.waitForExistence(timeout: 5), "the page's last row")
+        XCTAssertTrue(last.isHittable, "the page's last row is on screen")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(last.frame), "the page's last row is on screen")
+    }
+
     /// Scrolls the page down until `element` shows (the section is at the bottom).
     private func scroll(to element: XCUIElement, in app: XCUIApplication) {
         for _ in 0..<5 where !(element.exists && element.isHittable) { app.swipeUp() }
@@ -97,8 +109,7 @@ final class OpenSubtitlesSettingsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 10))
         for digit in "1234" { app.buttons["pin-key-\(digit)"].tap() }
         openSubtitlesPage(app)
-        app.swipeUp()
-        sleep(1)
+        assertAtTheEnd(app)
         XCTAssertFalse(app.staticTexts[Self.footer].exists, "no OpenSubtitles for Kids")
         XCTAssertFalse(app.textFields["OpenSubtitles username"].exists)
         XCTAssertFalse(app.staticTexts["OPENSUBTITLES"].exists || app.staticTexts["OpenSubtitles"].exists)
@@ -116,8 +127,7 @@ final class OpenSubtitlesSettingsUITests: XCTestCase {
         guest.tap()
         XCTAssertTrue(app.staticTexts["Who's watching?"].waitForNonExistence(timeout: 15), "in as Guest")
         openSubtitlesPage(app, openSettings: true)
-        app.swipeUp()
-        sleep(1)
+        assertAtTheEnd(app)
         XCTAssertFalse(app.staticTexts[Self.footer].exists, "no OpenSubtitles for Guest")
         XCTAssertFalse(app.textFields["OpenSubtitles username"].exists)
         shot("ios-task11-5-guest-hidden")

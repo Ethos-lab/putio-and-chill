@@ -290,6 +290,7 @@ final class PlayerCoordinator {
         }
         chrome.subtitleStyle = app.settings.subtitleStyle
         chrome.subtitleLanguages = app.settings.subtitleLanguages
+        chrome.offersSubtitleSettings = !app.isKidsActive && !app.isGuest
         controller = PlayerViewController(engine: engine, chrome: chrome)
     }
 

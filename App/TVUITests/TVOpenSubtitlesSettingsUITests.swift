@@ -62,6 +62,16 @@ final class TVOpenSubtitlesSettingsUITests: XCTestCase {
         sleep(1)
     }
 
+    /// At the end of a page without the OpenSubtitles section: its last row (the Style footer) is on screen, so a
+    /// section missing below it is really missing, not just off screen.
+    private func assertAtTheEnd(_ app: XCUIApplication) {
+        toTheEnd(app)
+        let last = app.staticTexts["While watching, swipe down on the remote for Subtitles (by language) and Timing."]
+        XCTAssertTrue(last.waitForExistence(timeout: 5), "the page's last row")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(last.frame), "the page's last row is on screen")
+        XCTAssertTrue(focused(app).label.hasPrefix("Style"), "focus can't go further down than Style: \(focused(app).label)")
+    }
+
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-demoResetSettings", "-demoScreen", "settings"] + extra
@@ -95,6 +105,16 @@ final class TVOpenSubtitlesSettingsUITests: XCTestCase {
         shot("tv-task11-2-signed-in-from-file")
     }
 
+    /// The file's password is refused: Settings says so, and the fields are there to fix it.
+    func testWrongPasswordInTheFile() {
+        let app = launch(["-demoSubtitlesFileWrong"])
+        openSubtitlesPage(app)
+        toTheEnd(app)
+        XCTAssertTrue(app.staticTexts["Wrong username or password."].waitForExistence(timeout: 15), "the sign-in error")
+        XCTAssertTrue(element(app, label: "OpenSubtitles username").exists)
+        shot("tv-task11-5-wrong-password")
+    }
+
     /// A Kids profile (Settings behind the PIN 1234): no OpenSubtitles section.
     func testHiddenForKids() {
         let app = XCUIApplication()
@@ -117,7 +137,7 @@ final class TVOpenSubtitlesSettingsUITests: XCTestCase {
             .waitForExistence(timeout: 10), "Settings opens")
         sleep(1)
         openSubtitlesPage(app)
-        toTheEnd(app)
+        assertAtTheEnd(app)
         XCTAssertFalse(app.staticTexts[Self.footer].exists, "no OpenSubtitles for Kids")
         XCTAssertFalse(element(app, label: "OpenSubtitles username").exists)
         XCTAssertFalse(app.staticTexts["OpenSubtitles"].exists)
@@ -137,7 +157,7 @@ final class TVOpenSubtitlesSettingsUITests: XCTestCase {
         sleep(2)
         openSettings(app)
         openSubtitlesPage(app)
-        toTheEnd(app)
+        assertAtTheEnd(app)
         XCTAssertFalse(app.staticTexts[Self.footer].exists, "no OpenSubtitles for Guest")
         XCTAssertFalse(element(app, label: "OpenSubtitles username").exists)
         shot("tv-task11-4-guest-hidden")

@@ -180,8 +180,12 @@ final class FakePutio: PutioService, @unchecked Sendable {
     private var readingNow = 0
     private(set) var mostReadsAtOnce = 0
 
+    /// Files put.io answers 404 for when read (deleted by another device after a listing showed them).
+    var goneData: Set<Int64> = []
+
     func fileData(id: Int64, maxBytes: Int64) async throws -> Data {
         if lock.withLock({ failingData.contains(id) }) { throw AppError.transport("offline") }
+        if lock.withLock({ goneData.contains(id) }) { throw AppError.http(service: "putio", status: 404) }
         let delay = lock.withLock { () -> Duration in
             readingNow += 1
             mostReadsAtOnce = max(mostReadsAtOnce, readingNow)

@@ -135,24 +135,40 @@ public struct ProfileStore: Sendable {
     /// put.io has a settings.json, but none of its copies reads (not taken for "none": what it says isn't known).
     public struct UnreadableSettings: Error {}
 
-    /// What put.io's settings.json says: nil when there's none. The newest copy that reads wins; older copies are
-    /// deleted once it has. put.io being unreachable throws, and so does a file none of whose copies reads.
+    /// What put.io's settings.json says: nil when there's none. The newest copy that reads wins, as a whole file (not
+    /// part by part: two devices writing different parts at once, the later upload is the file and the other part is
+    /// lost); older copies are deleted once it has. Copies that all vanished between the listing and the read (another
+    /// device replaced them) are listed again, once. put.io being unreachable throws, and so does a file none of whose
+    /// copies reads.
     public func accountSettings() async throws -> AccountSettings? {
         guard let folder = try await folder() else { return nil }
-        let copies = Self.newestFirst(Self.settingsFiles(in: try await putio.listFiles(parentID: folder.id).files))
-        guard !copies.isEmpty else { return nil }
-        for (index, file) in copies.enumerated() {
-            guard let data = try await Self.readable({ try await putio.fileData(id: file.id, maxBytes: AccountSettingsFile.maxBytes) }),
-                  let settings = try? AccountSettingsFile.decode(data) else { continue }
-            let older = copies.dropFirst(index + 1).map(\.id)
-            if !older.isEmpty { await deleteSuperseded(older) }
-            return settings
+        for attempt in 0..<2 {
+            let copies = Self.newestFirst(Self.settingsFiles(in: try await putio.listFiles(parentID: folder.id).files))
+            guard !copies.isEmpty else { return nil }
+            var vanished = false
+            for (index, file) in copies.enumerated() {
+                let data: Data
+                do {
+                    data = try await putio.fileData(id: file.id, maxBytes: AccountSettingsFile.maxBytes)
+                } catch let AppError.http(_, status) where status == 404 {
+                    vanished = true
+                    continue
+                } catch AppError.decoding(_, _) {
+                    continue
+                }
+                guard let settings = try? AccountSettingsFile.decode(data) else { continue }
+                let older = copies.dropFirst(index + 1).map(\.id)
+                if !older.isEmpty { await deleteSuperseded(older) }
+                return settings
+            }
+            if !vanished || attempt == 1 { break }
         }
         throw UnreadableSettings()
     }
 
     /// Changes settings.json: reads it (none, or none that reads: from nothing), changes it, uploads it, and deletes the
-    /// copies older than the upload. Returns what was written. put.io being unreachable throws.
+    /// copies older than the upload. Returns what was written. put.io being unreachable throws. The upload replaces the
+    /// whole file (newest wins): a part another device wrote meanwhile isn't merged in.
     @discardableResult
     public func updateAccountSettings(_ change: @Sendable (inout AccountSettings) -> Void) async throws -> AccountSettings {
         var settings: AccountSettings

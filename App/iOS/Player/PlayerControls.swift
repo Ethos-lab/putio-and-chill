@@ -34,6 +34,8 @@ final class PlayerChrome {
     var playingFromDevice = false
     var subtitleStyle = SubtitleStyle.standard
     var subtitleLanguages: [String] = []
+    /// The subtitles sheet may point to Settings → OpenSubtitles (not for Kids or Guest, who don't see it).
+    var offersSubtitleSettings = true
     /// Stops playback after a while or at the end of the episode.
     var sleepTimer: SleepTimer?
     /// "29:41 left", refreshed by the coordinator every second.
@@ -123,7 +125,8 @@ struct PlayerControlsView: View {
         .persistentSystemOverlays(visible ? .automatic : .hidden)
         .sheet(isPresented: $showOptions) {
             if let finder = chrome.subtitles {
-                SubtitleSheet(finder: finder, engine: engine, preferred: chrome.subtitleLanguages, style: Binding(get: { chrome.subtitleStyle }, set: { style in
+                SubtitleSheet(finder: finder, engine: engine, preferred: chrome.subtitleLanguages,
+                              offersSettings: chrome.offersSubtitleSettings, style: Binding(get: { chrome.subtitleStyle }, set: { style in
                     chrome.subtitleStyle = style
                     chrome.onStyleChanged(style)
                 })) {}

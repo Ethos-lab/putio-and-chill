@@ -1224,7 +1224,8 @@ final class TVPlaybackCoordinator {
                                     action: finder.isSearching ? nil : { [weak self] in
                                         Task { await self?.finder.searchPreferred(); self?.rebuildMenus() }
                                     }))
-        } else {
+        } else if !app.isKidsActive, !app.isGuest {
+            // Kids and Guest don't see Settings → OpenSubtitles.
             items.append(.header("Add an OpenSubtitles API key in Settings"))
         }
 

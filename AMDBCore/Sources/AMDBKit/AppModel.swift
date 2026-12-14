@@ -135,18 +135,18 @@ public final class AppModel {
     public internal(set) var settings: AppSettings
     public private(set) var hasRatings = false
     /// OpenSubtitles search is available: the user added their own OpenSubtitles API key (the app ships none).
-    public private(set) var hasSubtitleSearch = false
+    public internal(set) var hasSubtitleSearch = false
     /// True when the app ships an OpenSubtitles API key.
     public let usesBundledOpenSubtitles: Bool
     /// True when the app ships an MDBList API key, so nobody has to add one.
     public let usesBundledMDBList: Bool
     /// Signed-in OpenSubtitles username, if any.
-    public private(set) var openSubtitlesUser: String?
+    public internal(set) var openSubtitlesUser: String?
     /// Account level and daily limit from the last sign-in this session.
     public var openSubtitlesAccount: OpenSubtitlesLogin? { openSubtitlesLogin }
     /// OpenSubtitles refused the account in put.io's settings.json (wrong username or password): Settings says so. The
     /// file stays; signing in here replaces the account in it.
-    public private(set) var openSubtitlesFileRejected = false
+    public internal(set) var openSubtitlesFileRejected = false
     /// True when the app ships a TMDB token, so users never have to enter one.
     public let usesBundledTMDB: Bool
     /// IMDb Top 250 charts are available (a Trakt client ID is built in).
@@ -272,7 +272,7 @@ public final class AppModel {
     /// Whether the one-time merge of the old AMDB folders runs (off in demo mode, which has no real put.io).
     @ObservationIgnored public var mergesOldFolders = true
     @ObservationIgnored private var oldFolderMergeRunning = false
-    @ObservationIgnored private var lastTokens: [TokenKey: String] = [:]
+    @ObservationIgnored var lastTokens: [TokenKey: String] = [:]
     /// The services were built once (at launch): a put.io token differing after that is an account change.
     @ObservationIgnored private var hasBuilt = false
 
@@ -292,21 +292,22 @@ public final class AppModel {
     @ObservationIgnored private let chartsService: (any ChartsService)?
     @ObservationIgnored private var chartCache: [IMDbChart: [ChartEntry]] = [:]
     @ObservationIgnored private var episodeRatingsCache: [String: [Int: EpisodeRating]] = [:]
-    @ObservationIgnored private var subtitleService: (any SubtitleService)?
-    @ObservationIgnored private let bundledOpenSubtitlesKey: String?
+    @ObservationIgnored var subtitleService: (any SubtitleService)?
+    @ObservationIgnored let bundledOpenSubtitlesKey: String?
     @ObservationIgnored private let bundledMDBListKey: String?
-    @ObservationIgnored private var openSubtitlesLogin: OpenSubtitlesLogin?
+    @ObservationIgnored var openSubtitlesLogin: OpenSubtitlesLogin?
     /// The read of put.io's settings.json under way (`readAccountSettings`), and the account generation it's for.
     @ObservationIgnored var accountSettingsRead: Task<Void, Never>?
-    @ObservationIgnored private var accountSettingsReadAccount: Int?
+    @ObservationIgnored var accountSettingsReadAccount: Int?
     /// Writes to settings.json, one after another (each waits for the one before).
     @ObservationIgnored var accountSettingsWrites: Task<Void, Never>?
     /// Bumped by every OpenSubtitles change made here: a read of the file that spanned one doesn't undo it.
-    @ObservationIgnored private var openSubtitlesChanges = 0
-    /// Bumped by every write queued: only the last one marks the change as sent.
-    @ObservationIgnored private var openSubtitlesSends = 0
+    @ObservationIgnored var openSubtitlesChanges = 0
+    /// Bumped by every write queued; per part, the last write that carried it (only that one marks it as sent).
+    @ObservationIgnored var openSubtitlesSends = 0
+    @ObservationIgnored var openSubtitlesLastSend: [OpenSubtitlesPart: Int] = [:]
     /// The file's account OpenSubtitles refused this session (a hash), so it isn't tried again at every refresh.
-    @ObservationIgnored private var rejectedOpenSubtitlesAccount: Int?
+    @ObservationIgnored var rejectedOpenSubtitlesAccount: Int?
     @ObservationIgnored private let subtitleCache: SubtitleFileCache
 
     public init(tokens: any TokenStore, defaults: UserDefaults = .standard, store: LocalStore, factory: ServiceFactory = .live,
@@ -985,189 +986,6 @@ public final class AppModel {
     /// Deletes the put.io subtitles saved for a file's offline copy (the copy was deleted outside the app).
     public func removeOfflineSubtitles(fileID: Int64) {
         subtitleCache.removePutio(fileID: fileID)
-    }
-
-    /// Signs in to OpenSubtitles and saves the account in put.io's settings.json, so every device uses it (the
-    /// Keychain keeps a copy; without put.io, only there).
-    public func signInToOpenSubtitles(username: String, password: String) async throws -> OpenSubtitlesLogin {
-        guard let subtitleService else { throw OpenSubtitlesError.badCredentials }
-        let login = try await subtitleService.login(username: username, password: password)
-        tokens.write(username, for: .opensubtitlesUsername)
-        tokens.write(password, for: .opensubtitlesPassword)
-        openSubtitlesUser = username
-        openSubtitlesLogin = login
-        openSubtitlesFileRejected = false
-        rejectedOpenSubtitlesAccount = nil
-        noteSubtitleTokens()
-        openSubtitlesChanged(.account)
-        return login
-    }
-
-    /// Signs out here and removes the account from put.io's settings.json (the key and anything else in it stay).
-    public func signOutOfOpenSubtitles() {
-        tokens.write(nil, for: .opensubtitlesUsername)
-        tokens.write(nil, for: .opensubtitlesPassword)
-        openSubtitlesUser = nil
-        openSubtitlesLogin = nil
-        openSubtitlesFileRejected = false
-        noteSubtitleTokens()
-        openSubtitlesChanged(.account)
-    }
-
-    // MARK: OpenSubtitles in put.io's settings.json
-
-    /// The parts of the OpenSubtitles settings a change here touched (and put.io may not have yet).
-    enum OpenSubtitlesPart: String, CaseIterable, Sendable { case key, account }
-
-    /// Per device: the parts changed here that put.io's settings.json didn't get yet (its write failed).
-    static let openSubtitlesUnsentKey = "amdb.openSubtitles.unsent"
-
-    private var unsentOpenSubtitles: Set<OpenSubtitlesPart> {
-        get { Set((userDefaults.stringArray(forKey: Self.openSubtitlesUnsentKey) ?? []).compactMap(OpenSubtitlesPart.init)) }
-        set { userDefaults.set(newValue.isEmpty ? nil : newValue.map(\.rawValue).sorted(), forKey: Self.openSubtitlesUnsentKey) }
-    }
-
-    /// A change made here goes to put.io's settings.json.
-    private func openSubtitlesChanged(_ part: OpenSubtitlesPart) {
-        openSubtitlesChanges += 1
-        sendOpenSubtitles([part])
-    }
-
-    /// Writes this device's OpenSubtitles parts (as the Keychain has them now) into put.io's settings.json, after the
-    /// writes before it. Not sent (put.io failed): marked, and sent before the next read takes the file's. Without
-    /// put.io (media servers only) there's no file: the Keychain alone keeps them.
-    private func sendOpenSubtitles(_ parts: Set<OpenSubtitlesPart>) {
-        guard let putio, !parts.isEmpty else { return }
-        unsentOpenSubtitles.formUnion(parts)
-        openSubtitlesSends += 1
-        let send = openSubtitlesSends
-        let account = profilesAccountGeneration
-        let (key, username, password) = (tokens.read(.opensubtitles), tokens.read(.opensubtitlesUsername),
-                                         tokens.read(.opensubtitlesPassword))
-        let previous = accountSettingsWrites
-        accountSettingsWrites = Task { [weak self] in
-            await previous?.value
-            let sent = (try? await ProfileStore(putio: putio).updateAccountSettings { settings in
-                if parts.contains(.key) { settings.openSubtitles.apiKey = key }
-                if parts.contains(.account) {
-                    settings.openSubtitles.username = username
-                    settings.openSubtitles.password = password
-                }
-            }) != nil
-            // A newer change queued meanwhile is still to be sent.
-            guard sent, let self, account == self.profilesAccountGeneration, send == self.openSubtitlesSends else { return }
-            self.unsentOpenSubtitles = []
-        }
-    }
-
-    /// Reads put.io's settings.json (the profiles starting or refreshing; nothing waits for it) and puts its
-    /// OpenSubtitles key and account in place. One read at a time per put.io account.
-    func readAccountSettings() {
-        guard let putio else { return }
-        let account = profilesAccountGeneration
-        if accountSettingsRead != nil, accountSettingsReadAccount == account { return }
-        accountSettingsReadAccount = account
-        accountSettingsRead = Task { [weak self] in
-            await self?.loadAccountSettings(putio: putio, account: account)
-            if let self, self.accountSettingsReadAccount == account { self.accountSettingsRead = nil }
-        }
-    }
-
-    /// When put.io answers, the file wins over the Keychain copy; when it doesn't, the Keychain copy stands. No file
-    /// yet: what this device has (from before the file) starts it.
-    private func loadAccountSettings(putio: any PutioService, account: Int) async {
-        // What changed here goes first, so the file read after has it.
-        await accountSettingsWrites?.value
-        if !unsentOpenSubtitles.isEmpty {
-            sendOpenSubtitles(unsentOpenSubtitles)
-            await accountSettingsWrites?.value
-            guard unsentOpenSubtitles.isEmpty else { return }
-        }
-        let changes = openSubtitlesChanges
-        let read: AccountSettings?
-        do { read = try await ProfileStore(putio: putio).accountSettings() } catch { return }
-        guard account == profilesAccountGeneration, changes == openSubtitlesChanges else { return }
-        guard let read else {
-            var parts: Set<OpenSubtitlesPart> = []
-            if tokens.read(.opensubtitles) != nil { parts.insert(.key) }
-            if tokens.read(.opensubtitlesUsername) != nil, tokens.read(.opensubtitlesPassword) != nil { parts.insert(.account) }
-            sendOpenSubtitles(parts)
-            return
-        }
-        await adoptOpenSubtitles(read.openSubtitles, changes: changes)
-    }
-
-    /// The file's OpenSubtitles key and account become this device's (the Keychain keeps a copy). A new account is
-    /// signed in to at once, so search and offline subtitles use it without a relaunch; one OpenSubtitles refuses is
-    /// said in Settings (`openSubtitlesFileRejected`), and the file stays.
-    private func adoptOpenSubtitles(_ file: AccountSettings.OpenSubtitles, changes: Int) async {
-        if tokens.read(.opensubtitles) != file.apiKey {
-            // None in the file: the bundled key, when the app has one.
-            tokens.write(file.apiKey, for: .opensubtitles)
-            rebuildSubtitles()
-        }
-        guard let username = file.username, let password = file.password else {
-            tokens.write(nil, for: .opensubtitlesUsername)
-            tokens.write(nil, for: .opensubtitlesPassword)
-            openSubtitlesUser = nil
-            openSubtitlesLogin = nil
-            openSubtitlesFileRejected = false
-            noteSubtitleTokens()
-            return
-        }
-        let same = tokens.read(.opensubtitlesUsername) == username && tokens.read(.opensubtitlesPassword) == password
-        var hasher = Hasher()
-        hasher.combine(username)
-        hasher.combine(password)
-        let fingerprint = hasher.finalize()
-        // Already this device's (signed in when next needed), or refused already this session.
-        guard !same, fingerprint != rejectedOpenSubtitlesAccount else { return noteSubtitleTokens() }
-        tokens.write(username, for: .opensubtitlesUsername)
-        tokens.write(password, for: .opensubtitlesPassword)
-        openSubtitlesUser = username
-        openSubtitlesLogin = nil
-        openSubtitlesFileRejected = false
-        noteSubtitleTokens()
-        guard let subtitleService else { return }
-        do {
-            let login = try await subtitleService.login(username: username, password: password)
-            guard changes == openSubtitlesChanges, openSubtitlesUser == username else { return }
-            openSubtitlesLogin = login
-        } catch OpenSubtitlesError.badCredentials {
-            guard changes == openSubtitlesChanges, openSubtitlesUser == username else { return }
-            rejectedOpenSubtitlesAccount = fingerprint
-            tokens.write(nil, for: .opensubtitlesUsername)
-            tokens.write(nil, for: .opensubtitlesPassword)
-            openSubtitlesUser = nil
-            openSubtitlesFileRejected = true
-            noteSubtitleTokens()
-        } catch {
-            // OpenSubtitles couldn't be reached: the account stays, signed in to when next needed.
-        }
-    }
-
-    /// The OpenSubtitles keys were written here: the iCloud Keychain check (`reloadSyncedTokens`) doesn't take them
-    /// for keys that arrived from another device.
-    private func noteSubtitleTokens() {
-        for key in [TokenKey.opensubtitles, .opensubtitlesUsername, .opensubtitlesPassword] { lastTokens[key] = tokens.read(key) }
-    }
-
-    /// The OpenSubtitles client for the key in use (the Keychain's, else the bundled one).
-    private func rebuildSubtitles() {
-        subtitleService = (tokens.read(.opensubtitles) ?? bundledOpenSubtitlesKey).map(factory.makeSubtitles)
-        hasSubtitleSearch = subtitleService != nil
-        openSubtitlesUser = tokens.read(.opensubtitlesUsername)
-        openSubtitlesLogin = nil
-    }
-
-    /// Signed-in session for downloads; signs in again with the saved account when needed. Nil when signed out.
-    func openSubtitlesSession() async -> OpenSubtitlesLogin? {
-        if let openSubtitlesLogin { return openSubtitlesLogin }
-        guard let subtitleService, let username = tokens.read(.opensubtitlesUsername),
-              let password = tokens.read(.opensubtitlesPassword),
-              let login = try? await subtitleService.login(username: username, password: password) else { return nil }
-        openSubtitlesLogin = login
-        return login
     }
 
     /// MyMoviz's latest lists for the Movies / TV Shows tabs; at most every six hours unless forced.

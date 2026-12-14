@@ -54,6 +54,8 @@ struct SubtitleSheet: View {
     var engine: PlayerEngine?
     /// The preferred subtitle languages, first ones listed first.
     var preferred: [String] = []
+    /// "Add an OpenSubtitles API key in Settings" only where Settings has that section (not Kids or Guest).
+    var offersSettings = true
     var style: Binding<SubtitleStyle>?
     let onPicked: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -159,7 +161,7 @@ struct SubtitleSheet: View {
                             }
                         }
                     }
-                } else {
+                } else if offersSettings {
                     Section {
                         Text("Add an OpenSubtitles API key in Settings to search for more subtitles.")
                             .font(.footnote).foregroundStyle(.secondary)
