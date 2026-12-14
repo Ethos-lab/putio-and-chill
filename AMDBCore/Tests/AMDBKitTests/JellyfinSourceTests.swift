@@ -146,6 +146,17 @@ private func jfEntry(item: String = "ITEM", media: String? = "MS", server server
         #expect(query(r[3])["userId"] == "USERID")
     }
 
+    /// Mark as Watched / Unwatched: the user's played items, POST or DELETE.
+    @Test func markingPlayedAndUnplayedByHand() async throws {
+        let transport = Transport { _ in (204, Data()) }
+        let jf = source(transport)
+        await jf.setPlayed(true, for: jfEntry())
+        await jf.setPlayed(false, for: jfEntry())
+        let r = transport.requests
+        #expect(r.map { "\($0.httpMethod ?? "") \($0.url!.path)" } == ["POST /UserPlayedItems/ITEM", "DELETE /UserPlayedItems/ITEM"])
+        #expect(r.allSatisfy { query($0)["userId"] == "USERID" })
+    }
+
     @Test func theTranscodeAndTheReportsShareOneSession() async throws {
         let transport = Transport { _ in (204, Data()) }
         let jf = source(transport)

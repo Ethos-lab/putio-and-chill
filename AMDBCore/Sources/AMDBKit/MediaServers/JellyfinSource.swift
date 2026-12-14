@@ -140,6 +140,16 @@ public struct JellyfinSource: MediaSource {
         }
     }
 
+    /// Played or unplayed for the signed-in user (`UserPlayedItems`: POST, or DELETE).
+    public func setPlayed(_ played: Bool, for entry: LibraryEntry) async {
+        guard let ref = try? ref(entry) else { return }
+        do {
+            try await client.setPlayed(played, itemID: ref.itemID, userID: server.userID)
+        } catch {
+            Self.log.error("jellyfin mark failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     public func subtitles(for entry: LibraryEntry) async throws -> [SourceSubtitle] {
         let ref = try ref(entry)
         let item = try await client.item(userID: server.userID, id: ref.itemID)

@@ -182,6 +182,8 @@ private struct LibraryCardView: View {
                         Button { Task { await downloader.start(entry) } } label: { Label("Download", systemImage: "arrow.down.to.line") }
                     }
                 }
+                // The movie, or the whole show: Mark as Watched / Unwatched (none for a file that isn't matched).
+                if case .file = card {} else if let titleItem { MarkWatchedItems(title: titleItem, app: app) }
                 // Fix Match searches the whole catalog: not in a Kids profile.
                 if !app.isKidsActive {
                     Button { router.fixMatch = .entries(entries) } label: {

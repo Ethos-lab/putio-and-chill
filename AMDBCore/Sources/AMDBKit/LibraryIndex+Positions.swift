@@ -46,7 +46,8 @@ extension LibraryIndex {
         func note(_ id: Int64, _ date: Date?) { if let date, date > (seen[id] ?? .distantPast) { seen[id] = date } }
         for id in fileIDs { note(id, positions[id]?.watchedAt); note(id, positions[id]?.finishedAt) }
         let wanted = Set(fileIDs)
-        for entry in log where wanted.contains(entry.fileID) { note(entry.fileID, entry.at) }
+        // A "Mark as Unwatched" isn't a time it was watched.
+        for entry in log where wanted.contains(entry.fileID) && !entry.isMarkedUnwatched { note(entry.fileID, entry.at) }
         return seen
     }
 
@@ -386,6 +387,11 @@ extension LibraryIndex {
         guard !log.isEmpty else { return }
         let gone = longGone(now: now)
         for item in log where !gone.contains(item.fileID) {
+            // "Mark as Unwatched" on another device: its title's mark, and every copy here watched or started before.
+            if item.isMarkedUnwatched {
+                followUnwatched(key: TitleMarks.key(item.entry.match), fileID: item.fileID, at: item.at)
+                continue
+            }
             let incoming = WatchProgress(seconds: item.seconds, at: item.at, source: .otherDevice, watchedAt: item.at,
                                          finishedAt: item.isWatched ? item.at : nil)
             let merged = WatchProgress.merged(positions[item.fileID], incoming)
@@ -414,6 +420,13 @@ extension LibraryIndex {
             var position = position
             position.source = .otherDevice
             position.pending = false
+            // "Mark as Unwatched" on another device: a cleared position with its title's unwatched mark of the same
+            // moment (a plain 0, put.io's say, comes with no such mark and leaves a watched copy watched).
+            if let key = TitleMarks.key(entries.first(where: { $0.id == id })?.match), position.seconds == 0,
+               position.finishedAt == nil, let mark = titles[key] ?? titleMarks[key], !mark.watched, mark.at == position.at {
+                followUnwatched(key: key, fileID: id, at: position.at)
+                continue
+            }
             let merged = WatchProgress.merged(positions[id], position)
             if merged != positions[id] { setPosition(id, merged) }
         }

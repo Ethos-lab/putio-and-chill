@@ -1,0 +1,60 @@
+import AMDBCore
+import AMDBKit
+import SwiftUI
+
+/// "Mark as Watched" / "Mark as Unwatched" (a season's: "Mark Season as Watched" / "Mark Season as Unwatched") in a
+/// menu: the one that applies, or both for a season or show that's partly watched (`WatchedState`). Guest keeps no
+/// marks: none for it. `mark` does the marking (`AppModel.setWatched`), watched or not.
+struct MarkWatchedItems: View {
+    let state: WatchedState
+    var season = false
+    let mark: @MainActor (Bool) async -> Void
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if !app.isGuest {
+            if state.offersWatched {
+                Button { Task { await mark(true) } } label: {
+                    Label(season ? "Mark Season as Watched" : "Mark as Watched", systemImage: "checkmark.circle")
+                }
+            }
+            if state.offersUnwatched {
+                Button { Task { await mark(false) } } label: {
+                    Label(season ? "Mark Season as Unwatched" : "Mark as Unwatched", systemImage: "arrow.uturn.backward.circle")
+                }
+            }
+        }
+    }
+}
+
+extension MarkWatchedItems {
+    /// A movie or a whole show (title page and Library menus).
+    init(title item: CatalogItem, app: AppModel) {
+        let tmdbID = item.tmdbID
+        if item.mediaType == .tv {
+            self.init(state: app.library.showWatchState(tmdbID: tmdbID)) { watched in
+                await app.setWatched(watched, .show(tmdbID: tmdbID))
+            }
+        } else {
+            self.init(state: app.library.movieWatchState(tmdbID: tmdbID)) { watched in
+                await app.setWatched(watched, .movie(tmdbID: tmdbID))
+            }
+        }
+    }
+
+    /// One episode, watched or not as its row shows it.
+    init(episode: EpisodeKey, watched: Bool, app: AppModel) {
+        self.init(state: WatchedState(any: watched, all: watched)) { watched in
+            await app.setWatched(watched, .episode(episode))
+        }
+    }
+
+    /// A season of the page's show: its aired episodes, as TMDB lists them.
+    init(season: Int, of model: TitleModel, app: AppModel) {
+        let tmdbID = model.item.tmdbID
+        self.init(state: model.seasonWatchState(season), season: true) { watched in
+            let episodes = watched ? await model.airedEpisodeNumbers(season: season) : []
+            await app.setWatched(watched, .season(tmdbID: tmdbID, season: season, episodes: episodes))
+        }
+    }
+}

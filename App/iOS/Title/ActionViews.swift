@@ -248,6 +248,8 @@ struct EpisodeActionButton: View {
     let season: Int
     let episode: Int
     let next: NextEpisode?
+    /// Watched, as the row shows it: the ⋯ menu offers Mark as Unwatched, else Mark as Watched.
+    var watched = false
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(OfflineDownloader.self) private var downloader
@@ -312,6 +314,7 @@ struct EpisodeActionButton: View {
             case .failed:
                 EmptyView()
             }
+            MarkWatchedItems(episode: EpisodeKey(tmdbID: model.item.tmdbID, season: season, episode: episode), watched: watched, app: app)
             if app.canGet {
                 Divider()
                 Button { openVersions() } label: {

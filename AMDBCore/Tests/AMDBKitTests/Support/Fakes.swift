@@ -609,6 +609,13 @@ final class FakeSource: MediaSource, @unchecked Sendable {
 
     func subtitles(for entry: LibraryEntry) async throws -> [SourceSubtitle] { subtitleTracks }
 
+    private var storedPlayed: [(played: Bool, id: Int64)] = []
+    /// Marked played or unplayed by hand (Mark as Watched / Unwatched), in order.
+    var played: [(played: Bool, id: Int64)] { lock.withLock { storedPlayed } }
+    func setPlayed(_ played: Bool, for entry: LibraryEntry) async {
+        lock.withLock { storedPlayed.append((played, entry.id)) }
+    }
+
     private var storedIntro: ClosedRange<Double>?
     private var storedIntroAsks = 0
     private var storedHoldIntro: (@Sendable () async -> Void)?

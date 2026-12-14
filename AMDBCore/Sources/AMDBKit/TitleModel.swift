@@ -215,11 +215,32 @@ public final class TitleModel {
         return watched.count >= count
     }
 
+    /// Which of "Mark Season as Watched" / "Mark Season as Unwatched" a season offers: any episode of it watched;
+    /// every one watched as its tick says (`isSeasonWatched`).
+    public func seasonWatchState(_ season: Int, today: Date = Date()) -> WatchedState {
+        WatchedState(any: !library.watchedEpisodes(tmdbID: item.tmdbID, season: season).isEmpty,
+                     all: isSeasonWatched(season, today: today))
+    }
+
     /// The selected season's episodes that have aired by `today` (no date counts as aired).
-    private func airedEpisodes(today: Date) -> [Episode] {
+    private func airedEpisodes(today: Date) -> [Episode] { Self.aired(episodes, today: today) }
+
+    /// The episodes that have aired by `today` (no date counts as aired).
+    public nonisolated static func aired(_ episodes: [Episode], today: Date) -> [Episode] {
         let day = CuratedList.day(today, plus: 0)
         return episodes.filter { episode in episode.airDate.map { $0.isEmpty || $0 <= day } ?? true }
     }
+
+    /// A season's aired episode numbers, for Mark Season as Watched: the selected season's as shown, another's as
+    /// TMDB lists them (none when it doesn't answer: the library's own episodes still get marked).
+    public func airedEpisodeNumbers(season: Int, today: Date = Date()) async -> [Int] {
+        if selectedSeason == season, !episodes.isEmpty { return airedEpisodes(today: today).map(\.number) }
+        let loaded = (try? await catalog.season(tvID: item.tmdbID, number: season)) ?? []
+        return Self.aired(loaded, today: today).map(\.number)
+    }
+
+    /// The selected season's aired episode numbers as shown (none before they're loaded).
+    public func airedEpisodeNumbers(today: Date = Date()) -> [Int] { airedEpisodes(today: today).map(\.number) }
 
     /// A season's mark: downloading (a season download's progress, or nil text when only some of its episodes are),
     /// or all in put.io. The selected season counts its aired episodes; another season, TMDB's episode count.

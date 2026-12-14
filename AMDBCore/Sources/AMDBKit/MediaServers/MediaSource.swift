@@ -129,6 +129,10 @@ public protocol MediaSource: Sendable {
     func position(for entry: LibraryEntry) async throws -> SourceProgress
     /// Never fails: playback must not stop because the source didn't take a report.
     func report(_ event: PlaybackReport, for entry: LibraryEntry) async
+    /// Marks the entry played or unplayed on the source, by hand ("Mark as Watched" / "Mark as Unwatched"): Plex's
+    /// scrobble or unscrobble, Jellyfin's played items. Best effort, never fails; nothing for a source that keeps no
+    /// watch state (put.io's start-from is cleared by `LibraryIndex.sendWatched`; WebDAV and folders keep none).
+    func setPlayed(_ played: Bool, for entry: LibraryEntry) async
     func subtitles(for entry: LibraryEntry) async throws -> [SourceSubtitle]
     /// Where the server says the credits start, in seconds (Plex's credits marker, Jellyfin's Outro segment). nil when
     /// it has none, the source has none, or it can't be asked.
@@ -159,6 +163,7 @@ public protocol MediaSource: Sendable {
 extension MediaSource {
     /// A source read whole or not at all (a server's API answers with everything, or fails).
     public func libraryRead() async throws -> SourceLibrary { SourceLibrary(items: try await library(), complete: true) }
+    public func setPlayed(_ played: Bool, for entry: LibraryEntry) async {}
     public func creditsStart(for entry: LibraryEntry) async -> Double? { nil }
     public var canHaveCreditsMarker: Bool { false }
     public func introRange(for entry: LibraryEntry) async -> ClosedRange<Double>? { nil }

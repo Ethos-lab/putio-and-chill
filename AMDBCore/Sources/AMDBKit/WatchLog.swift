@@ -20,16 +20,22 @@ public struct WatchLogEntry: Codable, Sendable, Equatable {
     public var device: String?
     /// Watched (`Watched`) at `at`: a show's next episode is up next on every device. Absent from older builds.
     public var watched: Bool?
+    /// Marked unwatched by hand at `at` ("Mark as Unwatched"), not a play: every device clears its copies of the title
+    /// watched or started before then (`LibraryIndex.noteOtherDevices`). Its own key, so no play reads as one; older
+    /// builds ignore it.
+    public var unwatched: Bool?
 
     public init(fileID: Int64, name: String? = nil, tmdbID: Int? = nil, kind: MediaKind? = nil, season: Int? = nil,
                 episode: Int? = nil, title: String? = nil, posterPath: String? = nil, seconds: Int, duration: Int? = nil,
-                at: Date, device: String? = nil, watched: Bool? = nil) {
+                at: Date, device: String? = nil, watched: Bool? = nil, unwatched: Bool? = nil) {
         self.fileID = fileID; self.name = name; self.tmdbID = tmdbID; self.kind = kind; self.season = season
         self.episode = episode; self.title = title; self.posterPath = posterPath; self.seconds = seconds
-        self.duration = duration; self.at = at; self.device = device; self.watched = watched
+        self.duration = duration; self.at = at; self.device = device; self.watched = watched; self.unwatched = unwatched
     }
 
     public var isWatched: Bool { watched == true }
+    /// "Mark as Unwatched", not a play.
+    public var isMarkedUnwatched: Bool { unwatched == true }
 
     /// The library entry it stands for, from what the log knows.
     var entry: LibraryEntry {
@@ -153,10 +159,18 @@ public final class WatchLogSync {
 
     /// A play on this device (playback paused or stopped, the app left, the video ended).
     public func record(_ entry: WatchLogEntry) {
-        guard store != nil else { return }
-        var entry = entry
-        entry.device = entry.device ?? deviceName
-        merged = WatchLog.merged(merged, [entry])
+        record([entry])
+    }
+
+    /// Several at once (a season marked watched), written once.
+    public func record(_ entries: [WatchLogEntry]) {
+        guard store != nil, !entries.isEmpty else { return }
+        let entries = entries.map { entry in
+            var entry = entry
+            entry.device = entry.device ?? deviceName
+            return entry
+        }
+        merged = WatchLog.merged(merged, entries)
         version &+= 1
         unsaved = true
         sync()

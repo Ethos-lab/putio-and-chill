@@ -1,4 +1,5 @@
 import AMDBCore
+import Foundation
 import Testing
 @testable import AMDBKit
 
@@ -201,6 +202,25 @@ import Testing
         // The file deleted: the episode is still seen.
         await library.forget([9])
         #expect(model.isSeasonWatched(1))
+    }
+
+    /// The season menu's Mark items: "as Watched" unless every episode is, "as Unwatched" once any is (both when partly
+    /// watched); "as Watched" takes the season's aired episodes, the selected one's as shown, another's from TMDB.
+    @Test func aSeasonOffersMarksByWhatsWatched() async throws {
+        let store = LocalStore(fileURL: nil)
+        let library = LibraryIndex(store: store)
+        library.configure(putio: FakePutio(), catalog: Self.catalog)
+        let model = TitleModel(item: Self.severance, catalog: Self.catalog, library: library,
+                               transfers: TransferMonitor(store: store, pollInterval: .seconds(3600)))
+        await model.load()
+        #expect(model.seasonWatchState(2) == WatchedState(any: false, all: false))
+        library.markTitleSeen(key: "e:95396:2:3", at: Date())
+        let partly = model.seasonWatchState(2)
+        #expect(partly.offersWatched && partly.offersUnwatched)
+        #expect(await model.airedEpisodeNumbers(season: 1) == [1])
+        #expect(await model.airedEpisodeNumbers(season: 2) == [4])
+        library.setWatched(true, .season(tmdbID: 95396, season: 1, episodes: await model.airedEpisodeNumbers(season: 1)))
+        #expect(model.seasonWatchState(1) == WatchedState(any: true, all: true))
     }
 
     /// Opened before the library knows where you are: the page starts on Season 1, then moves to the season being

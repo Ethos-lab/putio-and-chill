@@ -363,6 +363,7 @@ private struct TitleHeader: View {
         if !bellLast { bell }
         trailerButton(iconOnly: iconOnly)
         if bellLast { bell }
+        if detail != nil { TitleMoreMenu(item: item) }
     }
 
     @ViewBuilder private var bell: some View {
@@ -400,6 +401,29 @@ private struct TitleHeader: View {
         } else if let key = detail.trailerYouTubeKey, !app.isKidsActive {
             youtubeFallback = TrailerKey(key: key)
         }
+    }
+}
+
+/// The title page's ⋯ menu: Mark as Watched / Unwatched for the movie, or the whole show (both while it's partly
+/// watched). Guest keeps no marks: hidden.
+private struct TitleMoreMenu: View {
+    let item: CatalogItem
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Menu {
+            MarkWatchedItems(title: item, app: app)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.headline)
+                .frame(width: 44, height: 44)
+                .foregroundStyle(.white)
+                .glassCapsule()
+                .contentShape(Circle())
+        }
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("title-more")
+        .hiddenForGuest()
     }
 }
 

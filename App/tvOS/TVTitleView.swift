@@ -162,6 +162,8 @@ struct TVTitleActions: View {
                 if showsDetails {
                     Button { router.open(item) } label: { Image(systemName: "ellipsis") }
                         .tvCircle().accessibilityLabel("More info")
+                } else if model.detail != nil {
+                    TVTitleMoreButton(item: item)
                 }
             }
             if let message { Text(message).font(.system(size: 22)).foregroundStyle(TVMetrics.secondaryText) }
@@ -393,6 +395,26 @@ struct TVPlayFromButton: View {
     }
 }
 
+/// The title page's ⋯: Mark as Watched / Unwatched for the movie, or the whole show (both while it's partly
+/// watched). Guest keeps no marks: hidden.
+struct TVTitleMoreButton: View {
+    let item: CatalogItem
+    @Environment(AppModel.self) private var app
+    @State private var asking = false
+
+    var body: some View {
+        Button { asking = true } label: { Image(systemName: "ellipsis") }
+            .tvCircle()
+            .accessibilityLabel("More")
+            .accessibilityIdentifier("title-more")
+            .confirmationDialog(item.title, isPresented: $asking, titleVisibility: .visible) {
+                MarkWatchedItems(title: item, app: app)
+                Button("Cancel", role: .cancel) {}
+            }
+            .hiddenForGuest()
+    }
+}
+
 /// Said plainly where Play would be, for a title that isn't in the user's library.
 struct TVNotInLibraryNote: View {
     var body: some View {
@@ -474,6 +496,7 @@ struct TVEpisodes: View {
                                         openVersions(season.number, nil)
                                     }
                                 }
+                                MarkWatchedItems(season: season.number, of: model, app: app)
                             }
                             .accessibilityIdentifier("season-\(season.number)")
                         }
@@ -520,7 +543,7 @@ struct TVEpisodes: View {
                                       watched: finished ? 1 : episode.runtimeMinutes.map { Double(resume) / Double($0 * 60) }) {
                             tap(action, season: season, episode: episode.number)
                         } menu: {
-                            menu(action, season: season, episode: episode.number, entries: entries)
+                            menu(action, season: season, episode: episode.number, entries: entries, watched: finished)
                         }
                     }
                 }
@@ -615,7 +638,8 @@ struct TVEpisodes: View {
     }
 
     /// Hold Select: everything else for the episode.
-    @ViewBuilder private func menu(_ action: TitleAction, season: Int, episode: Int, entries: [LibraryEntry]) -> some View {
+    @ViewBuilder private func menu(_ action: TitleAction, season: Int, episode: Int, entries: [LibraryEntry],
+                                   watched: Bool) -> some View {
         switch action {
         case let .play(entry):
             Button("Play") { router.play(entry, from: 0) }
@@ -636,6 +660,7 @@ struct TVEpisodes: View {
                 Button("Play from \(choice.sourceName)") { router.play(choice.entry, from: app.library.resumeSeconds(for: choice.entry)) }
             }
         }
+        MarkWatchedItems(episode: EpisodeKey(tmdbID: item.tmdbID, season: season, episode: episode), watched: watched, app: app)
         if app.canGet {
             Button(entries.isEmpty ? "Choose Version" : "Other Versions") { openVersions(season, episode) }
             Button("Get Whole Season") { openVersions(season, nil) }

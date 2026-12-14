@@ -381,6 +381,18 @@ private final class Recorder: @unchecked Sendable {
         #expect(r.allSatisfy { $0.value(forHTTPHeaderField: "X-Plex-Token") == "SRVTOKEN" })
     }
 
+    /// Mark as Watched / Unwatched: scrobble or unscrobble, every time (not once per playback).
+    @Test func markingPlayedAndUnplayedByHand() async {
+        let transport = plexIdentified { _ in (200, Data()) }
+        let px = source(transport)
+        await px.setPlayed(true, for: pxEntry())
+        await px.setPlayed(false, for: pxEntry())
+        await px.setPlayed(true, for: pxEntry())
+        let r = transport.calls
+        #expect(r.map { $0.url!.path } == ["/:/scrobble", "/:/unscrobble", "/:/scrobble"])
+        #expect(r.allSatisfy { plexQuery($0.url!)["key"] == "102" })
+    }
+
     @Test func aRewatchScrobblesAgain() async {
         let transport = plexIdentified { _ in (200, Data()) }
         let px = source(transport)

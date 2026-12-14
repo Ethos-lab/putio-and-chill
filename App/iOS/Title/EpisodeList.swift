@@ -110,6 +110,8 @@ struct EpisodeList: View {
             }
             .buttonStyle(.lift)
             .accessibilityAddTraits(selected ? .isSelected : [])
+            // Long-press (right-click on the Mac): Mark Season as Watched / Unwatched.
+            .contextMenu { MarkWatchedItems(season: season.number, of: model, app: app) }
         }
     }
 
@@ -123,6 +125,10 @@ struct EpisodeList: View {
                     case nil: Text(season.name)
                     }
                 }
+            }
+            // The season shown: Mark Season as Watched / Unwatched.
+            if let season = model.selectedSeason, !app.isGuest {
+                Section { MarkWatchedItems(season: season, of: model, app: app) }
             }
         } label: {
             HStack(spacing: 6) {
@@ -342,7 +348,7 @@ private struct EpisodeRow: View {
                 }
             }
             Spacer(minLength: regular ? 8 : 4)
-            EpisodeActionButton(model: model, season: season, episode: episode.number, next: next)
+            EpisodeActionButton(model: model, season: season, episode: episode.number, next: next, watched: finished)
         }
         .padding(10)
         .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))

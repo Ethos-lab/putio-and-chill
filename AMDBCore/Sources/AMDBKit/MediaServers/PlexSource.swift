@@ -296,6 +296,21 @@ public struct PlexSource: MediaSource {
     /// Where Plex Media Server counts an item played from the timeline alone.
     static let serverPlayedFraction = 0.9
 
+    /// Played (scrobble) or unplayed (unscrobble), by hand.
+    public func setPlayed(_ played: Bool, for entry: LibraryEntry) async {
+        guard let ref = try? ref(entry) else { return }
+        let key = ref.ratingKey
+        do {
+            if played {
+                try await withClient { try await $0.scrobble(ratingKey: key) }
+            } else {
+                try await withClient { try await $0.unscrobble(ratingKey: key) }
+            }
+        } catch {
+            Self.log.error("plex mark failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     /// Best effort: the server also ends an idle transcode by itself.
     private func stopTranscode(_ session: String?) async {
         guard let session else { return }

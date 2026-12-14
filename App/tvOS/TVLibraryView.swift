@@ -185,6 +185,7 @@ struct TVLibraryView: View {
                 }
                 .tvTitleMenu(entry) {
                     Button("Play") { router.play(entry, from: resume) }
+                    MarkWatchedItems(title: TVEntryShelf.item(match), app: app)
                     // Fix Match searches the whole catalog, and deleting is the parent's: neither in a Kids profile.
                     if !app.isKidsActive {
                         Button("Fix Match…") { router.open(.fixMatch(.entries([entry]))) }
@@ -198,6 +199,7 @@ struct TVLibraryView: View {
             let watched = !episodes.isEmpty && episodes.allSatisfy(app.library.isWatched)
             TVPosterButton(item: item, badge: "\(episodes.count) ep" + (watched ? " · ✓" : ""), goToMenu: false) { router.open(item) }
                 .tvTitleMenu(item) {
+                    MarkWatchedItems(title: item, app: app)
                     if !app.isKidsActive {
                         Button("Fix Match…") { router.open(.fixMatch(.entries(episodes))) }
                         let putio = episodes.filter(\.isPutio)
