@@ -1,0 +1,10 @@
+Build 62
+
+Latest Movies and Latest Shows (Browse)
+• Both rows are back. The site they come from changed its pages, and the app could no longer read them, so the rows went empty.
+• The rows show 24 titles again, newest first.
+• They won't go empty like this again. If the list can't be read, the row keeps the titles it showed. After three days without a fresh list, or if there's no list yet, the row shows the newest digital movie releases and the shows with new episodes instead, until the list can be read again.
+
+What to try
+• Open Browse. Latest Movies and Latest Shows should show this week's titles.
+• Quit and reopen the app. The rows should stay filled.
