@@ -38,6 +38,55 @@ import Testing
         #expect(titles.allSatisfy { $0.kind == .movie && $0.source == "MYMOVIZ" })
     }
 
+    /// The layout before December 2026: one `mv-card` link per title, "Title Year" in its title attribute.
+    static let cardPage = """
+    <article class="mv-ritem">
+    <a class="mv-card" href="/movies/225557/unit-23-reloaded-2024" data-guid="225557" title="Unit 23 Reloaded 2024">
+    <div class="mv-card__poster"><img class="mv-card__img" src="https://imgsources.cc/./images/cover/10/tt10303912.jpg">
+    </div></a></article>
+    <article class="mv-ritem">
+    <a class="mv-card" href="/movies/225407/dont-move-2026" data-guid="225407" title="Don&#039;t Move 2026">
+    <div class="mv-card__poster"><img class="mv-card__img" src="https://imgsources.cc/./images/cover/30/tt30810705.jpg"></div></a></article>
+    """
+
+    @Test func stillReadsTheOldCards() {
+        let titles = MyMovizClient.parse(Self.cardPage)
+        #expect(titles.map(\.title) == ["Unit 23 Reloaded", "Don't Move"])
+        #expect(titles.map(\.year) == [2024, 2026])
+        #expect(titles.map(\.imdbID) == ["tt10303912", "tt30810705"])
+    }
+
+    /// A layout the app has never seen: only the item links and posters are left to go by.
+    static let unknownPage = """
+    <nav><a href="/tvshows/9/menu-show-2020">menu</a></nav>
+    <div class="grid">
+      <div class="x"><a href="/movies/300/the-first-one-2026"><img src="/c/tt30000001.jpg"></a>
+        <a href="/movies/300/the-first-one-2026">The First One</a></div>
+      <div class="x"><a href="/movies/301/no-year-here"><img src="/c/nothing.jpg"></a></div>
+      <div class="x"><a href="/movies/302/x-men-97-1997"><img src="/c/tt30000003.jpg"></a></div>
+    </div>
+    """
+
+    @Test func readsItemLinksWhenTheLayoutIsUnknown() {
+        let titles = MyMovizClient.parse(Self.unknownPage, kind: .movie)
+        #expect(titles.map(\.title) == ["The First One", "No Year Here", "X Men 97"])
+        #expect(titles.map(\.year) == [2026, nil, 1997])
+        #expect(titles.map(\.imdbID) == ["tt30000001", nil, "tt30000003"], "an id never leaks from the next item")
+        #expect(MyMovizClient.parse(Self.unknownPage, kind: .tv).map(\.title) == ["Menu Show"], "only this list's kind")
+    }
+
+    @Test func layoutFreeReadingTakesOnlyTheFirstTen() {
+        let links = (0..<25).map { #"<a href="/movies/\#($0)/title-\#($0)-2026"><img src="tt\#(2_000_000 + $0).jpg"></a>"# }
+        #expect(MyMovizClient.parse(links.joined(separator: "\n")).count == 10, "later sections on the page are other lists")
+    }
+
+    @Test func saysWhichReadingMatched() {
+        #expect(MyMovizClient.read(Self.page, kind: .movie).layout == .rows)
+        #expect(MyMovizClient.read(Self.cardPage, kind: .movie).layout == .cards)
+        #expect(MyMovizClient.read(Self.unknownPage, kind: .movie).layout == .links)
+        #expect(MyMovizClient.read("<html></html>", kind: .movie).titles.isEmpty)
+    }
+
     @Test func fetchesPagesUntilItHas24Titles() async throws {
         let stub = StubTransport { request in
             let pageNumber = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?

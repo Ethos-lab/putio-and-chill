@@ -33,10 +33,20 @@ public struct LatestFeedSnapshot: Codable, Sendable {
     public var shows: [FeedTitle]
     /// Titles already matched to TMDB, so opening the app doesn't look them all up again.
     public var resolved: [String: FeedTitle]?
+    /// When each list was last read; nil in files saved before they were kept (then `updatedAt`).
+    public var moviesReadAt: Date?
+    public var showsReadAt: Date?
+    /// Rows that came from TMDB because the list couldn't be read.
+    public var moviesFromTMDB: Bool?
+    public var showsFromTMDB: Bool?
 }
 
 /// "Latest Movies / Latest Shows" rows for the Movies and TV Shows tabs: MyMoviz's newest movies and shows, matched
 /// to TMDB and kept for six hours (and on disk, so the rows show at once next launch).
+///
+/// The rows never go empty because a site changed: a list that can't be read, or gives nothing TMDB can match, keeps
+/// the row it showed; after three days without a good read (or with no row yet) the row shows TMDB's newest digital
+/// releases instead, until the list can be read again.
 @Observable @MainActor
 public final class LatestFeed {
     public private(set) var movies: [CatalogItem] = []
@@ -45,9 +55,13 @@ public final class LatestFeed {
     public private(set) var updatedAt: Date?
 
     public static let maxAge: TimeInterval = 6 * 3600
+    /// How long a row from the list is kept while the list can't be read.
+    public static let staleAfter: TimeInterval = 3 * 86400
     @ObservationIgnored private let fileURL: URL?
     @ObservationIgnored private var readDisk = false
     @ObservationIgnored private var resolved: [String: CatalogItem] = [:]
+    @ObservationIgnored private var readAt: [MediaKind: Date] = [:]
+    @ObservationIgnored private var fromTMDB: Set<MediaKind> = []
 
     public init(fileURL: URL?) { self.fileURL = fileURL }
 
@@ -62,27 +76,59 @@ public final class LatestFeed {
         guard !sources.isEmpty, let catalog, !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
-        var movieLists: [[LatestTitle]] = []
-        var showLists: [[LatestTitle]] = []
+        var lists: [MediaKind: [[LatestTitle]]] = [:]
         var failed = false
         for source in sources {
-            guard let list = try? await source.latestTitles() else { failed = true; continue }
-            if source.kind == .tv { showLists.append(list) } else { movieLists.append(list) }
+            guard let list = try? await source.latestTitles(), !list.isEmpty else { failed = true; continue }
+            lists[source.kind == .tv ? .tv : .movie, default: []].append(list)
         }
-        // A list that couldn't be read this time keeps the row it showed before.
-        guard !movieLists.isEmpty || !showLists.isEmpty else { return }
-        let foundMovies = Array(LatestTitle.combine(movieLists).prefix(limit))
-        let foundShows = Array(LatestTitle.combine(showLists).prefix(limit))
-        let resolvedMovies = await resolveRemembering(foundMovies, catalog: catalog)
-        let resolvedShows = await resolveRemembering(foundShows, catalog: catalog)
-        if !movieLists.isEmpty { movies = resolvedMovies }
-        if !showLists.isEmpty { shows = resolvedShows }
+        var found: [LatestTitle] = []
+        for kind in Set(sources.map { $0.kind == .tv ? MediaKind.tv : .movie }).sorted(by: { $0 == .movie && $1 == .tv }) {
+            let titles = Array(LatestTitle.combine(lists[kind] ?? []).prefix(limit))
+            found += titles
+            let items = await resolveRemembering(titles, catalog: catalog)
+            if !items.isEmpty {
+                setRow(kind, items)
+                readAt[kind] = now
+                fromTMDB.remove(kind)
+                continue
+            }
+            // The list couldn't be read, or gave nothing TMDB matched: the row stays, unless it's from TMDB already
+            // (refresh it), there is none, or it's older than three days.
+            failed = true
+            let stale = readAt[kind].map { now.timeIntervalSince($0) > Self.staleAfter } ?? true
+            guard row(kind).isEmpty || stale || fromTMDB.contains(kind) else { continue }
+            let newest = (try? await catalog.discover(kind, query: Self.fallbackQuery(kind, today: now))) ?? []
+            if !newest.isEmpty {
+                setRow(kind, Array(newest.prefix(limit)))
+                fromTMDB.insert(kind)
+            }
+        }
         // Remembered matches stay bounded to titles the lists still contain; not while a list failed, since the
         // rows it still shows are matched by keys only that list holds.
-        let keys = Set((foundMovies + foundShows).map(\.mergeKey))
+        let keys = Set(found.map(\.mergeKey))
         if !failed, resolved.count > 600 { resolved = resolved.filter { keys.contains($0.key) } }
         updatedAt = now
         save()
+    }
+
+    /// TMDB's newest when the list can't be read. Movies: a digital release in the US in the last 60 days, newest
+    /// first, with a few votes. Shows: an episode in the last three days, most popular first, without talk, news,
+    /// reality and soaps. (Wider than "New to Stream" / "New Episodes This Week", so the rows differ.)
+    static func fallbackQuery(_ kind: MediaKind, today: Date) -> DiscoverQuery {
+        let day = { (offset: Int) in CuratedList.day(today, plus: offset) }
+        if kind == .tv {
+            return DiscoverQuery(["air_date.gte": day(-3), "air_date.lte": day(0), "sort_by": "popularity.desc",
+                                  "vote_count.gte": "5", "without_genres": CuratedList.notSeries])
+        }
+        return DiscoverQuery(["with_release_type": "4", "region": "US", "release_date.gte": day(-60),
+                              "release_date.lte": day(0), "sort_by": "release_date.desc", "vote_count.gte": "3"])
+    }
+
+    private func row(_ kind: MediaKind) -> [CatalogItem] { kind == .tv ? shows : movies }
+
+    private func setRow(_ kind: MediaKind, _ items: [CatalogItem]) {
+        if kind == .tv { shows = items } else { movies = items }
     }
 
     public func clear() {
@@ -90,6 +136,8 @@ public final class LatestFeed {
         shows = []
         updatedAt = nil
         resolved = [:]
+        readAt = [:]
+        fromTMDB = []
         if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
     }
 
@@ -139,12 +187,18 @@ public final class LatestFeed {
         shows = snapshot.shows.map(\.item)
         updatedAt = snapshot.updatedAt
         resolved = (snapshot.resolved ?? [:]).mapValues(\.item)
+        readAt[.movie] = snapshot.moviesReadAt ?? (snapshot.moviesFromTMDB == true ? nil : snapshot.updatedAt)
+        readAt[.tv] = snapshot.showsReadAt ?? (snapshot.showsFromTMDB == true ? nil : snapshot.updatedAt)
+        if snapshot.moviesFromTMDB == true { fromTMDB.insert(.movie) }
+        if snapshot.showsFromTMDB == true { fromTMDB.insert(.tv) }
     }
 
     private func save() {
         guard let fileURL, let updatedAt else { return }
         let snapshot = LatestFeedSnapshot(updatedAt: updatedAt, movies: movies.map(FeedTitle.init), shows: shows.map(FeedTitle.init),
-                                          resolved: resolved.mapValues(FeedTitle.init))
+                                          resolved: resolved.mapValues(FeedTitle.init),
+                                          moviesReadAt: readAt[.movie], showsReadAt: readAt[.tv],
+                                          moviesFromTMDB: fromTMDB.contains(.movie), showsFromTMDB: fromTMDB.contains(.tv))
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: fileURL, options: .atomic)

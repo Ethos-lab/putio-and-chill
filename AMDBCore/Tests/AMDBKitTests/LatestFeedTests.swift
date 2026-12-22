@@ -67,6 +67,79 @@ private final class FakeLatest: LatestTitlesSource, @unchecked Sendable {
         #expect(feed.movies.map(\.title) == ["Animals", "Anora"])
     }
 
+    /// TMDB's newest digital releases, recorded so the tests can check the query.
+    private func fallbackCatalog(_ seen: QueryLog = QueryLog()) -> FakeCatalog {
+        var fake = catalog
+        fake.discoverAnswer = { kind, query in
+            seen.append(kind, query)
+            return kind == .tv ? [show(500, "Fresh Show", year: 2026)] : [movie(600, "Fresh Movie", year: 2026)]
+        }
+        return fake
+    }
+
+    @Test func aListThatGivesNoMatchesKeepsTheRow() async {
+        let feed = LatestFeed(fileURL: nil)
+        await feed.load(sources: [FakeLatest(kind: .movie)], catalog: catalog, force: true)
+        let unknown = FixedLatest(kind: .movie, titles: ["Nobody Has Heard Of This", "Nor This"])
+        await feed.load(sources: [unknown], catalog: catalog, force: true, now: Date().addingTimeInterval(60))
+        #expect(feed.movies.map(\.title) == ["Animals", "Anora"], "titles TMDB can't match never empty the row")
+    }
+
+    @Test func noRowYetFallsBackToTMDB() async {
+        let movies = FakeLatest(kind: .movie)
+        movies.failing = true
+        let shows = FakeLatest(kind: .tv)
+        shows.failing = true
+        let log = QueryLog()
+        let today = Date(timeIntervalSince1970: 1_800_000_000) // 2027-01-15
+        let feed = LatestFeed(fileURL: nil)
+        await feed.load(sources: [movies, shows], catalog: fallbackCatalog(log), force: true, now: today)
+        #expect(feed.movies.map(\.title) == ["Fresh Movie"])
+        #expect(feed.shows.map(\.title) == ["Fresh Show"])
+        #expect(log.query(.movie)?.parameters == ["with_release_type": "4", "region": "US",
+                                                   "release_date.gte": "2026-11-16", "release_date.lte": "2027-01-15",
+                                                   "sort_by": "release_date.desc", "vote_count.gte": "3"])
+        #expect(log.query(.tv)?.parameters == ["air_date.gte": "2027-01-12", "air_date.lte": "2027-01-15",
+                                                "sort_by": "popularity.desc", "vote_count.gte": "5",
+                                                "without_genres": CuratedList.notSeries])
+    }
+
+    @Test func aRowOlderThanThreeDaysFallsBackAndTheListTakesOverAgain() async {
+        let movies = FakeLatest(kind: .movie)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let feed = LatestFeed(fileURL: nil)
+        await feed.load(sources: [movies], catalog: fallbackCatalog(), force: true, now: start)
+        movies.failing = true
+        await feed.load(sources: [movies], catalog: fallbackCatalog(), force: true, now: start.addingTimeInterval(2 * 86400))
+        #expect(feed.movies.map(\.title) == ["Animals", "Anora"], "two days: the list's row stays")
+        await feed.load(sources: [movies], catalog: fallbackCatalog(), force: true, now: start.addingTimeInterval(3 * 86400 + 60))
+        #expect(feed.movies.map(\.title) == ["Fresh Movie"], "over three days: TMDB's newest instead")
+        movies.failing = false
+        await feed.load(sources: [movies], catalog: fallbackCatalog(), force: true, now: start.addingTimeInterval(4 * 86400))
+        #expect(feed.movies.map(\.title) == ["Animals", "Anora"], "the list is back")
+    }
+
+    @Test func theFallbackIsRememberedAcrossLaunches() async {
+        let url = FileManager.default.temporaryDirectory.appending(path: "latest-feed-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let movies = FakeLatest(kind: .movie)
+        movies.failing = true
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        await LatestFeed(fileURL: url).load(sources: [movies], catalog: fallbackCatalog(), force: true, now: start)
+        let reopened = LatestFeed(fileURL: url)
+        let log = QueryLog()
+        await reopened.load(sources: [movies], catalog: fallbackCatalog(log), force: true, now: start.addingTimeInterval(60))
+        #expect(reopened.movies.map(\.title) == ["Fresh Movie"])
+        #expect(log.query(.movie) != nil, "a fallback row is refreshed each time, never kept as if it were the list")
+    }
+
+    @Test func aFreshListNeverAsksTMDBForTheFallback() async {
+        let log = QueryLog()
+        let feed = LatestFeed(fileURL: nil)
+        await feed.load(sources: [FakeLatest(kind: .movie)], catalog: fallbackCatalog(log), force: true)
+        #expect(log.query(.movie) == nil)
+    }
+
     /// A snapshot written by the version with chill (extra fields, old file name) never breaks anything.
     @Test func oldSnapshotIsRemovedOnceAndTheChillTokenDeleted() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "retired-\(UUID())")
@@ -135,5 +208,22 @@ private final class FakeLatest: LatestTitlesSource, @unchecked Sendable {
         let b = [LatestTitle(imdbID: "tt1", title: "Old (again)", year: 2001, kind: .movie, source: "B"),
                  LatestTitle(imdbID: nil, title: "New", year: 2026, kind: .movie, source: "B")]
         #expect(LatestTitle.combine([a, b]).map(\.title) == ["New", "Old", "Undated"])
+    }
+}
+
+/// The discover queries a fake catalog was asked, by kind.
+final class QueryLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var queries: [MediaKind: DiscoverQuery] = [:]
+    func append(_ kind: MediaKind, _ query: DiscoverQuery) { lock.withLock { queries[kind] = query } }
+    func query(_ kind: MediaKind) -> DiscoverQuery? { lock.withLock { queries[kind] } }
+}
+
+/// A list that always gives the same movie titles.
+private struct FixedLatest: LatestTitlesSource {
+    let kind: MediaKind
+    let titles: [String]
+    func latestTitles() async throws -> [LatestTitle] {
+        titles.map { LatestTitle(imdbID: nil, title: $0, year: 2026, kind: kind, source: "MYMOVIZ") }
     }
 }

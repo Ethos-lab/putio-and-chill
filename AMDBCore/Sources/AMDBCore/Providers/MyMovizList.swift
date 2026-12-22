@@ -83,26 +83,90 @@ public struct MyMovizClient: LatestTitlesSource {
         return .get(components.url!, headers: ["Accept": "text/html", "Accept-Language": "en"])
     }
 
-    static func parse(_ html: String, kind: MediaKind = .movie) -> [LatestTitle] {
-        let row = try! NSRegularExpression(pattern: #"<li\b[^>]*\bdata-feed-row\b"#)
-        let ns = html as NSString
-        let matches = row.matches(in: html, range: NSRange(location: 0, length: ns.length))
-        var titles: [LatestTitle] = []
-        for (index, match) in matches.enumerated() {
-            // A row ends at its </li> (rows hold no nested items), before the next row, and within 8000 characters.
-            let next = index + 1 < matches.count ? matches[index + 1].range.location : ns.length
-            let span = NSRange(location: match.range.location, length: min(8000, next - match.range.location))
-            let close = ns.range(of: "</li>", range: span)
-            let body = ns.substring(with: close.location == NSNotFound
-                ? span : NSRange(location: span.location, length: close.location - span.location))
-            guard let name = first(#"class="en-t"[^>]*>([^<]+)<"#, in: body) else { continue }
-            let title = decodeEntities(name).trimmingCharacters(in: .whitespaces)
-            guard !title.isEmpty else { continue }
-            let year = first(#"class="en-y[^"]*"[^>]*>\s*\(?((?:19|20)\d{2})"#, in: body).flatMap(Int.init)
-            let imdbID = body.range(of: #"tt\d{6,}"#, options: .regularExpression).map { String(body[$0]) }
-            titles.append(LatestTitle(imdbID: imdbID, title: title, year: year, kind: kind, source: "MYMOVIZ"))
+    /// How a page was read: its current rows, the older cards, or (for a layout the app doesn't know) the item links.
+    enum Layout: String, Sendable { case rows, cards, links }
+
+    static func parse(_ html: String, kind: MediaKind = .movie) -> [LatestTitle] { read(html, kind: kind).titles }
+
+    /// The page's titles by the first reading that finds any. The rows and cards are MyMoviz's layouts since 2025; the
+    /// item links (`/movies/<id>/<slug>`) have outlived both, so a new layout still gives titles until it's taught here.
+    static func read(_ html: String, kind: MediaKind) -> (titles: [LatestTitle], layout: Layout) {
+        let readings: [(Layout, (String, MediaKind) -> [LatestTitle])] = [(.rows, rows), (.cards, cards), (.links, links)]
+        for (layout, reading) in readings {
+            let titles = reading(html, kind)
+            if !titles.isEmpty { return (titles, layout) }
         }
-        return titles
+        return ([], .links)
+    }
+
+    /// Since December 2026: `<li … data-feed-row>` rows with `en-t` (title) and `en-y` ("(2026)").
+    private static func rows(_ html: String, kind: MediaKind) -> [LatestTitle] {
+        blocks(of: #"<li\b[^>]*\bdata-feed-row\b"#, in: html, endingAt: "</li>", maxLength: 8000).compactMap { body in
+            guard let name = first(#"class="en-t"[^>]*>([^<]+)<"#, in: body) else { return nil }
+            let year = first(#"class="en-y[^"]*"[^>]*>\s*\(?((?:19|20)\d{2})"#, in: body).flatMap(Int.init)
+            return title(name, year: year, body: body, kind: kind)
+        }
+    }
+
+    /// Until December 2026: `<a class="mv-card" title="Title 2024">` cards.
+    private static func cards(_ html: String, kind: MediaKind) -> [LatestTitle] {
+        blocks(of: #"<a class="mv-card""#, in: html, endingAt: nil, maxLength: 1500).compactMap { body in
+            guard let label = first(#"^<a class="mv-card"[^>]*\btitle="([^"]+)""#, in: body) else { return nil }
+            let (name, year) = splitYear(decodeEntities(label))
+            return title(name, year: year, body: body, kind: kind)
+        }
+    }
+
+    /// Any layout: links to this list's kind of item page, in page order, one title per item id, the first ten only
+    /// (the list comes first on the page; later sections are other lists). Title and year come from the link's slug.
+    private static func links(_ html: String, kind: MediaKind) -> [LatestTitle] {
+        let section = kind == .tv ? "tvshows" : "movies"
+        let link = try! NSRegularExpression(pattern: #"href="(?:https?://[^/"]*)?/\#(section)/(\d+)/([a-z0-9-]+)""#)
+        let ns = html as NSString
+        var items: [(start: Int, slug: String)] = []
+        var seen: Set<String> = []
+        for match in link.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+            guard seen.insert(ns.substring(with: match.range(at: 1))).inserted else { continue }
+            items.append((match.range.location, ns.substring(with: match.range(at: 2))))
+            if items.count == perPage { break }
+        }
+        return items.enumerated().compactMap { index, item in
+            let end = index + 1 < items.count ? items[index + 1].start : ns.length
+            let body = ns.substring(with: NSRange(location: item.start, length: min(4000, end - item.start)))
+            let (words, year) = splitYear(item.slug.replacingOccurrences(of: "-", with: " "))
+            let name = words.split(separator: " ").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+            return title(name, year: year, body: body, kind: kind)
+        }
+    }
+
+    private static func title(_ name: String, year: Int?, body: String, kind: MediaKind) -> LatestTitle? {
+        let name = decodeEntities(name).trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return nil }
+        let imdbID = body.range(of: #"tt\d{6,}"#, options: .regularExpression).map { String(body[$0]) }
+        return LatestTitle(imdbID: imdbID, title: name, year: year, kind: kind, source: "MYMOVIZ")
+    }
+
+    /// Each match of `start` to just before the next one, cut at `end` if given and at `maxLength` characters.
+    private static func blocks(of start: String, in html: String, endingAt end: String?, maxLength: Int) -> [String] {
+        let regex = try! NSRegularExpression(pattern: start)
+        let ns = html as NSString
+        let matches = regex.matches(in: html, range: NSRange(location: 0, length: ns.length))
+        return matches.enumerated().map { index, match in
+            let next = index + 1 < matches.count ? matches[index + 1].range.location : ns.length
+            var span = NSRange(location: match.range.location, length: min(maxLength, next - match.range.location))
+            if let end {
+                let close = ns.range(of: end, range: span)
+                if close.location != NSNotFound { span.length = close.location - span.location }
+            }
+            return ns.substring(with: span)
+        }
+    }
+
+    /// "Unit 23 Reloaded 2024" → ("Unit 23 Reloaded", 2024).
+    static func splitYear(_ label: String) -> (String, Int?) {
+        let label = label.trimmingCharacters(in: .whitespaces)
+        guard let range = label.range(of: #"\s(19|20)\d{2}$"#, options: .regularExpression) else { return (label, nil) }
+        return (String(label[..<range.lowerBound]), Int(label[range].trimmingCharacters(in: .whitespaces)))
     }
 
     /// The first capture group of `pattern` in `text`.
