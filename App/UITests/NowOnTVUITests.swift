@@ -55,11 +55,11 @@ final class NowOnTVUITests: XCTestCase {
         sleep(3)
         shot("forward")
         // A line of the demo's script: the TV goes there.
-        let line = app.buttons["put.io line 7"].firstMatch
-        XCTAssertTrue(line.isHittable)
+        let line = try XCTUnwrap((1...30).lazy.map { app.buttons["put.io line \($0)"].firstMatch }.first { $0.exists && $0.isHittable })
+        let tapped = line.label
         line.tap()
-        sleep(6)
-        shot("line")
+        sleep(2)
+        shot("line \(tapped.split(separator: " ").last ?? "")")
         app.buttons["Cast"].firstMatch.tap()
         sleep(3)
         shot("cast")

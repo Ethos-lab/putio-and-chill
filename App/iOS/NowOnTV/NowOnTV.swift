@@ -88,6 +88,7 @@ struct NowOnTVPage: View {
     private let client = NowOnTV.shared.client
     @State private var part = Part.script
     @State private var cast: [CastMember]?
+    @State private var castFailed = false
     @State private var scrubbing: Double?
 
     var body: some View {
@@ -113,14 +114,18 @@ struct NowOnTVPage: View {
         }
         .task(id: client.nowPlaying?.playID) {
             cast = nil
+            castFailed = false
             guard let now = client.nowPlaying, let kind = now.kind, let id = now.tmdbID else { cast = []; return }
-            cast = (try? await app.catalog?.detail(kind, id: id))?.cast ?? []
+            let detail = try? await app.catalog?.detail(kind, id: id)
+            guard !Task.isCancelled else { return }
+            castFailed = detail == nil
+            cast = detail?.cast ?? []
         }
     }
 
     @ViewBuilder private var castList: some View {
         if let cast, cast.isEmpty {
-            ContentUnavailableView("No cast for this one", systemImage: "person.2")
+            ContentUnavailableView(castFailed ? "Couldn't load the cast" : "No cast for this one", systemImage: "person.2")
         } else {
             List(Array((cast ?? []).enumerated()), id: \.offset) { _, person in
                 HStack(spacing: 14) {
