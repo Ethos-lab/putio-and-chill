@@ -1,0 +1,20 @@
+Build 63
+
+House Lights (iPhone, iPad, Mac, Apple TV)
+• Your Apple Home lights dim when a video starts, come up a little when you pause, and rise slowly with the credits. When you close the player they go back to how they were.
+• Or turn on "Turn all lights off", and every light in your home goes off when a video starts.
+• Off until you turn it on: Settings, House Lights. The app asks for access to your home the first time.
+
+Movie Night (Apple TV)
+• A new card on Home, next to Surprise Me. Everyone scans the code on the TV and likes the movies they'd watch, on their own phone. No app or account needed, just the same Wi-Fi.
+• The first movie everyone likes starts by itself. If nobody agrees, the TV shows the three most liked.
+
+Now on TV (iPhone, iPad, Mac with an Apple TV)
+• Connect your phone to the Apple TV once: on the TV, Settings, Phones, Connect a Phone. On the phone, Settings, Apple TV.
+• While the TV plays, your phone shows the script as it's spoken, the cast and the controls. Tap a line to go there.
+
+What to try
+• Turn on House Lights, pick a room, then play, pause and close a video. Then try it with all lights off.
+• Leave the app in the middle of a video. The lights should come back within a few seconds.
+• Start a Movie Night with two or more phones, iPhone or Android.
+• Connect a phone and follow a movie on it. Turn the TV off and on again: the phone should find it by itself.

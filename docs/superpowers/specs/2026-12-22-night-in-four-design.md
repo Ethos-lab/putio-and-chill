@@ -48,6 +48,8 @@ Now on TV, Ask, Movie Night. Check back only with real AI answers (before Ask's 
 
 ## 3. Ask and The Story So Far
 
+Parked by the user on 2026-12-22 (nothing built): local AI is off on the Mac, and testing on another device waits.
+
 - Foundation Models (iOS/macOS 26+, Apple Intelligence on); hidden otherwise. Never on Apple TV: asked from Now on TV.
 - Given: the cues with `start <= now` (strictly nothing later), never the title. The cast's character names only as
   they appear in those cues. Long scripts: summarised in chunks (map), then answered from the notes and the last 10
