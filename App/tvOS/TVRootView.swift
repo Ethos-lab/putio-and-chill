@@ -393,6 +393,7 @@ struct TVRootView: View {
                 case let .collection(id): TVCollectionView(collectionID: id)
                 case .surprise: TVSurpriseView()
                 case .blast: TVSurpriseView(mode: .blast)
+                case .movieNight: TVMovieNightView()
                 // put.io pages: the sign-in card instead without put.io (only a Jellyfin, Plex or WebDAV server).
                 case .organize where app.putio == nil, .files where app.putio == nil, .trash where app.putio == nil:
                     TVSignInPage(title: "Files", message: "Sign in with put.io to browse and manage your files and its Trash.")
@@ -510,6 +511,7 @@ struct TVRootView: View {
         case "collection": router.homePath = [.collection(8945)]
         case "surprise": router.homePath = [.surprise]
         case "blast": router.homePath = [.blast]
+        case "movie-night": router.homePath = [.movieNight]
         case "chart": router.tab = .top250
         case "upcoming": router.tab = .upcoming
         case "library": router.tab = .library

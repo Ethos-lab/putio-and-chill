@@ -29,6 +29,7 @@ struct TVHomeView: View {
                     pickCard("Blast from the Past", "Pick a mood. Watch a favorite again.", icon: "clock.arrow.circlepath") {
                         router.open(.blast)
                     }
+                    pickCard("Movie Night", "Everyone votes on their phone.", icon: "person.2") { router.open(.movieNight) }
                 }
                 let saved = app.kidsVisible(app.myList.items.map(\.catalogItem))
                 if !saved.isEmpty {

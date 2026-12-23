@@ -38,6 +38,7 @@ enum TVRoute: Hashable {
     case surprise
     /// Blast from the Past: Surprise Me from what the user has watched.
     case blast
+    case movieNight
     case organize
     case files(FilesFolder)
     case trash

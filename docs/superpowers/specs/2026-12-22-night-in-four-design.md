@@ -58,8 +58,12 @@ Now on TV, Ask, Movie Night. Check back only with real AI answers (before Ask's 
 
 ## 4. Movie Night
 
-- The TV hosts a small web page on its Wi-Fi address under a random path, shown as a QR code with a 4-digit room code.
-  Guests need only a browser on the same Wi-Fi. It stops when Movie Night closes.
+- The TV hosts a small web page on its Wi-Fi address, shown as a QR code (which carries the room's 4-digit code) and as
+  an address with the code to type. Guests need only a browser on the same Wi-Fi. It stops when Movie Night closes.
+  (Changed from a random path: nobody can type one. Without the code the page says nothing about the library, and ten
+  wrong codes in a minute stop everyone's tries for a while.)
+- Someone presses Start on the TV once two people are in; others can still join. A phone not heard from for a minute no
+  longer holds up a match, unless its owner had voted on everything.
 - Candidates: movies in the library, unwatched first, inside the active profile's age limit; 20 at a time, shuffled. A
   guest sees poster, title, year, runtime, rating: nothing else about the account. Guests pick a name (max 20 characters, escaped).
 - First movie everyone in the room (2+) likes: "It's a match", 10 s countdown on the TV, then it plays. No match after
