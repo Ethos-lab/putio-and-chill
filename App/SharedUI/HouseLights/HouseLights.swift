@@ -39,6 +39,7 @@ final class HouseLights {
     @ObservationIgnored let director: HouseLightsDirector
     @ObservationIgnored private let home: any HomeLights
     @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
+    @ObservationIgnored private var foregroundObserver: NSObjectProtocol?
 
     private init() {
         let home: any HomeLights = DemoMode.hasLights ? DemoHomeLights() : HomeKitLights()
@@ -51,6 +52,10 @@ final class HouseLights {
         backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
                                                                     object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.appLeft() }
+        }
+        foregroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                                                                    object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.director.appReturned() }
         }
     }
 
@@ -75,7 +80,9 @@ final class HouseLights {
         }
         director.appLeft()
         Task {
-            try? await Task.sleep(for: .seconds(8))
+            // The player's pause may be told seconds after the app has left (about 4 on an iPhone).
+            for _ in 0..<40 where director.isPlaying { try? await Task.sleep(for: .milliseconds(300)) }
+            await director.settled()
             if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
         }
     }

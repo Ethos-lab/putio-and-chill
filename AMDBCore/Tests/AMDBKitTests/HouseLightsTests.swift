@@ -232,6 +232,25 @@ struct HouseLightsTests {
         #expect(lights.lights["cabin"] == on(80))
     }
 
+    @Test func aPauseToldAfterTheAppLeftPutsEverythingBack() async {
+        let lights = FakeLights(["lamp": on(80), "kitchen": on(60)])
+        lights.homes = ["home": ["lamp", "kitchen"]]
+        let director = director(lights, HouseLightsSettings(enabled: true, lightIDs: ["lamp"], allOff: true))
+        director.opened(player)
+        director.report(.playing, by: player); await director.settled()
+        director.appLeft(); await director.settled()
+        #expect(lights.lights["kitchen"]?.isOn == false)
+        director.report(.paused, by: player); await director.settled()
+        #expect(lights.lights == ["lamp": on(80), "kitchen": on(60)])
+        // Back, and on with it; a pause on screen is the usual one again.
+        director.appReturned()
+        director.report(.playing, by: player); await director.settled()
+        #expect(lights.lights["kitchen"]?.isOn == false)
+        director.report(.paused, by: player); await director.settled()
+        #expect(lights.lights["lamp"] == on(30))
+        #expect(lights.lights["kitchen"]?.isOn == false)
+    }
+
     @Test func creditsOnlyFromAFoundStartOrNearTheEnd() {
         typealias D = HouseLightsDirector
         let film = 7200.0

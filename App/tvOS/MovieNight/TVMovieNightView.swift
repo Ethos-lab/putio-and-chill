@@ -43,9 +43,13 @@ struct TVMovieNightView: View {
         }
         .onAppear {
             isShown = true
-            // Nobody touches the remote while they vote.
-            UIApplication.shared.isIdleTimerDisabled = true
             if let night { Task { await night.open() } }
+        }
+        // Nobody touches the remote while they vote. Left open and forgotten, the TV may sleep again.
+        .task(id: night?.room.phase) {
+            UIApplication.shared.isIdleTimerDisabled = true
+            try? await Task.sleep(for: .seconds(30 * 60))
+            if !Task.isCancelled { UIApplication.shared.isIdleTimerDisabled = false }
         }
         .onDisappear {
             isShown = false

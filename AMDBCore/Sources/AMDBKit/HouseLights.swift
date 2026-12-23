@@ -75,6 +75,8 @@ public final class HouseLightsDirector {
     private let now: @MainActor () -> Date
     private var player: ObjectIdentifier?
     private var phase: Phase?
+    /// The app isn't on screen.
+    private var isAway = false
     /// Where each light was before the first dim (only lights that were on).
     private var originals: [String: LightState] = [:]
     private var lastSet: [String: (state: LightState, at: Date)] = [:]
@@ -103,7 +105,7 @@ public final class HouseLightsDirector {
         phase = new
         switch new {
         case .playing: run { await $0.dim() }
-        case .paused: run { await $0.raiseForPause() }
+        case .paused: run { [isAway] in if isAway { await $0.restore() } else { await $0.raiseForPause() } }
         case .credits: run { await $0.raiseForCredits() }
         }
     }
@@ -119,13 +121,18 @@ public final class HouseLightsDirector {
         }
     }
 
+    public var isPlaying: Bool { phase == .playing }
+
     /// The app was left with nothing playing: it may be suspended any moment, so the lights go back now. Playing again
-    /// dims them again.
+    /// dims them again. Still playing (AirPlay, Picture in Picture, or its pause not told yet): they go back when it pauses.
     public func appLeft() {
+        isAway = true
         guard phase != .playing else { return }
         phase = nil
         run { await $0.restore() }
     }
+
+    public func appReturned() { isAway = false }
 
     /// Where the play is: the credits only from a start that was found; with an estimate, only close to the end.
     public static func phase(position: Double, duration: Double, isPlaying: Bool, credits: CreditsStart?) -> Phase {
@@ -229,8 +236,8 @@ public final class HouseLightsDirector {
         return abs(x - y) <= 5
     }
 
-    /// Waits for the change under way (tests).
-    func settled() async {
+    /// Waits for the change under way.
+    public func settled() async {
         while let current = work {
             await current.value
             if work == current { return }
