@@ -18,8 +18,8 @@ Now on TV, Ask, Movie Night. Check back only with real AI answers (before Ask's 
 - Playing: chosen lights go to `level` (default 5%; choices Off, 5, 10, 20, 30%). A light that was off stays off, and no
   light is ever made brighter than it was.
 - Paused (1 s debounce): up to 30%, or where it was if lower.
-- Credits: back to where it was, over 60 s. Only from a found credits start; with an estimate, from 2 minutes before
-  the end, so a guess never lights the room during the ending.
+- Credits: back to where it was, over 60 s. Only from a found credits start; with an estimate, near the
+  end (the last 2 minutes of a film, 30 s of anything under 70 minutes), so a guess never lights the room early.
 - Closed, or the app left while not playing: back to where it was. 3 s grace, so Next Episode doesn't flash the lights.
 - A light someone changed by hand (reads > 5 points from what we set) is left alone for the rest of the play.
 - A light that can't dim: off while playing, back on with the credits or the close, not on a pause.

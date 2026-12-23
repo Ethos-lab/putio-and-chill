@@ -297,6 +297,7 @@ final class PlayerCoordinator {
     func start(from seconds: Int, on presenter: UIViewController) {
         // Until it closes, the app's profile doesn't change under it (`finish` → `closeNow`).
         app.playerOpened(ObjectIdentifier(self))
+        HouseLights.shared.opened(self)
         // Closed: everything is saved and torn down once it's off the screen, and "How was it?" may ask then.
         chrome.onClose = { [weak self] in
             self?.controller.dismiss(animated: true) { [weak self] in self?.finish() }
@@ -340,8 +341,12 @@ final class PlayerCoordinator {
         engine.onPause = { [weak self] in
             self?.paused = true
             self?.saveNow()
+            self?.reportLights()
         }
-        engine.onPlay = { [weak self] in self?.resumedNow() }
+        engine.onPlay = { [weak self] in
+            self?.resumedNow()
+            self?.reportLights()
+        }
         startSeconds = seconds
         // Autoplay: the episode just finished by the player before, if this plays the same show and that was moments
         // ago; any other held title is let go.
@@ -413,6 +418,7 @@ final class PlayerCoordinator {
             if position > 0 { await session.tick(seconds: position, duration: total) }
             applySleepTimer(position: position, duration: total)
             updateNextUpCard(position: position, duration: total, credits: start)
+            if begun { reportLights() }
             updateIntro(position: position, duration: total, ready: status == .ready)
         }
     }
@@ -631,6 +637,7 @@ final class PlayerCoordinator {
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         engine.onPause = nil
         engine.onPlay = nil
+        HouseLights.shared.director.closed(self)
         learnCredits(pressedNext: false)
         closeNow()
         airPlaySubtitles?.tearDown()
@@ -754,6 +761,15 @@ final class PlayerCoordinator {
         let duration = engine.duration
         let session = session
         Task { await session.resumed(seconds: position, duration: duration) }
+    }
+
+    /// House Lights follow what the player does (engine reports "playing" while it buffers too).
+    private func reportLights() {
+        guard !finished else { return }
+        let duration = engine.duration
+        HouseLights.shared.director.report(HouseLightsDirector.phase(position: engine.position, duration: duration,
+                                                                     isPlaying: engine.isPlaying,
+                                                                     credits: creditsStart(duration: duration)), by: self)
     }
 
     // MARK: Credits

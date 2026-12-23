@@ -47,6 +47,8 @@ enum DemoMode {
     static var playURL: URL? { value(after: "-demoPlayURL").flatMap(URL.init(string:)) }
     static var playCodecs: [String]? { value(after: "-demoCodecs").map { $0.split(separator: ",").map(String.init) } }
     static let playFileID: Int64 = 7777
+    /// `-demoLights`: House Lights sees a pretend home.
+    static var hasLights: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoLights") }
 
     /// `-demoSubtitleLanguages fr,en`: the preferred subtitle languages at launch.
     static var subtitleLanguages: [String]? { value(after: "-demoSubtitleLanguages").map { $0.split(separator: ",").map(String.init) } }

@@ -51,6 +51,12 @@ struct TVSettingsView: View {
                     link("Playback", "play.rectangle.fill", .blue, value: draft.autoPlayNextEpisode ? "Auto-play on" : "Auto-play off") { playbackPage }
                     link("Subtitles", "captions.bubble.fill", .orange, value: subtitlesSummary) { subtitlesPage }
                 }
+                // This home's: not for Guest, a visitor.
+                if !app.isGuest {
+                    Section {
+                        link("House Lights", "lightbulb.fill", .orange, value: HouseLights.shared.settings.enabled ? "On" : "Off") { HouseLightsPage() }
+                    }
+                }
                 // Search sources live in put.io; Smart Get only when there's something to get with.
                 if app.putio != nil {
                     Section {

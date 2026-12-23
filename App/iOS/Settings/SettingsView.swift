@@ -151,6 +151,13 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings-imdb")
                     }
                 }
+                // This device's home: not for Guest, a visitor.
+                if !app.isGuest {
+                    Section {
+                        link("House Lights", "lightbulb.fill", .orange, value: HouseLights.shared.settings.enabled ? "On" : "Off") { HouseLightsPage() }
+                            .accessibilityIdentifier("settings-house-lights")
+                    }
+                }
                 // Search sources live in put.io; Smart Get only when there's something to get with.
                 if app.putio != nil {
                     Section {

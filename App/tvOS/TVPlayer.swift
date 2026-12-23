@@ -221,6 +221,7 @@ final class TVPlaybackCoordinator {
         metadata.value = request.title as NSString
         player.currentItem?.externalMetadata = [metadata]
         host.show(controller)
+        HouseLights.shared.opened(self)
 
         builtInChrome.title = request.title
         if let match = request.entry.match, let season = match.season, let episode = match.episode {
@@ -278,6 +279,7 @@ final class TVPlaybackCoordinator {
                     self?.resumedAfterSleepTimer()
                     self?.resumedNow()
                 }
+                if self?.builtIn == nil { self?.reportLights(isPlaying: playing) }
             }
         }
         // put.io's tracks, then the saved pick or the preferred language from Settings.
@@ -499,8 +501,14 @@ final class TVPlaybackCoordinator {
         player.pause()
         player.replaceCurrentItem(with: nil)
         let engine = PlayerEngine(backend: backend)
-        engine.onPause = { [weak self] in self?.pausedNow() }
-        engine.onPlay = { [weak self] in self?.resumedNow() }
+        engine.onPause = { [weak self] in
+            self?.pausedNow()
+            self?.reportLights(isPlaying: false)
+        }
+        engine.onPlay = { [weak self] in
+            self?.resumedNow()
+            self?.reportLights(isPlaying: true)
+        }
         engine.enableNowPlaying(title: request.title)
         builtIn = engine
         // Skip Intro moves to the built-in player's pill at the next tick.
@@ -670,6 +678,7 @@ final class TVPlaybackCoordinator {
         updateNextOffer(at: seconds, duration: duration, credits: credits)
         updateIntro(position: seconds, duration: duration)
         applySleepTimer(position: seconds)
+        if atStart { reportLights(isPlaying: builtIn?.isPlaying ?? (player.timeControlStatus != .paused)) }
         // Either way: after seeking back, the earlier position is saved without waiting to pass the old one.
         if atStart, abs(seconds - lastSync) >= 10, let session {
             lastSync = seconds
@@ -704,6 +713,7 @@ final class TVPlaybackCoordinator {
         player.pause()
         builtIn?.onPause = nil
         builtIn?.onPlay = nil
+        HouseLights.shared.director.closed(self)
         // While the player still knows where it is.
         learnCredits(pressedNext: false)
         closeProgress()
@@ -795,6 +805,14 @@ final class TVPlaybackCoordinator {
             await group.next()
             group.cancelAll()
         }
+    }
+
+    /// House Lights follow what the player does.
+    private func reportLights(isPlaying: Bool) {
+        guard !finished, atStart else { return }
+        let duration = currentDuration
+        HouseLights.shared.director.report(HouseLightsDirector.phase(position: currentSeconds, duration: duration, isPlaying: isPlaying,
+                                                                     credits: creditsStart(duration: duration)), by: self)
     }
 
     private func pausedNow() {

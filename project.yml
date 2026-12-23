@@ -40,6 +40,7 @@ targets:
     entitlements:
       path: App/iOS/AMDB.entitlements
       properties:
+        com.apple.developer.homekit: true
         com.apple.security.application-groups: [group.app.amdb]
     dependencies:
       - package: AMDBCore
@@ -93,6 +94,7 @@ targets:
         OpenSubtitlesAPIKey: $(OPENSUBTITLES_API_KEY)
         MDBListAPIKey: $(MDBLIST_API_KEY)
         NSSupportsLiveActivities: true
+        NSHomeKitUsageDescription: Putio & Chill dims the lights you pick while you watch, and puts them back afterwards.
         # Local network use: Jellyfin servers on the home network (plain http://), and the AirPlay subtitle playlist
         # this device serves to the TV (AirPlaySubtitleSwitcher), which its own player also loads from the Wi-Fi address.
         NSLocalNetworkUsageDescription: Putio & Chill connects to media servers on your network, such as Jellyfin, and lets your TV load subtitles from this device while you AirPlay a video.
@@ -188,6 +190,7 @@ targets:
     entitlements:
       path: App/tvOS/AMDBTV.entitlements
       properties:
+        com.apple.developer.homekit: true
         com.apple.security.application-groups: [group.app.amdb]
     info:
       path: App/tvOS/Info.plist
@@ -207,6 +210,7 @@ targets:
         OpenSubtitlesAPIKey: $(OPENSUBTITLES_API_KEY)
         MDBListAPIKey: $(MDBLIST_API_KEY)
         ITSAppUsesNonExemptEncryption: false
+        NSHomeKitUsageDescription: Putio & Chill dims the lights you pick while you watch, and puts them back afterwards.
         # Jellyfin servers on the home network (plain http://); anything else must be https.
         NSLocalNetworkUsageDescription: Putio & Chill connects to media servers on your network, such as Jellyfin.
         NSAppTransportSecurity:
