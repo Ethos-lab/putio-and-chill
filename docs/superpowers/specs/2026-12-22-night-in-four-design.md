@@ -23,6 +23,9 @@ Now on TV, Ask, Movie Night. Check back only with real AI answers (before Ask's 
 - Closed, or the app left while not playing: back to where it was. 3 s grace, so Next Episode doesn't flash the lights.
 - A light someone changed by hand (reads > 5 points from what we set) is left alone for the rest of the play.
 - A light that can't dim: off while playing, back on with the credits or the close, not on a pause.
+- "Turn all lights off" (user request, same day): every light in the home goes off instead of dimming the chosen ones. The
+  chosen ones still come up on a pause; all rise with the credits and go back on close. With several homes, one is chosen
+  first; nothing is guessed.
 - Settings page not shown to Guest. Trailers never touch the lights.
 
 ## 2. Now on TV

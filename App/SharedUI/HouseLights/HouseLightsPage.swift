@@ -13,24 +13,54 @@ struct HouseLightsPage: View {
                 Toggle("Dim the lights while watching", isOn: $house.settings.enabled)
                     .accessibilityIdentifier("house-lights-enabled")
                 if house.settings.enabled {
-                    #if os(tvOS)
-                    TVChoice(title: "While playing", selection: $house.settings.level,
-                             options: HouseLightsSettings.levels.map { (Self.name($0), $0) })
-                    #else
-                    Picker("While playing", selection: $house.settings.level) {
-                        ForEach(HouseLightsSettings.levels, id: \.self) { Text(Self.name($0)).tag($0) }
+                    Toggle("Turn all lights off", isOn: $house.settings.allOff).accessibilityIdentifier("house-lights-all-off")
+                    if house.settings.allOff {
+                        if house.homes.count > 1 { homePicker }
+                    } else {
+                        levelPicker
                     }
-                    #endif
                 }
             } footer: {
-                Text("Your Apple Home lights dim when a video starts, come up a little when you pause, and rise slowly with "
-                     + "the credits. When you close the player they go back to how they were. Lights that are off stay off. "
-                     + "This is for this device only.")
+                Text(footer)
             }
             if house.settings.enabled { lights }
         }
         .onAppear { if house.settings.enabled { house.open() } }
         .onChange(of: house.settings.enabled) { _, on in if on { house.open() } }
+    }
+
+    private var footer: String {
+        let start = house.settings.enabled && house.settings.allOff
+            ? "Every light in your home goes off when a video starts. The ones you choose below come up a little when you "
+                + "pause, and all of them rise slowly with the credits. "
+            : "Your Apple Home lights dim when a video starts, come up a little when you pause, and rise slowly with the credits. "
+        return start + "When you close the player they go back to how they were. Lights that are off stay off. "
+            + "This is for this device only."
+    }
+
+    @ViewBuilder private var levelPicker: some View {
+        #if os(tvOS)
+        TVChoice(title: "While playing", selection: $house.settings.level,
+                 options: HouseLightsSettings.levels.map { (Self.name($0), $0) })
+        #else
+        Picker("While playing", selection: $house.settings.level) {
+            ForEach(HouseLightsSettings.levels, id: \.self) { Text(Self.name($0)).tag($0) }
+        }
+        #endif
+    }
+
+    /// More than one home (a cabin, a parent's): nothing goes off until one is chosen.
+    private var homePicker: some View {
+        let chosen = Binding<String?> {
+            house.homes.contains { $0.id == house.settings.homeID } ? house.settings.homeID : nil
+        } set: { house.settings.homeID = $0 }
+        var options = house.homes.map { (label: $0.name, value: Optional($0.id)) }
+        if chosen.wrappedValue == nil { options.insert((label: "Choose a home", value: nil), at: 0) }
+        #if os(tvOS)
+        return TVChoice(title: "Home", selection: chosen, options: options)
+        #else
+        return Picker("Home", selection: chosen) { ForEach(options, id: \.value) { Text($0.label).tag($0.value) } }
+        #endif
     }
 
     @ViewBuilder private var lights: some View {

@@ -9,9 +9,13 @@ public struct HouseLightsSettings: Codable, Sendable, Equatable {
     public var lightIDs: Set<String> = []
     /// Brightness while playing, 0 (off) to 100.
     public var level = 5
+    /// Every light in the home goes off, not only the chosen ones (those still come up on a pause).
+    public var allOff = false
+    /// Whose lights `allOff` means, with more than one home.
+    public var homeID: String?
 
-    public init(enabled: Bool = false, lightIDs: Set<String> = [], level: Int = 5) {
-        self.enabled = enabled; self.lightIDs = lightIDs; self.level = level
+    public init(enabled: Bool = false, lightIDs: Set<String> = [], level: Int = 5, allOff: Bool = false, homeID: String? = nil) {
+        self.enabled = enabled; self.lightIDs = lightIDs; self.level = level; self.allOff = allOff; self.homeID = homeID
     }
 
     static let storageKey = "amdb.house-lights"
@@ -33,14 +37,16 @@ public struct LightState: Sendable, Equatable {
 
 /// The home's lights (HomeKit in the app, a fake in tests and the demo).
 @MainActor
-public protocol LightControl: AnyObject {
+public protocol LightControl: AnyObject, Sendable {
+    /// Every light of that home; of the only home when there's one. Empty with several homes and none of them `home`.
+    func allLights(inHome home: String?) async -> Set<String>
     /// nil: the light can't be reached.
     func state(of id: String) async -> LightState?
     /// False when it couldn't be set.
     func set(_ state: LightState, for id: String) async -> Bool
 }
 
-/// Dims the chosen lights while a video plays, brings them up a little on a pause, back slowly with the credits, and
+/// Dims the chosen lights (or turns off every light in the home) while a video plays, brings them up a little on a pause, back slowly with the credits, and
 /// to where they were when the player closes. A light that was off stays off, nothing gets brighter than it was, and a
 /// light someone changes by hand is left alone for the rest of the play.
 @MainActor
@@ -59,7 +65,8 @@ public final class HouseLightsDirector {
     public var settings: HouseLightsSettings {
         didSet {
             guard settings != oldValue, !originals.isEmpty else { return }
-            if !settings.enabled || settings.lightIDs != oldValue.lightIDs { phase = nil; run { await $0.restore() } }
+            if !settings.enabled || settings.lightIDs != oldValue.lightIDs || settings.allOff != oldValue.allOff
+                || settings.homeID != oldValue.homeID { phase = nil; run { await $0.restore() } }
         }
     }
 
@@ -144,22 +151,26 @@ public final class HouseLightsDirector {
 
     private func dim() async {
         if originals.isEmpty {
-            var found: [String: LightState] = [:]
-            for id in settings.lightIDs.sorted() {
-                if let state = await control.state(of: id), state.isOn { found[id] = state }
+            let ids = settings.allOff ? await control.allLights(inHome: settings.homeID) : settings.lightIDs
+            // All at once: a whole home one by one would take a while.
+            let found = await withTaskGroup(of: (String, LightState?).self) { group in
+                for id in ids { group.addTask { (id, await self.control.state(of: id)) } }
+                var found: [String: LightState] = [:]
+                for await (id, state) in group { if let state, state.isOn { found[id] = state } }
+                return found
             }
             guard !Task.isCancelled else { return }
             originals = found
         }
-        await apply { original in self.dimmed(original) }
+        await apply { _, original in self.dimmed(original) }
     }
 
     private func raiseForPause() async {
         await sleep(Self.pauseDelay)
         guard !Task.isCancelled else { return }
-        await apply { original in
-            // Only on or off: not back on for a pause.
-            guard let brightness = original.brightness else { return nil }
+        await apply { id, original in
+            // Only on or off: not back on for a pause. Nor is the rest of the home, with all lights off.
+            guard let brightness = original.brightness, self.settings.lightIDs.contains(id) else { return nil }
             return LightState(isOn: true, brightness: min(brightness, max(self.settings.level, Self.pausedLevel)))
         }
     }
@@ -167,7 +178,7 @@ public final class HouseLightsDirector {
     private func raiseForCredits() async {
         for step in 1...Self.creditsSteps {
             let part = Double(step) / Double(Self.creditsSteps)
-            await apply { original in
+            await apply { _, original in
                 guard let brightness = original.brightness else { return part == 1 ? original : nil }
                 let from = Double(self.dimmed(original).brightness ?? 0)
                 return LightState(isOn: true, brightness: max(1, Int((from + (Double(brightness) - from) * part).rounded())))
@@ -179,7 +190,7 @@ public final class HouseLightsDirector {
     }
 
     private func restore() async {
-        await apply { $0 }
+        await apply { $1 }
         guard !Task.isCancelled else { return }
         originals = [:]
         lastSet = [:]
@@ -188,22 +199,28 @@ public final class HouseLightsDirector {
 
     private func dimmed(_ original: LightState) -> LightState {
         guard let brightness = original.brightness else { return LightState(isOn: false, brightness: nil) }
-        let level = min(brightness, settings.level)
+        let level = settings.allOff ? 0 : min(brightness, settings.level)
         return LightState(isOn: level > 0, brightness: level)
     }
 
-    /// Sets each light to `target` of where it was (nil: leave it), unless someone changed it by hand.
-    private func apply(_ target: (LightState) -> LightState?) async {
-        for (id, original) in originals.sorted(by: { $0.key < $1.key }) {
-            if Task.isCancelled { return }
-            guard !handsOff.contains(id), let wanted = target(original), lastSet[id]?.state != wanted else { continue }
-            if let last = lastSet[id], now().timeIntervalSince(last.at) >= Self.settling {
-                guard let current = await control.state(of: id) else { continue }
-                if !Self.matches(current, last.state) { handsOff.insert(id); continue }
-                if Task.isCancelled { return }
+    /// Sets each light to `target` of where it was (nil: leave it), unless someone changed it by hand. All at once.
+    private func apply(_ target: (String, LightState) -> LightState?) async {
+        await withTaskGroup(of: Void.self) { group in
+            for (id, original) in originals {
+                guard !handsOff.contains(id), let wanted = target(id, original), lastSet[id]?.state != wanted else { continue }
+                group.addTask { await self.set(wanted, for: id) }
             }
-            if await control.set(wanted, for: id) { lastSet[id] = (wanted, now()) }
         }
+    }
+
+    private func set(_ wanted: LightState, for id: String) async {
+        if Task.isCancelled { return }
+        if let last = lastSet[id], now().timeIntervalSince(last.at) >= Self.settling {
+            guard let current = await control.state(of: id) else { return }
+            if !Self.matches(current, last.state) { handsOff.insert(id); return }
+            if Task.isCancelled { return }
+        }
+        if await control.set(wanted, for: id) { lastSet[id] = (wanted, now()) }
     }
 
     static func matches(_ a: LightState, _ b: LightState) -> Bool {

@@ -24,6 +24,14 @@ final class HouseLightsUITests: XCTestCase {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "house-lights"; shot.lifetime = .keepAlways
         add(shot)
+        // All lights off: the kitchen (not chosen) goes off with the others when the video plays.
+        let allOff = app.switches["house-lights-all-off"].firstMatch
+        XCTAssertTrue(allOff.waitForExistence(timeout: 5))
+        if allOff.value as? String == "0" { flip(allOff) }
+        XCTAssertEqual(allOff.value as? String, "1")
+        let offShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        offShot.name = "house-lights-all-off"; offShot.lifetime = .keepAlways
+        add(offShot)
         app.terminate()
 
         app.launchArguments = ["-demo", "-demoLights", "-demoScreen", "player"]

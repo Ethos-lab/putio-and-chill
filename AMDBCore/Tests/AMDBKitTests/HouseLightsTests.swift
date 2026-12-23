@@ -6,6 +6,11 @@ import Testing
 private final class FakeLights: LightControl {
     var lights: [String: LightState]
     var sets: [(id: String, state: LightState)] = []
+    /// The lights of each home ("all lights off").
+    var homes: [String: Set<String>] = [:]
+    func allLights(inHome home: String?) async -> Set<String> {
+        homes.count == 1 ? homes.values.first! : home.flatMap { homes[$0] } ?? []
+    }
     init(_ lights: [String: LightState]) { self.lights = lights }
     func state(of id: String) async -> LightState? { lights[id] }
     func set(_ state: LightState, for id: String) async -> Bool {
@@ -31,7 +36,11 @@ struct HouseLightsTests {
     private let off = LightState(isOn: false, brightness: nil)
 
     private func director(_ lights: FakeLights, level: Int = 5, enabled: Bool = true) -> HouseLightsDirector {
-        HouseLightsDirector(settings: HouseLightsSettings(enabled: enabled, lightIDs: Set(lights.lights.keys), level: level),
+        director(lights, HouseLightsSettings(enabled: enabled, lightIDs: Set(lights.lights.keys), level: level))
+    }
+
+    private func director(_ lights: FakeLights, _ settings: HouseLightsSettings) -> HouseLightsDirector {
+        HouseLightsDirector(settings: settings,
                             control: lights,
                             sleep: { [clock] in clock.slept.append($0); clock.now += Double($0.components.seconds); await Task.yield() },
                             now: { [clock] in clock.now })
@@ -178,6 +187,51 @@ struct HouseLightsTests {
         #expect(lights.lights["lamp"] == on(5))
     }
 
+    @Test func allLightsOffTurnsOffTheWholeHomeAndPutsItBack() async {
+        let before = ["lamp": on(80), "kitchen": on(100), "switch": on(nil), "hall": LightState(isOn: false, brightness: 40)]
+        let lights = FakeLights(before)
+        lights.homes = ["home": Set(before.keys)]
+        // Only the lamp is picked: every light goes off, and only the lamp comes up on a pause.
+        let director = director(lights, HouseLightsSettings(enabled: true, lightIDs: ["lamp"], level: 5, allOff: true))
+        director.opened(player)
+        director.report(.playing, by: player); await director.settled()
+        #expect(lights.lights.values.allSatisfy { !$0.isOn })
+        #expect(!lights.sets.contains { $0.id == "hall" })
+        director.report(.paused, by: player); await director.settled()
+        #expect(lights.lights["lamp"] == on(30))
+        #expect(lights.lights["kitchen"]?.isOn == false)
+        director.report(.playing, by: player); await director.settled()
+        #expect(lights.lights["lamp"]?.isOn == false)
+        director.closed(player); await director.settled()
+        #expect(lights.lights == before)
+    }
+
+    @Test func allLightsOffNeedsNoPickedLightAndRisesWithTheCredits() async {
+        let lights = FakeLights(["lamp": on(60)])
+        lights.homes = ["home": ["lamp"]]
+        let director = director(lights, HouseLightsSettings(enabled: true, allOff: true))
+        director.opened(player)
+        director.report(.playing, by: player); await director.settled()
+        #expect(lights.lights["lamp"]?.isOn == false)
+        lights.sets = []
+        director.report(.credits, by: player); await director.settled()
+        #expect(lights.sets.map { $0.state.brightness } == [10, 20, 30, 40, 50, 60])
+    }
+
+    @Test func allLightsOffNeverTouchesAnotherHome() async {
+        let lights = FakeLights(["here": on(80), "cabin": on(80)])
+        lights.homes = ["home": ["here"], "cabin": ["cabin"]]
+        let unchosen = director(lights, HouseLightsSettings(enabled: true, allOff: true))
+        unchosen.opened(player)
+        unchosen.report(.playing, by: player); await unchosen.settled()
+        #expect(lights.sets.isEmpty)   // two homes and none chosen: nothing is guessed
+        let chosen = director(lights, HouseLightsSettings(enabled: true, allOff: true, homeID: "home"))
+        chosen.opened(player)
+        chosen.report(.playing, by: player); await chosen.settled()
+        #expect(lights.lights["here"]?.isOn == false)
+        #expect(lights.lights["cabin"] == on(80))
+    }
+
     @Test func creditsOnlyFromAFoundStartOrNearTheEnd() {
         typealias D = HouseLightsDirector
         let film = 7200.0
@@ -194,7 +248,7 @@ struct HouseLightsTests {
     @Test func settingsAreSavedPerDevice() throws {
         let defaults = try #require(UserDefaults(suiteName: "house-lights-\(UUID())"))
         #expect(HouseLightsSettings.load(from: defaults) == HouseLightsSettings())
-        let saved = HouseLightsSettings(enabled: true, lightIDs: ["a", "b"], level: 10)
+        let saved = HouseLightsSettings(enabled: true, lightIDs: ["a", "b"], level: 10, allOff: true, homeID: "h")
         saved.save(to: defaults)
         #expect(HouseLightsSettings.load(from: defaults) == saved)
     }
