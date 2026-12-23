@@ -436,6 +436,40 @@ public final class SubtitleFinder {
         }
     }
 
+    // MARK: The script
+
+    /// The spoken lines as text, for a phone's Now on TV page: the subtitle showing, else one found without changing what
+    /// shows (a track in a preferred language, any track with text, then OpenSubtitles' first result). nil: none.
+    public func scriptTrack() async -> SubtitleTrack? {
+        if let track { return track }
+        let wanted = preferredLanguages + ["en"]
+        var candidates = wanted.compactMap { Self.bestTrack(putioTracks, for: $0) }
+        candidates += putioTracks.filter { track in !candidates.contains { $0.key == track.key } }
+        // A picture-based track has no text: the next one. A few at most, each is a download.
+        for candidate in candidates.prefix(4) {
+            if let text = await putioText(candidate.key) {
+                let parsed = SubtitleParser.parse(text)
+                if !parsed.cues.isEmpty { return parsed }
+            }
+        }
+        guard let service else { return nil }
+        let parsed = ReleaseNameParser.parse(context.fileName)
+        let season = context.season ?? parsed.season, episode = context.episode ?? parsed.episode
+        for language in wanted.map(Self.openSubtitlesCode) {
+            let query = context.tmdbID == nil ? (parsed.title.isEmpty ? context.title : parsed.title) : nil
+            let search = SubtitleSearch(tmdbID: context.tmdbID, kind: context.tmdbID == nil ? nil : context.kind ?? (season != nil ? .tv : .movie),
+                                        season: season, episode: episode, query: query, languages: [language], movieHash: movieHash ?? nil)
+            guard let result = (try? await service.search(search))?.first else { continue }
+            if let cached = cache.read(result.fileID) { return SubtitleParser.parse(cached) }
+            guard let download = try? await service.download(fileID: result.fileID, login: await session()),
+                  let text = try? await service.text(at: download.link) else { return nil }
+            cache.write(text, for: result.fileID)
+            let found = SubtitleParser.parse(text)
+            return found.cues.isEmpty ? nil : found
+        }
+        return nil
+    }
+
     // MARK: Both
 
     public func shiftTiming(by delta: Double) async {

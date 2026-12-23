@@ -38,6 +38,7 @@ struct AMDBTVApp: App {
                 .environment(router)
                 .environment(ambient)
                 .preferredColorScheme(.dark)
+                .followsPhones()
         }
     }
 }

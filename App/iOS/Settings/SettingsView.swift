@@ -156,6 +156,8 @@ struct SettingsView: View {
                     Section {
                         link("House Lights", "lightbulb.fill", .orange, value: HouseLights.shared.settings.enabled ? "On" : "Off") { HouseLightsPage() }
                             .accessibilityIdentifier("settings-house-lights")
+                        link("Apple TV", "appletv.fill", .gray, value: NowOnTV.shared.client.tvs.isEmpty ? nil : NowOnTV.shared.client.tvs.map(\.name).joined(separator: ", ")) { AppleTVPage() }
+                            .accessibilityIdentifier("settings-apple-tv")
                     }
                 }
                 // Search sources live in put.io; Smart Get only when there's something to get with.

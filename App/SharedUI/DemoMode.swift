@@ -47,6 +47,9 @@ enum DemoMode {
     static var playURL: URL? { value(after: "-demoPlayURL").flatMap(URL.init(string:)) }
     static var playCodecs: [String]? { value(after: "-demoCodecs").map { $0.split(separator: ",").map(String.init) } }
     static let playFileID: Int64 = 7777
+    /// `-demoLinkPort <port>`: Now on TV between an Apple TV simulator and an iPhone one, without looking on the network.
+    static var linkPort: UInt16? { isEnabled ? value(after: "-demoLinkPort").flatMap(UInt16.init) : nil }
+    static let linkTVID = "demo-tv"
     /// `-demoLights`: House Lights sees a pretend home.
     static var hasLights: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("-demoLights") }
 

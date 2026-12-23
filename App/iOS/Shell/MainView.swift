@@ -234,6 +234,7 @@ struct MainView: View {
                 Task { await clean(list.entries) }
             } onSkip: { router.cleanupReview = nil }
         }
+        .nowOnTV(clearsTabBar: sizeClass == .compact && railEdge == nil)
         .overlay(alignment: .bottom) {
             if let toast = router.toast {
                 Text(toast).font(.subheadline.weight(.semibold))

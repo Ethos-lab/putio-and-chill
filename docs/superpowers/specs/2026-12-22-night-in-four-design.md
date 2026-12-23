@@ -29,9 +29,11 @@ Now on TV, Ask, Movie Night. Check back only with real AI answers (before Ask's 
 
 - The Apple TV app advertises `_putiochill._tcp` with Bonjour while it's open; iPhone/iPad/Mac browse for it once paired
   or when "Connect to Apple TV" is opened (so the Local Network prompt comes with a reason).
-- Pairing: the TV shows a 4-digit code (Settings → Phones, also from the phone's request); the code only proves the phone is in the room. The
-  phone then gets a random 32-byte key, kept in both Keychains. Every later message is authenticated with it (TLS-PSK
-  through Network framework, the key as PSK). 5 wrong codes: a new code, and a 30 s wait. The TV lists phones and can remove one.
+- Pairing: only while the TV's Settings → Phones → Connect a Phone page is open. Both screens show the same 4-digit
+  number, made from the key exchange (Curve25519, the TV commits first), and Allow is pressed on the TV. (Changed from
+  typing a code: a 4-digit secret could be guessed by anyone listening; a number compared on two screens can't.)
+  The 32-byte key stays in both Keychains; every connection is encrypted with it (ChaChaPoly, new keys per connection).
+  Either side can remove the other.
 - Messages (Codable, length-prefixed JSON, versioned): TV → phone `state` (title, season/episode, TMDB id, position,
   duration, playing, time stamp; on change and every 5 s), `script` (cues, when they change), `closed`. Phone → TV
   `playPause`, `seek`, `skip`, `needScript`.

@@ -97,7 +97,8 @@ targets:
         NSHomeKitUsageDescription: Putio & Chill dims the lights you pick while you watch, and puts them back afterwards.
         # Local network use: Jellyfin servers on the home network (plain http://), and the AirPlay subtitle playlist
         # this device serves to the TV (AirPlaySubtitleSwitcher), which its own player also loads from the Wi-Fi address.
-        NSLocalNetworkUsageDescription: Putio & Chill connects to media servers on your network, such as Jellyfin, and lets your TV load subtitles from this device while you AirPlay a video.
+        NSBonjourServices: [_putiochill._tcp]
+        NSLocalNetworkUsageDescription: Putio & Chill connects to media servers on your network, such as Jellyfin, lets your TV load subtitles from this device while you AirPlay a video, and shows what your Apple TV is playing.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         # Only standard HTTPS: exempt from export compliance, so TestFlight builds don't wait on the question.
@@ -212,7 +213,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSHomeKitUsageDescription: Putio & Chill dims the lights you pick while you watch, and puts them back afterwards.
         # Jellyfin servers on the home network (plain http://); anything else must be https.
-        NSLocalNetworkUsageDescription: Putio & Chill connects to media servers on your network, such as Jellyfin.
+        NSLocalNetworkUsageDescription: Putio & Chill connects to media servers on your network, such as Jellyfin, and to phones you connect.
+        NSBonjourServices: [_putiochill._tcp]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     settings:

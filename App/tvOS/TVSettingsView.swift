@@ -55,6 +55,7 @@ struct TVSettingsView: View {
                 if !app.isGuest {
                     Section {
                         link("House Lights", "lightbulb.fill", .orange, value: HouseLights.shared.settings.enabled ? "On" : "Off") { HouseLightsPage() }
+                        link("Phones", "iphone", .blue, value: TVLinkHost.shared.server.phones.isEmpty ? nil : "\(TVLinkHost.shared.server.phones.count) connected") { TVPhonesPage() }
                     }
                 }
                 // Search sources live in put.io; Smart Get only when there's something to get with.

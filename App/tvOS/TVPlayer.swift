@@ -51,7 +51,7 @@ final class TVSubtitleLine {
 }
 
 @MainActor
-final class TVPlaybackCoordinator {
+final class TVPlaybackCoordinator: TVLinkPlayer {
     private let request: TVPlayRequest
     private let app: AppModel
     private let session: PlaybackSession?
@@ -222,6 +222,7 @@ final class TVPlaybackCoordinator {
         player.currentItem?.externalMetadata = [metadata]
         host.show(controller)
         HouseLights.shared.opened(self)
+        TVLinkHost.shared.playing(self)
 
         builtInChrome.title = request.title
         if let match = request.entry.match, let season = match.season, let episode = match.episode {
@@ -714,6 +715,7 @@ final class TVPlaybackCoordinator {
         builtIn?.onPause = nil
         builtIn?.onPlay = nil
         HouseLights.shared.director.closed(self)
+        TVLinkHost.shared.stopped(self)
         // While the player still knows where it is.
         learnCredits(pressedNext: false)
         closeProgress()
@@ -804,6 +806,33 @@ final class TVPlaybackCoordinator {
             group.addTask { try? await Task.sleep(for: .seconds(3)) }
             await group.next()
             group.cancelAll()
+        }
+    }
+
+    // MARK: Now on TV (a paired phone)
+
+    private let playID = UUID().uuidString
+
+    var linkState: TVNowPlaying {
+        let match = request.entry.match
+        let playing = builtIn?.isPlaying ?? (player.timeControlStatus != .paused)
+        return TVNowPlaying(playID: playID, title: request.title,
+                            episodeLabel: match?.season.flatMap { season in match?.episode.map { "Season \(season) · Episode \($0)" } },
+                            kind: match?.mediaType, tmdbID: match?.tmdbID, season: match?.season, episode: match?.episode,
+                            posterPath: match?.posterPath, position: atStart ? currentSeconds : Double(startSeconds),
+                            duration: currentDuration, isPlaying: playing)
+    }
+
+    var linkFinder: SubtitleFinder { finder }
+
+    func obey(_ message: PhoneMessage) {
+        guard !finished, atStart else { return }
+        let end = currentDuration > 0 ? currentDuration - 1 : .greatestFiniteMagnitude
+        switch message {
+        case .playPause: togglePlayback()
+        case let .skip(seconds): seek(to: min(max(0, currentSeconds + seconds), end))
+        case let .seek(seconds): seek(to: min(max(0, seconds), end))
+        case .wantScript: break
         }
     }
 
