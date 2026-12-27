@@ -144,7 +144,7 @@ Every feature that makes sense on a TV is there, plus **Top Shelf**, **sign-in w
 ## Get started
 
 ```bash
-git clone https://github.com/AmirhosseinKhanlari/putio-and-chill.git
+git clone https://github.com/Ethos-lab/putio-and-chill.git
 cd putio-and-chill
 brew install xcodegen
 cp Config/Secrets.example.xcconfig Config/Secrets.xcconfig   # add your TMDB token (and optional keys)
