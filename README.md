@@ -133,7 +133,7 @@ Every feature that makes sense on a TV is there, plus **Top Shelf**, **sign-in w
 
 | | |
 |---|---|
-| **Ask Arcana** | "a twisty 90s thriller under 2 hours": Apple Intelligence turns a sentence into a search (iOS 26) |
+| **Ask Arcana** | "A movie like Batman", "scary and gory", "a twisty 90s thriller under 2 hours": type a sentence, get titles |
 | **Siri** | "Play *Severance* in Arcana", "What's coming up in Arcana", "Get a movie with Arcana" |
 | **Spotlight** | Your put.io and My List titles in system search |
 | **Control Center** | A Surprise Me button for Control Center, the Lock Screen and the Action button |

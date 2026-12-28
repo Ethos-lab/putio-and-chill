@@ -42,4 +42,25 @@ final class TVSearchUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "e")
         XCTAssertTrue(app.staticTexts["Results"].waitForExistence(timeout: 5), "typing on the keyboard searches")
     }
+
+    /// A sentence is answered while typing. LIVE_TMDB=1 asks TMDB itself for more of them, to look at.
+    func testAskArcana() {
+        let live = ProcessInfo.processInfo.environment["LIVE_TMDB"] == "1"
+        let sentences = live ? ["I need a movie like Batman", "I need a scary and gory movie", "comedy with Will Smith"] : ["a movie like Heat"]
+        for (index, sentence) in sentences.enumerated() {
+            let app = XCUIApplication()
+            app.launchArguments = ["-demo", "-demoScreen", "search"] + (live ? ["-liveCatalog"] : [])
+            app.launch()
+            XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+            sleep(2)
+            XCUIRemote.shared.press(.select)
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+            app.typeText(sentence)
+            XCTAssertTrue(app.staticTexts["Ask Arcana"].waitForExistence(timeout: 12), sentence)
+            sleep(live ? 4 : 1)
+            shot("tv-ask-\(index + 1)")
+            XCTAssertFalse(app.staticTexts["Nothing matched that. Try saying it a little differently."].exists, sentence)
+            if !live { XCTAssertTrue(app.staticTexts["Like Heat (1995)"].exists) }
+        }
+    }
 }

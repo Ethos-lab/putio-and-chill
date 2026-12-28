@@ -14,12 +14,15 @@ public struct CatalogItem: Sendable, Hashable, Identifiable, Decodable {
     public let voteAverage: Double?
     public let genreIDs: [Int]
     public let knownFor: [CatalogItem]
+    /// ISO 639-1 ("ko" for a Korean film), where TMDB said.
+    public let language: String?
 
     public var id: String { "\(mediaType.rawValue)-\(tmdbID)" }
 
     public init(tmdbID: Int, mediaType: MediaKind, title: String, overview: String = "", posterPath: String? = nil,
                 backdropPath: String? = nil, profilePath: String? = nil, year: Int? = nil, voteAverage: Double? = nil,
-                genreIDs: [Int] = [], knownFor: [CatalogItem] = []) {
+                genreIDs: [Int] = [], knownFor: [CatalogItem] = [], language: String? = nil) {
+        self.language = language
         self.tmdbID = tmdbID; self.mediaType = mediaType; self.title = title; self.overview = overview
         self.posterPath = posterPath; self.backdropPath = backdropPath; self.profilePath = profilePath
         self.year = year; self.voteAverage = voteAverage; self.genreIDs = genreIDs; self.knownFor = knownFor
@@ -28,13 +31,14 @@ public struct CatalogItem: Sendable, Hashable, Identifiable, Decodable {
     // Keys are camelCase because decoding uses .convertFromSnakeCase.
     enum CodingKeys: String, CodingKey {
         case id, mediaType, title, name, overview, posterPath, backdropPath, profilePath
-        case releaseDate, firstAirDate, voteAverage, genreIds, genres, knownFor
+        case releaseDate, firstAirDate, voteAverage, genreIds, genres, knownFor, originalLanguage
     }
 
     private struct Genre: Decodable { let id: Int }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        language = try c.decodeIfPresent(String.self, forKey: .originalLanguage)
         tmdbID = try c.decode(Int.self, forKey: .id)
         let movieTitle = try c.decodeIfPresent(String.self, forKey: .title)
         let name = try c.decodeIfPresent(String.self, forKey: .name)
@@ -285,7 +289,7 @@ extension CatalogItem {
     func with(_ kind: MediaKind) -> CatalogItem {
         CatalogItem(tmdbID: tmdbID, mediaType: kind, title: title, overview: overview, posterPath: posterPath,
                     backdropPath: backdropPath, profilePath: profilePath, year: year, voteAverage: voteAverage,
-                    genreIDs: genreIDs, knownFor: knownFor)
+                    genreIDs: genreIDs, knownFor: knownFor, language: language)
     }
 }
 

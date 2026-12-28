@@ -17,6 +17,7 @@ struct SearchView: View {
             guard model == nil, let catalog = app.catalog else { return }
             // Guest's searches aren't remembered.
             let search = SearchModel(catalog: catalog, store: app.store, remembersSearches: { [weak app] in !(app?.isGuest ?? false) })
+            if AskAMDB.isAvailable { search.ask.planner = { try await AskAMDB.request(for: $0) } }
             model = search
             await search.loadRecent()
             trending = ((try? await catalog.trending(nil)) ?? []).filter { $0.mediaType != .person }
@@ -31,15 +32,10 @@ private struct SearchContent: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(AppModel.self) private var app
     @FocusState private var focused: Bool
-    /// Ask Arcana: results for the sentence in the field, and how it was understood.
-    @State private var askResults: [CatalogItem]?
-    @State private var askSummary = ""
-    @State private var asking = false
-    /// Why Ask Arcana got no answer.
-    @State private var askError: String?
 
     var body: some View {
         let compact = sizeClass == .compact
+        let ask = model.ask
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 10) {
@@ -48,7 +44,7 @@ private struct SearchContent: View {
                         .focused($focused)
                         .submitLabel(.search)
                         .autocorrectionDisabled()
-                        .onSubmit { Task { await model.commit() } }
+                        .onSubmit { Task { await model.submit() } }
                         // Keyboard: ↓ leaves the field for the results below.
                         .onKeyPress(.downArrow) {
                             focused = false
@@ -63,35 +59,26 @@ private struct SearchContent: View {
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Clear")
                     }
                 }
                 .padding(.horizontal, 18).padding(.vertical, 14)
                 .glassRounded(22)
 
-                if AskAMDB.isAvailable, !model.query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Button { Task { await ask() } } label: {
-                        Label(asking ? "Thinking…" : "Ask Arcana", systemImage: "sparkles").font(.subheadline.weight(.semibold))
+                // Sentences are answered while typing; the button is for the rest, and for what only Apple Intelligence can read.
+                if !model.query.trimmingCharacters(in: .whitespaces).isEmpty, !ask.isActive || ask.couldAskMore {
+                    Button {
+                        focused = false
+                        Task { await model.submit(asking: true) }
+                    } label: {
+                        Label("Ask Arcana", systemImage: "sparkles").font(.subheadline.weight(.semibold))
                     }
                     .buttonStyle(.glassPill)
-                    .disabled(asking)
                 }
 
-                if let askResults {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Ask Arcana", systemImage: "sparkles").font(.headline)
-                        if !askSummary.isEmpty { Text(askSummary).font(.footnote).foregroundStyle(.secondary) }
-                    }
-                    // A Kids profile: only titles rated for the child's age.
-                    let shown = app.kidsVisible(askResults)
-                    if shown.isEmpty, !app.kidsChecking(askResults) {
-                        Text("Nothing matched all of that. Try saying it a little differently.").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    grid(shown)
-                } else if let askError {
-                    Text(askError).font(.footnote).foregroundStyle(.secondary)
-                }
+                if ask.isActive { answer(ask) }
 
-                if askResults == nil, let releaseQuery = model.releaseQuery {
+                if !ask.isActive, let releaseQuery = model.releaseQuery {
                     // A Kids profile never searches releases (no Get there).
                     if !app.isKidsActive {
                         Button {
@@ -127,7 +114,7 @@ private struct SearchContent: View {
                         Text("No titles match. Try “Search releases” for anything TMDB doesn't know.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                } else {
+                } else if !ask.isActive {
                     // Recent searches are the profile's (kept in its file), but this list is read when Search opens,
                     // not when the profile changes, so it can still be the one before: a Kids profile doesn't show it.
                     if !model.recent.isEmpty, !app.isKidsActive {
@@ -166,7 +153,6 @@ private struct SearchContent: View {
                 focused = true
             }
         }
-        .onChange(of: model.query) { _, _ in askResults = nil; askError = nil }
     }
 
     private var suggestions: some View {
@@ -192,7 +178,7 @@ private struct SearchContent: View {
         }
     }
 
-    private func grid(_ items: [CatalogItem], paged: Bool = false) -> some View {
+    private func grid(_ items: [CatalogItem], paged: Bool = false, more: (() async -> Void)? = nil) -> some View {
         let width = Metrics.poster(sizeClass)
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width + 30), spacing: 12, alignment: .top)],
                          alignment: .leading, spacing: 18) {
@@ -204,6 +190,7 @@ private struct SearchContent: View {
                     .onAppear {
                         // Infinite scroll: fetch the next TMDB page as the last row comes into view.
                         if paged, index >= items.count - 6 { Task { await model.loadMore() } }
+                        if let more, index >= items.count - 6 { Task { await more() } }
                     }
             }
             // A Kids profile: a page whose titles are all hidden adds nothing to scroll to, so the grid's end asks for
@@ -215,20 +202,57 @@ private struct SearchContent: View {
         .animation(.snappy(duration: 0.25), value: items.map(\.id))
     }
 
-    /// Apple Intelligence reads the sentence; TMDB finds the titles.
-    private func ask() async {
-        guard let catalog = app.catalog else { return }
-        asking = true
-        askError = nil
-        defer { asking = false }
-        focused = false
-        do {
-            let request = try await AskAMDB.request(for: model.query)
-            askSummary = request.summary
-            askResults = await AskSearch.run(request, catalog: catalog)
-            await model.commit()
-        } catch {
-            askError = AskAMDB.explain(error)
+    /// Ask Arcana: how the sentence was understood, what matches all of it, then what matches most of it.
+    @ViewBuilder private func answer(_ ask: AskModel) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Label("Ask Arcana", systemImage: "sparkles").font(.headline)
+                if ask.isAsking { ProgressView() }
+            }
+            if !ask.sources.isEmpty {
+                Text(AskText.comparison(ask.sources)).font(.subheadline)
+            }
+            if !ask.summary.isEmpty { Text(ask.summary).font(.footnote).foregroundStyle(.secondary) }
+            if let ignored = AskText.ignored(ask.ignored) { Text(ignored).font(.footnote).foregroundStyle(.secondary) }
+            // "Batman" could be any of them.
+            if ask.sources.count == 1, let others = ask.sources.first.map({ app.kidsVisible($0.others) }), !others.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Text("Or like").font(.footnote).foregroundStyle(.secondary)
+                        ForEach(others) { item in
+                            Button(AskText.name(item)) { Task { await ask.compare(to: item) } }
+                                .font(.subheadline)
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .background(.white.opacity(0.1), in: Capsule())
+                                .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+
+        // A Kids profile: only titles rated for the child's age.
+        let exact = app.kidsVisible(ask.exact), close = app.kidsVisible(ask.close)
+        let checking = app.kidsChecking(ask.titles)
+        if exact.isEmpty, close.isEmpty, !ask.isAsking, !checking, ask.error == nil, !ask.canLoadMore || !app.isKidsActive {
+            Text("Nothing matched that. Try saying it a little differently.").font(.footnote).foregroundStyle(.secondary)
+            if let problem = ask.plannerError { Text(AskAMDB.explain(problem)).font(.footnote).foregroundStyle(.secondary) }
+        }
+        if !exact.isEmpty { grid(exact, more: close.isEmpty ? { await ask.loadMore() } : nil) }
+        if !close.isEmpty {
+            Text(exact.isEmpty ? "Nothing matches all of that. These come close" : "Close matches").font(.headline)
+            grid(close, more: { await ask.loadMore() })
+        }
+        if app.isKidsActive, ask.canLoadMore, !ask.isLoadingMore, ask.error == nil, !checking {
+            KidsPagingSentinel(key: ask.titles.count) { await ask.loadMore() }
+        }
+        if ask.isLoadingMore { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12) }
+        if ask.error != nil {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(ask.titles.isEmpty ? "Couldn't reach TMDB." : "Couldn't load more.").font(.footnote).foregroundStyle(.secondary)
+                Button("Try Again") { Task { await ask.retry() } }.buttonStyle(.glassPill)
+            }
         }
     }
 

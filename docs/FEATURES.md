@@ -75,9 +75,13 @@ Everything Arcana does, by area. Unless noted, a feature works on iPhone, iPad a
 - **Search releases** for anything TMDB doesn't know.
 - **Apple TV**: Netflix-style search with an on-screen keyboard, suggestions under it, Popular Searches before you type,
   and dictation through the search field.
-- **Ask Arcana** (iPhone/iPad, iOS 26+ with Apple Intelligence on): type a sentence like *"a twisty 90s thriller under 2
-  hours"* or *"something like Severance"*. Apple Intelligence turns it into filters (kind, genres, years, length,
-  rating, language, topics, "like X"); TMDB finds the titles; the understood filters are shown above the results.
+- **Ask Arcana** (every device): type a sentence like *"a movie like Batman"*, *"scary and gory"*, *"a comedy with Will
+  Smith"* or *"like Parasite but not Korean"*, and it's answered while you type. The app reads the words itself (kind,
+  genres, years, length, rating, language, topics, people, "like X", "not X", "or"); TMDB finds the titles. How it was
+  understood is shown above the results, with other titles you could have meant ("Or like"). When nothing matches all of
+  it, close matches come next.
+- With Apple Intelligence on (iPhone, iPad and Mac), the Ask Arcana button also handles what the words alone don't say
+  (*"the one where they steal dreams"*). It can suggest titles; only ones TMDB has are shown.
 
 ## Getting releases
 
@@ -180,7 +184,7 @@ Everything Arcana does, by area. Unless noted, a feature works on iPhone, iPad a
 - Tabs: Home, Movies, TV Shows, Coming Up, Top 250, Library, Search, Settings.
 - Every iPhone feature that makes sense on a TV, including Surprise Me, people and collections, Organize and Clean Up.
 - Top Shelf, sign-in by code, and settings shared through iCloud Keychain.
-- Not on Apple TV: offline downloads, Ask Arcana (Apple Intelligence isn't available on tvOS), widgets, Siri phrases.
+- Not on Apple TV: offline downloads, Apple Intelligence in Ask Arcana (tvOS doesn't have it), widgets, Siri phrases.
 
 ## Settings
 

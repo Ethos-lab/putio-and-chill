@@ -408,6 +408,21 @@ struct FakeCatalog: CatalogService {
         return try await popular(kind)
     }
 
+    /// What Ask Arcana reads: titles with votes by "movie:batman", keywords by name, a title's keywords and recommendation pages by id.
+    var ranked: [String: [RankedTitle]] = [:]
+    var keywordNames: [String: [CatalogKeyword]] = [:]
+    var titleKeywords: [Int: [CatalogKeyword]] = [:]
+    var recommendationPages: [Int: [[RankedTitle]]] = [:]
+    func rankedTitles(_ kind: MediaKind, matching title: String) async throws -> [RankedTitle] {
+        try guarded(ranked["\(kind.rawValue):\(title.lowercased())"] ?? [])
+    }
+    func rankedRecommendations(_ kind: MediaKind, id: Int, page: Int) async throws -> [RankedTitle] {
+        if let pages = recommendationPages[id] { return try guarded(page <= pages.count ? pages[page - 1] : []) }
+        return page == 1 ? try await detail(kind, id: id).recommendations.map { RankedTitle(item: $0, votes: 100) } : []
+    }
+    func keywords(matching query: String) async throws -> [CatalogKeyword] { try guarded(keywordNames[query.lowercased()] ?? []) }
+    func keywords(of kind: MediaKind, id: Int) async throws -> [CatalogKeyword] { try guarded(titleKeywords[id] ?? []) }
+
     private func guarded<T>(_ value: T) throws -> T {
         if failAll || outage?.isOn == true { throw AppError.transport("offline") }
         return value

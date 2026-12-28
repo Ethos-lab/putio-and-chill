@@ -13,14 +13,21 @@ final class SearchUITests: XCTestCase {
         field.tap()
         field.typeText("star wars")
         sleep(3)
-        func posterCount() -> Int {
-            app.buttons.allElementsBoundByIndex.filter { $0.label.localizedCaseInsensitiveContains("star wars") || $0.label.localizedCaseInsensitiveContains("mandalorian") }.count
+        // The grid only keeps what's on screen: count the different titles seen on the way down. A TMDB page has 20.
+        var seen = Set<String>()
+        func look() {
+            for label in app.buttons.allElementsBoundByIndex.map(\.label)
+            where label.localizedCaseInsensitiveContains("star wars") || label.localizedCaseInsensitiveContains("mandalorian") { seen.insert(label) }
         }
-        let before = posterCount()
-        for _ in 0..<6 { app.swipeUp(); sleep(1) }
-        sleep(2)
-        let after = posterCount()
-        print("=== star wars results before=\(before) after=\(after)")
-        XCTAssertGreaterThan(after, before, "scrolling should load more results")
+        look()
+        for _ in 0..<16 where seen.count <= 20 {
+            // On the results: the middle of the screen is the keyboard.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
+            sleep(1)
+            look()
+        }
+        print("=== star wars titles seen: \(seen.count)")
+        XCTAssertGreaterThan(seen.count, 20, "scrolling should load more results")
     }
 }

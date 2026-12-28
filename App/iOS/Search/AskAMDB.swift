@@ -5,7 +5,8 @@ import Foundation
 import FoundationModels
 #endif
 
-/// "Ask Arcana": Apple Intelligence turns a sentence into search filters; TMDB does the rest.
+/// Ask Arcana reads most sentences itself (AskReader). For the rest, where Apple Intelligence is on, it fills in search
+/// filters and names titles; each title is looked up on TMDB before it's shown.
 enum AskAMDB {
     /// Apple Intelligence is on and its model is ready (iOS 26+, supported iPhone/iPad).
     static var isAvailable: Bool {
@@ -58,7 +59,8 @@ enum AskAMDB {
         Decades mean year ranges (the 90s are 1990 to 1999). "Short" means under 100 minutes. \
         Words like "acclaimed", "great" or "best" mean a minimum rating of 7.5. \
         Countries or languages become an ISO 639-1 original language code (Korean is ko, French is fr). \
-        If they name a specific title to be like, put it in similarTo.
+        If they name a specific title to be like, put it in similarTo. \
+        In titles, list real movies or shows that fit the request, including the one they describe if they describe a plot.
         """
 }
 
@@ -82,19 +84,23 @@ struct AskPlan {
     var similarTo: String?
     @Guide(description: "Up to three short topic words, like heist, time travel, space, revenge.", .maximumCount(3))
     var keywords: [String]
+    @Guide(description: "Up to ten real, released movies or shows that fit the request best, best first. Exact English titles only.", .maximumCount(10))
+    var titles: [String]
     @Guide(description: "ISO 639-1 original language code if a language or country is asked for.")
     var language: String?
     @Guide(description: "popular, rating, or newest.")
     var sort: String
 
     var request: AskRequest {
-        AskRequest(kind: AskRequest.Kind(rawValue: kind.lowercased()) ?? .any,
+        var request = AskRequest(kind: AskRequest.Kind(rawValue: kind.lowercased()) ?? .any,
                    genres: genres.filter { name in AskRequest.genreNames.contains { $0.caseInsensitiveCompare(name) == .orderedSame } },
                    yearFrom: yearFrom, yearTo: yearTo, maxRuntime: maxRuntimeMinutes.flatMap { $0 > 0 ? $0 : nil },
                    minRating: minRating.flatMap { (1...10).contains($0) ? $0 : nil },
                    similarTo: similarTo.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 },
                    keywords: keywords.filter { !$0.isEmpty }, language: language.flatMap { $0.count == 2 ? $0.lowercased() : nil },
                    sort: AskRequest.Sort(rawValue: sort.lowercased()) ?? .popular)
+        request.titles = titles.filter { !$0.isEmpty }
+        return request
     }
 }
 #endif

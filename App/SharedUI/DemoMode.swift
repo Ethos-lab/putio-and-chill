@@ -203,7 +203,14 @@ enum DemoMode {
         if let file = subtitlesFile, let data = try? AccountSettingsFile.encode(file) { putio.seedAccountSettings(data) }
         let factory = ServiceFactory(
             makePutio: { _ in putio },
-            makeCatalog: { _ in DemoCatalog() },
+            // `-liveCatalog`: the demo account with TMDB's real titles, to look at what a search finds.
+            makeCatalog: { _ in
+                if ProcessInfo.processInfo.arguments.contains("-liveCatalog"),
+                   let token = Bundle.main.object(forInfoDictionaryKey: "TMDBReadToken") as? String, !token.isEmpty {
+                    return CatalogClient(accessToken: token, transport: URLSessionTransport())
+                }
+                return DemoCatalog()
+            },
             makeProvider: { recipe in DemoProvider(id: recipe.id, tag: recipe.tag) },
             makeCharts: { _ in DemoCharts() },
             episodeRatings: DemoEpisodeRatings(),

@@ -76,7 +76,10 @@ public protocol CatalogService: CatalogSearching {
     func upcomingMovies(region: String) async throws -> [DatedItem]
     func discoverDated(_ kind: MediaKind, query: DiscoverQuery) async throws -> [DatedItem]
     func nextEpisode(tvID: Int) async throws -> UpcomingEpisode?
-    func keywordIDs(_ query: String) async throws -> [Int]
+    func rankedTitles(_ kind: MediaKind, matching title: String) async throws -> [RankedTitle]
+    func rankedRecommendations(_ kind: MediaKind, id: Int, page: Int) async throws -> [RankedTitle]
+    func keywords(matching query: String) async throws -> [CatalogKeyword]
+    func keywords(of kind: MediaKind, id: Int) async throws -> [CatalogKeyword]
     /// The IMDb id (`tt…`) of one episode, from TMDB's `external_ids`; nil when TMDB doesn't know it.
     func episodeIMDbID(tvID: Int, season: Int, episode: Int) async throws -> String?
     /// The title's age rating; nil when TMDB has none.
@@ -98,7 +101,15 @@ extension CatalogService {
         try await discover(kind, query: query).map { DatedItem(item: $0, date: nil) }
     }
     public func nextEpisode(tvID: Int) async throws -> UpcomingEpisode? { nil }
-    public func keywordIDs(_ query: String) async throws -> [Int] { [] }
+    /// Services without votes (fakes, demo): plain title search and the title page's recommendations.
+    public func rankedTitles(_ kind: MediaKind, matching title: String) async throws -> [RankedTitle] {
+        (kind == .tv ? try await searchTV(title: title, year: nil) : try await searchMovie(title: title, year: nil)).map { RankedTitle(item: $0, votes: 100) }
+    }
+    public func rankedRecommendations(_ kind: MediaKind, id: Int, page: Int) async throws -> [RankedTitle] {
+        page == 1 ? try await detail(kind, id: id).recommendations.map { RankedTitle(item: $0, votes: 100) } : []
+    }
+    public func keywords(matching query: String) async throws -> [CatalogKeyword] { [] }
+    public func keywords(of kind: MediaKind, id: Int) async throws -> [CatalogKeyword] { [] }
     /// Services without episode ids (fakes, demo): none, so "Rate on IMDb" opens the show.
     public func episodeIMDbID(tvID: Int, season: Int, episode: Int) async throws -> String? { nil }
     /// Services without ratings (older fakes): none, so a Kids profile hides their titles.
