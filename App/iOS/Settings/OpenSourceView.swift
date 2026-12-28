@@ -3,7 +3,7 @@ import SwiftUI
 /// Settings → About: the open-source code in the built-in player, each with its license, where its source is, and
 /// the full license text (which the LGPL asks the app to carry).
 struct OpenSourceView: View {
-    /// "Putio & Chill 1.0 (28)" at the top, when this is the whole About page.
+    /// "Arcana 1.0 (28)" at the top, when this is the whole About page.
     var versionLine: String?
 
     var body: some View {

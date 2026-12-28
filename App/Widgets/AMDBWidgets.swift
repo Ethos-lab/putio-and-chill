@@ -104,7 +104,7 @@ struct TransferLiveActivity: Widget {
                 }
             }
             .padding(16)
-            .activityBackgroundTint(Color(red: 0.07, green: 0.06, blue: 0.1))
+            .activityBackgroundTint(Color(red: 0.012, green: 0.086, blue: 0.078))
             .activitySystemActionForegroundColor(.white)
             .widgetURL(context.state.link)
         } dynamicIsland: { context in

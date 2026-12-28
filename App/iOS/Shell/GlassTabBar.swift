@@ -227,8 +227,8 @@ struct PhoneTabBar: View {
         }
     }
 
-    /// Apple's TV-app blue for the chosen tab.
-    static let tint = Color(red: 0.30, green: 0.62, blue: 1.0)
+    /// The chosen tab.
+    static let tint = Brand.amber
 
     private func select(_ item: Item, selected: Bool) {
         if selected { router.popToRoot(router.tab); return }

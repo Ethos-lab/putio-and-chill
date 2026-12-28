@@ -215,7 +215,7 @@ private struct LibraryCardView: View {
                     }
                 }
             } message: {
-                Text("This removes \(putioEntries.count == 1 ? "the file" : "\(putioEntries.count) files") from your put.io account. It can't be undone in Putio & Chill.")
+                Text("This removes \(putioEntries.count == 1 ? "the file" : "\(putioEntries.count) files") from your put.io account. It can't be undone in Arcana.")
             }
     }
 

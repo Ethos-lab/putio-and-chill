@@ -1,10 +1,10 @@
 # Architecture
 
-Putio & Chill is one Swift package holding all the logic, and thin, platform-native SwiftUI apps on top of it.
+Arcana is one Swift package holding all the logic, and thin, platform-native SwiftUI apps on top of it.
 
 ```
 ┌──────────────── App targets ────────────────┐
-│ Putio & Chill (iOS/iPadOS)   AMDBTV (tvOS)            │  SwiftUI views, navigation, players,
+│ Arcana (iOS/iPadOS) AMDBTV (tvOS)            │  SwiftUI views, navigation, players,
 │ AMDBWidgets         AMDBTopShelf             │  system integrations
 │ App/SharedUI (used by both apps)             │
 └──────────────────────┬──────────────────────┘
@@ -58,7 +58,7 @@ Putio & Chill is one Swift package holding all the logic, and thin, platform-nat
 | `NewReleases` | New to Stream (movies out on digital or disc in the device's region, last 45 days) and New Episodes This Week, from TMDB |
 | `LatestFeed` | Latest Movies / Shows: MyMoviz's newest, matched to TMDB, cached |
 | `RetiredData` | Deletes what removed features left behind (an old Keychain item and cache file), once |
-| `SurpriseModel`, `AskSearch` | Surprise Me and Ask Chill |
+| `SurpriseModel`, `AskSearch` | Surprise Me and Ask Arcana |
 | `SubtitleFinder` | put.io tracks + OpenSubtitles, timing, per-file choice |
 | `PlaybackSession` | Progress sync to put.io while playing |
 | `LibraryOrganizer`, `PutioPaths` | Folder layout (`DefaultFolders`: Movies, TV Series) and Organize library |
@@ -144,7 +144,7 @@ The iOS app, widgets and the Apple TV app/Top Shelf share the App Group **`group
 ## Platform notes
 
 - iOS deployment target 18 (the built-in player needs it; the Mac app stays on macOS 14); newer features are
-  availability-gated: Liquid Glass and Ask Chill (iOS 26).
+  availability-gated: Liquid Glass and Ask Arcana (iOS 26).
 - Offline downloads use `AVAssetDownloadURLSession` (HLS). A video Apple's player can't play is downloaded as the
   original file instead (`OriginalFileDownloader`, a background `URLSession` that resumes) and plays in the built-in
   player. Paths are stored relative to the app container and resolved at use, because the container moves between

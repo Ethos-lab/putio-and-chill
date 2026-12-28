@@ -301,7 +301,7 @@ struct AppleTVPage: View {
                 }
                 if others.isEmpty, client.pairing == .none {
                     if client.isBlocked {
-                        Text("Putio & Chill can't look on your network. Turn on Local Network for it in the Settings app, under Privacy & Security.")
+                        Text("Arcana can't look on your network. Turn on Local Network for it in the Settings app, under Privacy & Security.")
                             .foregroundStyle(.secondary)
                     } else {
                         HStack(spacing: 12) { ProgressView(); Text("Looking for your Apple TV…").foregroundStyle(.secondary) }
@@ -310,7 +310,7 @@ struct AppleTVPage: View {
             } header: {
                 Text("Connect")
             } footer: {
-                Text("On the Apple TV, open Putio & Chill, then Settings, Phones, Connect a Phone. Both need to be on the same Wi-Fi. "
+                Text("On the Apple TV, open Arcana, then Settings, Phones, Connect a Phone. Both need to be on the same Wi-Fi. "
                      + "While the TV plays, this device shows the script as it's spoken, the cast and the controls.")
             }
         }

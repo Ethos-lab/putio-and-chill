@@ -31,11 +31,11 @@ private struct SearchContent: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(AppModel.self) private var app
     @FocusState private var focused: Bool
-    /// Ask Chill: results for the sentence in the field, and how it was understood.
+    /// Ask Arcana: results for the sentence in the field, and how it was understood.
     @State private var askResults: [CatalogItem]?
     @State private var askSummary = ""
     @State private var asking = false
-    /// Why Ask Chill got no answer.
+    /// Why Ask Arcana got no answer.
     @State private var askError: String?
 
     var body: some View {
@@ -70,7 +70,7 @@ private struct SearchContent: View {
 
                 if AskAMDB.isAvailable, !model.query.trimmingCharacters(in: .whitespaces).isEmpty {
                     Button { Task { await ask() } } label: {
-                        Label(asking ? "Thinking…" : "Ask Chill", systemImage: "sparkles").font(.subheadline.weight(.semibold))
+                        Label(asking ? "Thinking…" : "Ask Arcana", systemImage: "sparkles").font(.subheadline.weight(.semibold))
                     }
                     .buttonStyle(.glassPill)
                     .disabled(asking)
@@ -78,7 +78,7 @@ private struct SearchContent: View {
 
                 if let askResults {
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("Ask Chill", systemImage: "sparkles").font(.headline)
+                        Label("Ask Arcana", systemImage: "sparkles").font(.headline)
                         if !askSummary.isEmpty { Text(askSummary).font(.footnote).foregroundStyle(.secondary) }
                     }
                     // A Kids profile: only titles rated for the child's age.

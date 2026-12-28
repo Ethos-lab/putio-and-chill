@@ -9,7 +9,7 @@ struct TVOpenSourceView: View {
     var body: some View {
         Form {
             if let versionLine {
-                Section { TVTextRow(title: "Putio & Chill", detail: versionLine) }
+                Section { TVTextRow(title: "Arcana", detail: versionLine) }
             }
             Section {
                 ForEach(OpenSourceNotices.all) { notice in

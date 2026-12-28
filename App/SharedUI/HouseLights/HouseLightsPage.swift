@@ -66,7 +66,7 @@ struct HouseLightsPage: View {
     @ViewBuilder private var lights: some View {
         if house.access == .denied {
             Section {
-                Text("Putio & Chill can't see your home. Turn on Home for it in the Settings app, under Privacy & Security, HomeKit.")
+                Text("Arcana can't see your home. Turn on Home for it in the Settings app, under Privacy & Security, HomeKit.")
                     .foregroundStyle(.secondary)
             }
         } else if house.rooms.isEmpty {

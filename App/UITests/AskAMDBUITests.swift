@@ -13,8 +13,9 @@ final class AskAMDBUITests: XCTestCase {
         }
     }
 
-    /// Needs Apple Intelligence on the machine running the simulator; skipped otherwise.
+    /// Runs the Mac's own Apple Intelligence model, so only when asked: ASK_AI=1 (TEST_RUNNER_ASK_AI=1 for xcodebuild).
     func testAskTurnsASentenceIntoResults() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ASK_AI"] == "1", "set ASK_AI=1 to use this Mac's Apple Intelligence")
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-demoScreen", "search"]
         app.launch()
@@ -22,7 +23,7 @@ final class AskAMDBUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 20))
         field.tap()
         field.typeText("a twisty 90s thriller under 2 hours")
-        let ask = app.buttons["Ask Chill"]
+        let ask = app.buttons["Ask Arcana"]
         guard ask.waitForExistence(timeout: 5) else {
             shot("ask-unavailable")
             throw XCTSkip("Apple Intelligence isn't available in this simulator")

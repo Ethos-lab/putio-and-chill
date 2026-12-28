@@ -19,10 +19,10 @@ enum PendingLink {
     }
 }
 
-/// Opens Putio & Chill on Surprise Me.
+/// Opens Arcana on Surprise Me.
 struct OpenSurpriseIntent: AppIntent {
     static let title: LocalizedStringResource = "Surprise Me"
-    static let description = IntentDescription("Opens Putio & Chill's Surprise Me: pick a mood, get a great movie or series.")
+    static let description = IntentDescription("Opens Arcana's Surprise Me: pick a mood, get a great movie or series.")
     static let openAppWhenRun = true
 
     func perform() async throws -> some IntentResult {

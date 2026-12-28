@@ -7,7 +7,7 @@ struct ContinueWatchingView: View {
     let items: [WidgetItem]
     let family: WidgetFamily
 
-    static let background = Color(red: 0.06, green: 0.05, blue: 0.09)
+    static let background = Color(red: 0.012, green: 0.086, blue: 0.078)
 
     var body: some View {
         if let first = items.first {
@@ -84,7 +84,7 @@ struct ContinueWatchingView: View {
         VStack(spacing: 8) {
             Image(systemName: "play.rectangle.on.rectangle").font(.title2)
             Text("Nothing in progress").font(.footnote.weight(.semibold))
-            Text("Start something in Putio & Chill").font(.caption2).foregroundStyle(.white.opacity(0.6))
+            Text("Start something in Arcana").font(.caption2).foregroundStyle(.white.opacity(0.6))
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -176,7 +176,7 @@ struct WidgetArtwork: View {
                 if let image {
                     Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
                 } else {
-                    LinearGradient(colors: [Color(red: 0.25, green: 0.16, blue: 0.38), ContinueWatchingView.background],
+                    LinearGradient(colors: [Color(red: 0.090, green: 0.518, blue: 0.435), ContinueWatchingView.background],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
             }

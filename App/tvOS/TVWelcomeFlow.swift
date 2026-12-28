@@ -31,7 +31,8 @@ private struct TVWelcomeScreen: View {
         ZStack(alignment: .bottomLeading) {
             PosterWall()
             VStack(alignment: .leading, spacing: 26) {
-                Text("Putio & Chill").font(.system(size: 110, weight: .ultraLight)).tracking(4)
+                ArcanaMark(height: 190, deals: true)
+                ArcanaWordmark(height: 104).foregroundStyle(Brand.cream).padding(.top, 10)
                 Text("Your movies and shows, from everywhere.")
                     .font(.system(size: 38, weight: .medium)).foregroundStyle(.white.opacity(0.8))
                 Button(action: next) { Text("Get started").frame(minWidth: 360) }

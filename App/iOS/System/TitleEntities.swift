@@ -3,7 +3,7 @@ import AMDBKit
 import AppIntents
 import CoreSpotlight
 
-/// A movie or show from your put.io or My List, for Siri ("Play Severance in Putio & Chill") and Spotlight.
+/// A movie or show from your put.io or My List, for Siri ("Play Severance in Arcana") and Spotlight.
 struct TitleEntity: AppEntity {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Movie or Show"
     static let defaultQuery = TitleEntityQuery()
@@ -89,10 +89,10 @@ enum TVEntryItem {
     }
 }
 
-/// Opens a title (Spotlight results and "Open … in Putio & Chill").
+/// Opens a title (Spotlight results and "Open … in Arcana").
 struct OpenTitleIntent: OpenIntent {
     static let title: LocalizedStringResource = "Open Title"
-    static let description = IntentDescription("Opens a movie or show in Putio & Chill.")
+    static let description = IntentDescription("Opens a movie or show in Arcana.")
 
     @Parameter(title: "Title") var target: TitleEntity
     @Dependency var router: Router
@@ -105,7 +105,7 @@ struct OpenTitleIntent: OpenIntent {
     }
 }
 
-/// "Play Severance in Putio & Chill": resumes the movie, or the show where you left off (else its first episode in put.io).
+/// "Play Severance in Arcana": resumes the movie, or the show where you left off (else its first episode in put.io).
 struct PlayTitleIntent: AppIntent {
     static let title: LocalizedStringResource = "Play"
     static let description = IntentDescription("Plays a movie or show from your library, resuming where you left off.")
@@ -133,7 +133,7 @@ struct PlayTitleIntent: AppIntent {
         guard let entry = card?.resumeEntry ?? first else {
             router.tab = .home
             router.open(target.item)
-            if !app.isSignedIn { return .result(dialog: "Sign in with put.io in Putio & Chill to play \(target.title).") }
+            if !app.isSignedIn { return .result(dialog: "Sign in with put.io in Arcana to play \(target.title).") }
             return .result(dialog: "\(target.title) isn't in your put.io yet. I opened it so you can get it.")
         }
         router.play(entry, resumeFrom: app.library.resumeSeconds(for: entry))
@@ -141,7 +141,7 @@ struct PlayTitleIntent: AppIntent {
     }
 }
 
-/// "What's coming up in Putio & Chill" opens Coming Up.
+/// "What's coming up in Arcana" opens Coming Up.
 struct OpenComingUpIntent: AppIntent {
     static let title: LocalizedStringResource = "What's Coming Up"
     static let description = IntentDescription("Opens Coming Up: box office, cinemas and your upcoming episodes.")

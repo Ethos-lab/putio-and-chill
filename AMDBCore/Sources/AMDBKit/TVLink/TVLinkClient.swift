@@ -246,7 +246,7 @@ public final class TVLinkClient {
         }
         link.onClose = { [weak self, weak link] in
             guard let self, self.pairLink === link else { return }
-            self.pairingFailed("Couldn't reach \(tv.name). Is Putio & Chill open on it?")
+            self.pairingFailed("Couldn't reach \(tv.name). Is Arcana open on it?")
         }
         link.start()
     }

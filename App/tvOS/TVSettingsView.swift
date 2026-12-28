@@ -109,7 +109,7 @@ struct TVSettingsView: View {
             Button("Cancel", role: .cancel) {}
             Button("Sign Out", role: .destructive) { app.setToken(nil, for: .putio) }
         } message: {
-            Text("Sign in again with a code from put.io/link to keep using Putio & Chill on this Apple TV.")
+            Text("Sign in again with a code from put.io/link to keep using Arcana on this Apple TV.")
         }
     }
 
@@ -162,8 +162,7 @@ struct TVSettingsView: View {
             Text(String(name.prefix(1)).uppercased())
                 .font(.system(size: 64, weight: .bold))
                 .frame(width: 150, height: 150)
-                .background(LinearGradient(colors: [Color(red: 0.42, green: 0.36, blue: 0.95), Color(red: 1, green: 0.45, blue: 0.3)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                .background(Brand.gradient, in: Circle())
             VStack(alignment: .leading, spacing: 6) {
                 Text(name).font(.system(size: 44, weight: .bold)).lineLimit(1)
                 Text("put.io account").font(.system(size: 24)).foregroundStyle(TVMetrics.secondaryText)
@@ -247,7 +246,7 @@ struct TVSettingsView: View {
 
     private var versionLine: String {
         let info = Bundle.main.infoDictionary
-        return "Putio & Chill \(info?["CFBundleShortVersionString"] as? String ?? "1.0") (\(info?["CFBundleVersion"] as? String ?? ""))"
+        return "Arcana \(info?["CFBundleShortVersionString"] as? String ?? "1.0") (\(info?["CFBundleVersion"] as? String ?? ""))"
     }
 
     // MARK: Pages
@@ -393,7 +392,7 @@ struct TVSettingsView: View {
                     TVChoice(title: "Delete finished movies", selection: $draft.autoCleanDays,
                              options: [("Never", Int?.none), ("After 7 days", 7), ("After 30 days", 30), ("After 90 days", 90)])
                 } footer: {
-                    Text("Only movies you watched to the end in Putio & Chill are offered for deletion, never shows or unwatched files; Library → Clean Up asks first.")
+                    Text("Only movies you watched to the end in Arcana are offered for deletion, never shows or unwatched files; Library → Clean Up asks first.")
                 }
             }
         }
@@ -534,7 +533,7 @@ struct TVSettingsView: View {
     }
 }
 
-/// Browse put.io folders with the remote and pick one. nil means the default Putio & Chill folder.
+/// Browse put.io folders with the remote and pick one. nil means the default Arcana folder.
 struct TVFolderPicker: View {
     let title: String
     let defaultPath: String

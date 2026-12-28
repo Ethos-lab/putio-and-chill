@@ -18,9 +18,9 @@ final class BrowseRowsUITests: XCTestCase {
     }
 
     private func noLabel(_ app: XCUIApplication, containing word: String) -> Bool {
-        // The app's own name ("Putio & Chill", e.g. in the version line) doesn't count.
+        // The app's own name ("Arcana", e.g. in the version line) doesn't count.
         app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS[c] %@ AND NOT (label CONTAINS 'Putio & Chill')", word)).count == 0
+            .matching(NSPredicate(format: "label CONTAINS[c] %@ AND NOT (label CONTAINS 'Arcana')", word)).count == 0
     }
 
     /// Movies: New to Stream and Latest Movies; TV Shows: New Episodes This Week and Latest Shows.
@@ -70,16 +70,19 @@ final class BrowseRowsUITests: XCTestCase {
         shot("services")
     }
 
-    /// First-launch setup: put.io and the optional keys, no chill step.
+    /// First launch: the welcome, then the libraries to add. No chill step.
     func testOnboardingHasNoChillStep() {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-demoOnboarding"]
         app.launch()
-        // The demo's put.io is connected, so its step shows as done (no sign-in button).
-        XCTAssertTrue(app.staticTexts["Connect put.io"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.buttons["Start watching"].exists)
-        XCTAssertTrue(noLabel(app, containing: "Connect chill"))
-        XCTAssertTrue(noLabel(app, containing: "indexers"))
+        XCTAssertTrue(app.images["Arcana"].waitForExistence(timeout: 20), "the welcome shows the app's name")
         shot("onboarding")
+        app.buttons["Get started"].tap()
+        XCTAssertTrue(app.staticTexts["Where are your movies?"].waitForExistence(timeout: 10))
+        // The demo's put.io is connected, so the way on is to start watching.
+        XCTAssertTrue(app.buttons["welcome-finish"].exists)
+        XCTAssertTrue(noLabel(app, containing: "chill"))
+        XCTAssertTrue(noLabel(app, containing: "indexers"))
+        shot("onboarding-libraries")
     }
 }

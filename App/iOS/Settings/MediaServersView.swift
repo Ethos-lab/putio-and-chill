@@ -60,7 +60,7 @@ struct MediaServersView: View {
                 } header: {
                     Text("Files")
                 } footer: {
-                    if app.registry.documentsListed { Text("Copy videos into Putio & Chill in the Files app.") }
+                    if app.registry.documentsListed { Text("Copy videos into Arcana in the Files app.") }
                 }
             }
             Section {

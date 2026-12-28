@@ -186,7 +186,7 @@ private struct TVConnectPhone: View {
                 Button("Done") { dismiss() }.tvPill()
             } else {
                 Text("Connect a Phone").font(.system(size: 52, weight: .bold))
-                Text("In Putio & Chill on your phone, open Settings, then Apple TV, and choose “\(UIDevice.current.name)”.\nBoth need to be on the same Wi-Fi.")
+                Text("In Arcana on your phone, open Settings, then Apple TV, and choose “\(UIDevice.current.name)”.\nBoth need to be on the same Wi-Fi.")
                     .font(.system(size: 32)).foregroundStyle(TVMetrics.secondaryText).multilineTextAlignment(.center)
                 Button("Cancel") { dismiss() }.tvPill()
             }

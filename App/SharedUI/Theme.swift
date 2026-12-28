@@ -1,8 +1,8 @@
 import SwiftUI
 
 enum Theme {
-    static let background = Color(red: 0.027, green: 0.027, blue: 0.043)
-    static let sheet = Color(red: 0.075, green: 0.07, blue: 0.09)
+    static let background = Color(red: 0.012, green: 0.043, blue: 0.039)
+    static let sheet = Color(red: 0.035, green: 0.094, blue: 0.086)
     static let good = Color(red: 0.29, green: 0.87, blue: 0.5)
     static let okay = Color(red: 0.98, green: 0.8, blue: 0.08)
     static let poor = Color(red: 0.97, green: 0.44, blue: 0.44)
@@ -33,8 +33,8 @@ struct PrimaryPillStyle: ButtonStyle {
         configuration.label
             .font(.subheadline.weight(.bold))
             .padding(.horizontal, 20).padding(.vertical, 11)
-            .foregroundStyle(.black)
-            .background(.white, in: Capsule())
+            .foregroundStyle(Brand.ink)
+            .background(Brand.cream, in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.snappy(duration: 0.15), value: configuration.isPressed)
     }

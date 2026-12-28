@@ -49,7 +49,7 @@ public enum PlaybackResolver {
     }
 }
 
-/// The folders Putio & Chill saves into by default: "Movies" and "TV Series" at the top of put.io. Builds before
+/// The folders Arcana saves into by default: "Movies" and "TV Series" at the top of put.io. Builds before
 /// these used AMDB/Movies and AMDB/TV; `OldFolderMerge` moves those into these once.
 public enum DefaultFolders {
     public static let movies = "Movies"

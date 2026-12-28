@@ -47,7 +47,7 @@ enum MacWindow {
     static func configure() {
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             scene.sizeRestrictions?.minimumSize = CGSize(width: 1000, height: 680)
-            scene.title = "Putio & Chill"
+            scene.title = "Arcana"
             scene.titlebar?.titleVisibility = .hidden
         }
     }

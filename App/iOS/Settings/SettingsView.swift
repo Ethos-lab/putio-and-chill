@@ -267,8 +267,7 @@ struct SettingsView: View {
                 Text(String(name.prefix(1)).uppercased())
                     .font(.title2.weight(.bold))
                     .frame(width: 56, height: 56)
-                    .background(LinearGradient(colors: [Color(red: 0.42, green: 0.36, blue: 0.95), Color(red: 1, green: 0.45, blue: 0.3)],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                    .background(Brand.gradient, in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(.title3.weight(.semibold))
                     Text("put.io account").font(.caption).foregroundStyle(.secondary)
@@ -364,7 +363,7 @@ struct SettingsView: View {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "1.0"
         let build = info?["CFBundleVersion"] as? String ?? ""
-        return "Putio & Chill \(version) (\(build))"
+        return "Arcana \(version) (\(build))"
     }
 
     // MARK: Pages
@@ -469,7 +468,7 @@ struct SettingsView: View {
         .alert("Notifications are off", isPresented: $alertsDenied) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Turn on notifications for Putio & Chill in the Settings app to get new-episode alerts.")
+            Text("Turn on notifications for Arcana in the Settings app to get new-episode alerts.")
         }
         .onDisappear {
             // The time / on-off are the app's already (`onChange(of: draft)`); the alerts follow them.
@@ -656,7 +655,7 @@ struct SettingsView: View {
                 } header: {
                     Text("put.io")
                 } footer: {
-                    Text("Only movies you watched to the end in Putio & Chill are deleted from put.io, never shows or unwatched files. You'll see the list before the first cleanup.")
+                    Text("Only movies you watched to the end in Arcana are deleted from put.io, never shows or unwatched files. You'll see the list before the first cleanup.")
                 }
             }
             Section {

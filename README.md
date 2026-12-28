@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/hero.jpg" alt="Putio & Chill on Apple TV, iPad and iPhone" width="100%">
+<img src="docs/images/hero.jpg" alt="Arcana on Apple TV, iPad and iPhone" width="100%">
 
 <br>
 
@@ -20,11 +20,11 @@ and watch with your progress, subtitles and downloads everywhere.
 
 <br>
 
-<img src="docs/images/iphone-gallery.jpg" alt="Putio & Chill on iPhone: Home, title page, Browse, Coming Up and Surprise Me" width="100%">
+<img src="docs/images/iphone-gallery.jpg" alt="Arcana on iPhone: Home, title page, Browse, Coming Up and Surprise Me" width="100%">
 
-## Why Putio & Chill
+## Why Arcana
 
-put.io is a great place to keep movies and shows. Putio & Chill makes it feel like a streaming service: your library matched
+put.io is a great place to keep movies and shows. Arcana makes it feel like a streaming service: your library matched
 to rich artwork and ratings, smart discovery, one-tap "Get & Watch", a real player, and every Apple-platform nicety,
 on the phone in your pocket and the TV in your living room.
 
@@ -119,7 +119,7 @@ Everyone gets their own Continue Watching, watched marks, My List and personal s
 
 ## Built for Apple TV
 
-<img src="docs/images/tv-gallery.jpg" alt="Putio & Chill on Apple TV: Home, title page, Coming Up and Surprise Me" width="100%">
+<img src="docs/images/tv-gallery.jpg" alt="Arcana on Apple TV: Home, title page, Coming Up and Surprise Me" width="100%">
 
 A full-screen, focus-driven design: black canvas, full-bleed art, glass buttons that turn white when selected.
 Every feature that makes sense on a TV is there, plus **Top Shelf**, **sign-in with a code**, a Netflix-style
@@ -127,14 +127,14 @@ Every feature that makes sense on a TV is there, plus **Top Shelf**, **sign-in w
 
 ## And on iPad
 
-<img src="docs/images/ipad-pair.jpg" alt="Putio & Chill on iPad: Home and Coming Up" width="100%">
+<img src="docs/images/ipad-pair.jpg" alt="Arcana on iPad: Home and Coming Up" width="100%">
 
 ## Deeply integrated
 
 | | |
 |---|---|
-| **Ask Chill** | "a twisty 90s thriller under 2 hours": Apple Intelligence turns a sentence into a search (iOS 26) |
-| **Siri** | "Play *Severance* in Putio & Chill", "What's coming up in Putio & Chill", "Get a movie with Putio & Chill" |
+| **Ask Arcana** | "a twisty 90s thriller under 2 hours": Apple Intelligence turns a sentence into a search (iOS 26) |
+| **Siri** | "Play *Severance* in Arcana", "What's coming up in Arcana", "Get a movie with Arcana" |
 | **Spotlight** | Your put.io and My List titles in system search |
 | **Control Center** | A Surprise Me button for Control Center, the Lock Screen and the Action button |
 | **Widgets & Live Activities** | Continue Watching on the Home Screen; transfer progress in the Dynamic Island |
@@ -204,7 +204,7 @@ project.yml          XcodeGen spec
 
 ## Disclaimer
 
-Putio & Chill is a personal project, not affiliated with put.io, TMDB, IMDb, Trakt, OpenSubtitles or any release
+Arcana is a personal project, not affiliated with put.io, TMDB, IMDb, Trakt, OpenSubtitles or any release
 source. You are responsible for what you download; follow the laws where you live and the terms of the services you
 connect.
 

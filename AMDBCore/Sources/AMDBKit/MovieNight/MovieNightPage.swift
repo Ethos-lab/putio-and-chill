@@ -18,14 +18,14 @@ enum MovieNightPage {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#030b0a">
 <meta name="format-detection" content="telephone=no">
 <title>Movie Night</title>
 <style nonce="NONCE">
 :root { color-scheme: dark; }
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; }
-body { background: #000; color: #fff; font: 17px/1.4 -apple-system, system-ui, Roboto, sans-serif; -webkit-text-size-adjust: 100%;
+body { background: #030b0a; color: #fff6e4; font: 17px/1.4 -apple-system, system-ui, Roboto, sans-serif; -webkit-text-size-adjust: 100%;
   overscroll-behavior: none; }
 main { height: 100dvh; max-width: 480px; margin: 0 auto; display: flex; flex-direction: column;
   padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); }
@@ -34,31 +34,31 @@ section { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16
 .center { justify-content: center; text-align: center; align-items: center; }
 h1 { font-size: 34px; line-height: 1.15; font-weight: 700; text-wrap: balance; }
 h2 { font-size: 24px; line-height: 1.2; font-weight: 700; text-wrap: balance; }
-p { color: #b4b4ba; text-wrap: pretty; }
-label { display: block; text-align: left; font-size: 15px; color: #b4b4ba; }
+p { color: #b3bcb7; text-wrap: pretty; }
+label { display: block; text-align: left; font-size: 15px; color: #b3bcb7; }
 form { display: grid; gap: 16px; width: 100%; }
 input { display: block; width: 100%; margin-top: 6px; min-height: 52px; padding: 0 16px; font: inherit; font-size: 20px; color: #fff;
-  background: #1c1c1f; border: 1px solid #3a3a40; border-radius: 14px; }
+  background: #0d2422; border: 1px solid #2c4a46; border-radius: 14px; }
 #code { letter-spacing: .3em; font-variant-numeric: tabular-nums; }
-button { font: inherit; font-weight: 600; color: #000; background: #fff; border: 0; border-radius: 999px; min-height: 56px; padding: 0 28px;
+button { font: inherit; font-weight: 600; color: #032926; background: #e8a147; border: 0; border-radius: 999px; min-height: 56px; padding: 0 28px;
   touch-action: manipulation; cursor: pointer; }
 button:active { opacity: .75; }
-button:focus-visible, input:focus-visible { outline: 3px solid #8ab4ff; outline-offset: 2px; }
+button:focus-visible, input:focus-visible { outline: 3px solid #fff6e4; outline-offset: 2px; }
 #problem { color: #ff9d94; min-height: 1.4em; }
 #deck { flex: 1; min-height: 0; position: relative; touch-action: pan-y; }
 .card { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; will-change: transform; }
-.art { flex: 1; min-height: 0; display: grid; place-items: center; border-radius: 20px; overflow: hidden; background: #1c1c1f; padding: 0; }
+.art { flex: 1; min-height: 0; display: grid; place-items: center; border-radius: 20px; overflow: hidden; background: #0d2422; padding: 0; }
 .art img { width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; user-select: none; }
 .art span { padding: 24px; font-size: 28px; font-weight: 700; text-align: center; }
-.facts { color: #b4b4ba; font-variant-numeric: tabular-nums; }
+.facts { color: #b3bcb7; font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 14px; }
 .row button { flex: 1; }
-#pass { background: #2a2a2e; color: #fff; }
+#pass { background: #14322f; color: #fff6e4; }
 #count { font-size: 15px; font-variant-numeric: tabular-nums; }
-.poster { width: min(56vw, 240px); aspect-ratio: 2/3; border-radius: 16px; object-fit: cover; background: #1c1c1f; }
+.poster { width: min(56vw, 240px); aspect-ratio: 2/3; border-radius: 16px; object-fit: cover; background: #0d2422; }
 ol { list-style: none; padding: 0; width: 100%; display: grid; gap: 12px; text-align: left; }
-li { display: flex; gap: 14px; align-items: center; background: #161618; border-radius: 16px; padding: 10px; }
-li img { width: 56px; aspect-ratio: 2/3; border-radius: 8px; object-fit: cover; background: #2a2a2e; }
+li { display: flex; gap: 14px; align-items: center; background: #0a1d1b; border-radius: 16px; padding: 10px; }
+li img { width: 56px; aspect-ratio: 2/3; border-radius: 8px; object-fit: cover; background: #14322f; }
 li b { display: block; }
 #offline { position: fixed; inset: auto 20px max(20px, env(safe-area-inset-bottom)); max-width: 440px; margin: 0 auto; padding: 14px 18px;
   border-radius: 14px; background: #3a2a10; color: #ffdf9e; text-align: center; }

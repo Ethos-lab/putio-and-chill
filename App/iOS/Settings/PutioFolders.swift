@@ -2,7 +2,7 @@ import AMDBCore
 import AMDBKit
 import SwiftUI
 
-/// Browse put.io folders and pick one (or create one). `selection` nil means the default Putio & Chill folder.
+/// Browse put.io folders and pick one (or create one). `selection` nil means the default Arcana folder.
 struct PutioFolderPicker: View {
     let title: String
     let defaultPath: String
@@ -44,7 +44,7 @@ private struct FolderLevel: View {
                     }
                     .buttonStyle(.plain)
                 } footer: {
-                    Text("At the top of your put.io; Putio & Chill creates it if it isn't there. Or pick any folder below.")
+                    Text("At the top of your put.io; Arcana creates it if it isn't there. Or pick any folder below.")
                 }
             }
             Section(path.isEmpty ? "Your put.io" : path.joined(separator: "/")) {
@@ -163,7 +163,7 @@ struct OrganizeSheet: View {
                         } header: {
                             Text("Left where they are")
                         } footer: {
-                            Text("Putio & Chill isn't sure what these are, so it doesn't move them.")
+                            Text("Arcana isn't sure what these are, so it doesn't move them.")
                         }
                     }
                 } else if let error {

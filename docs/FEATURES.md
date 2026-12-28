@@ -1,12 +1,12 @@
 # Features
 
-Everything Putio & Chill does, by area. Unless noted, a feature works on iPhone, iPad and Apple TV.
+Everything Arcana does, by area. Unless noted, a feature works on iPhone, iPad and Apple TV.
 
 - [Getting started](#getting-started)
 - [Home and browsing](#home-and-browsing)
 - [Titles, people and collections](#titles-people-and-collections)
 - [Coming Up](#coming-up)
-- [Search and Ask Chill](#search-and-ask-chill)
+- [Search and Ask Arcana](#search-and-ask-arcana)
 - [Getting releases](#getting-releases)
 - [Library](#library)
 - [Playback](#playback)
@@ -69,13 +69,13 @@ Everything Putio & Chill does, by area. Unless noted, a feature works on iPhone,
 - **TV**: next episodes of the shows in your put.io and My List, grouped Today, Tomorrow, weekday, then by date; plus
   Premiering Soon and Returning This Week.
 
-## Search and Ask Chill
+## Search and Ask Arcana
 
 - **Search** movies, shows and people with top suggestions and endless results; recent searches are remembered.
 - **Search releases** for anything TMDB doesn't know.
 - **Apple TV**: Netflix-style search with an on-screen keyboard, suggestions under it, Popular Searches before you type,
   and dictation through the search field.
-- **Ask Chill** (iPhone/iPad, iOS 26+ with Apple Intelligence on): type a sentence like *"a twisty 90s thriller under 2
+- **Ask Arcana** (iPhone/iPad, iOS 26+ with Apple Intelligence on): type a sentence like *"a twisty 90s thriller under 2
   hours"* or *"something like Severance"*. Apple Intelligence turns it into filters (kind, genres, years, length,
   rating, language, topics, "like X"); TMDB finds the titles; the understood filters are shown above the results.
 
@@ -120,9 +120,9 @@ Everything Putio & Chill does, by area. Unless noted, a feature works on iPhone,
 
 ## Playback
 
-- **iPhone / iPad**: Putio & Chill's own controls: scrubber, ±10 s skip (double-tap), speed, fill/fit (pinch), AirPlay,
+- **iPhone / iPad**: Arcana's own controls: scrubber, ±10 s skip (double-tap), speed, fill/fit (pinch), AirPlay,
   Picture in Picture, Now Playing on the Lock Screen.
-- **Apple TV**: Apple's player with Putio & Chill's Subtitles and Sleep Timer menus in the swipe-down bar. Videos it
+- **Apple TV**: Apple's player with Arcana's Subtitles and Sleep Timer menus in the swipe-down bar. Videos it
   can't play go to the built-in player: click plays/pauses, left/right skip 10 s, swipe to scrub, swipe down for
   Subtitles, Audio and Speed, Menu closes.
 - **Built-in player for videos Apple's can't play** (XviD/DivX, MPEG-2, VC-1, WMV, VP8/VP9 and AV1 without hardware,
@@ -163,7 +163,7 @@ Everything Putio & Chill does, by area. Unless noted, a feature works on iPhone,
 
 | Feature | Platform |
 |---|---|
-| **Siri**: "Play *Severance* in Putio & Chill", "Open *Dune* in Putio & Chill", "Get a movie with Putio & Chill", "Continue watching in Putio & Chill", "Surprise me in Putio & Chill", "What's coming up in Putio & Chill" | iPhone, iPad |
+| **Siri**: "Play *Severance* in Arcana", "Open *Dune* in Arcana", "Get a movie with Arcana", "Continue watching in Arcana", "Surprise me in Arcana", "What's coming up in Arcana" | iPhone, iPad |
 | **Spotlight**: your put.io and My List titles appear in search | iOS 18+ |
 | **Control Center / Lock Screen / Action button**: Surprise Me control | iOS 18+ |
 | **Widgets**: Continue Watching | iPhone, iPad |
@@ -180,7 +180,7 @@ Everything Putio & Chill does, by area. Unless noted, a feature works on iPhone,
 - Tabs: Home, Movies, TV Shows, Coming Up, Top 250, Library, Search, Settings.
 - Every iPhone feature that makes sense on a TV, including Surprise Me, people and collections, Organize and Clean Up.
 - Top Shelf, sign-in by code, and settings shared through iCloud Keychain.
-- Not on Apple TV: offline downloads, Ask Chill (Apple Intelligence isn't available on tvOS), widgets, Siri phrases.
+- Not on Apple TV: offline downloads, Ask Arcana (Apple Intelligence isn't available on tvOS), widgets, Siri phrases.
 
 ## Settings
 

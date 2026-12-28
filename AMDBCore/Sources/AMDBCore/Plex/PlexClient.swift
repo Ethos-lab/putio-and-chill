@@ -57,15 +57,15 @@ enum PlexHeaders {
         return String(String.UnicodeScalarView(plain.unicodeScalars.filter { $0.isASCII && $0.value >= 0x20 && $0.value != 0x7F }))
     }
 
-    /// The device's name as a header; one with nothing left after `safe` (all emoji or another script) is "Putio and Chill".
+    /// The device's name as a header; one with nothing left after `safe` (all emoji or another script) is "Arcana".
     static func deviceName(_ name: String) -> String {
         let plain = safe(name).trimmingCharacters(in: .whitespaces)
-        return plain.isEmpty ? "Putio and Chill" : plain
+        return plain.isEmpty ? "Arcana" : plain
     }
 
     static func make(_ auth: PlexAuth) -> [String: String] {
         var headers = [
-            "X-Plex-Product": "Putio and Chill",
+            "X-Plex-Product": "Arcana",
             "X-Plex-Version": safe(auth.appVersion),
             "X-Plex-Client-Identifier": safe(auth.deviceID),
             "X-Plex-Platform": safe(auth.platform),
@@ -213,7 +213,7 @@ public struct PlexServerClient: Sendable {
         }
         query += [
             ("session", session), ("X-Plex-Session-Identifier", session),
-            ("X-Plex-Product", "Putio and Chill"), ("X-Plex-Platform", "iOS"),
+            ("X-Plex-Product", "Arcana"), ("X-Plex-Platform", "iOS"),
             ("X-Plex-Client-Identifier", auth.deviceID), ("X-Plex-Client-Profile-Extra", Self.appleProfileExtra),
         ]
         return url("video/:/transcode/universal/start.m3u8", query: query + tokenQuery)

@@ -35,7 +35,7 @@
 
 All four app/extension targets use the App Group `group.app.amdb`.
 
-The app is called **Putio & Chill**; schemes, targets and the bundle IDs keep the original AMDB name so TestFlight
+The app is called **Arcana**; schemes, targets and the bundle IDs keep the original AMDB name so TestFlight
 builds carry on unchanged.
 
 ## put.io folders
@@ -87,7 +87,7 @@ xcodebuild -project AMDB.xcodeproj -scheme AMDBTV \
 ```
 Notes:
 - Run one simulator at a time; parallel runs on the same build folder can hang.
-- Some tests need a signed-in put.io account (they skip themselves otherwise) or Apple Intelligence (Ask Chill).
+- Some tests need a signed-in put.io account (they skip themselves otherwise) or `ASK_AI=1`, which runs this Mac's Apple Intelligence (Ask Arcana).
 - Set `TEST_RUNNER_SHOTS_DIR=/some/folder` to save the screenshots tests take.
 - Offline downloads don't work in the Simulator; test them on a device.
 

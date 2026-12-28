@@ -189,7 +189,7 @@ struct EpisodeBell: View {
         .alert("Notifications are off", isPresented: $denied) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Turn on notifications for Putio & Chill in the Settings app to get new-episode alerts.")
+            Text("Turn on notifications for Arcana in the Settings app to get new-episode alerts.")
         }
         // Guest follows nothing.
         .hiddenForGuest()

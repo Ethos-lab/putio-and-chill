@@ -43,9 +43,10 @@ private struct WelcomeScreen: View {
             PosterWall()
             VStack(alignment: .leading, spacing: 18) {
                 Spacer()
-                Text("Putio & Chill")
-                    .font(.system(size: sizeClass == .compact ? 52 : 72, weight: .ultraLight)).tracking(3)
-                    .lineLimit(1).minimumScaleFactor(0.6)
+                ArcanaMark(height: sizeClass == .compact ? 96 : 124, deals: true)
+                ArcanaWordmark(height: sizeClass == .compact ? 52 : 66)
+                    .foregroundStyle(Brand.cream)
+                    .padding(.top, 6)
                 Text("Your movies and shows, from everywhere.")
                     .font(sizeClass == .compact ? .title3 : .title2).foregroundStyle(.white.opacity(0.8))
                 if needsToken { tokenField }

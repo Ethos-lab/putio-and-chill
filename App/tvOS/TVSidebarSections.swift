@@ -21,8 +21,7 @@ struct TVSidebarAccountHeader: ViewModifier {
                         Text(String(name.prefix(1)).uppercased())
                             .font(.system(size: 24, weight: .bold))
                             .frame(width: 48, height: 48)
-                            .background(LinearGradient(colors: [Color(red: 0.42, green: 0.36, blue: 0.95), Color(red: 1, green: 0.45, blue: 0.3)],
-                                                       startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                            .background(Brand.gradient, in: Circle())
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(profile?.name ?? name).font(.system(size: 22, weight: .semibold)).lineLimit(1)
