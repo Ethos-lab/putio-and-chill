@@ -270,6 +270,57 @@
           "size": 2
         }
       }
+    },
+    {
+      "id": "limetorrents",
+      "name": "LimeTorrents",
+      "tag": "LimeTorrents",
+      "type": "html",
+      "request": {
+        "url": "https://www.limetorrents.fun/search/all/{query|keywords}/seeds/1/",
+        "headers": {
+          "Accept": "text/html,application/xhtml+xml",
+          "Accept-Language": "en",
+          "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        },
+        "timeout": 10
+      },
+      "rows": {
+        "split": "<tr bgcolor=\""
+      },
+      "fields": {
+        "name": {
+          "regex": "<a href=\"/[^\"]+-torrent-\\d+\\.html\"[^>]*>(.*?)</a>",
+          "text": true
+        },
+        "infoHash": {
+          "regex": "/torrent/([A-Fa-f0-9]{40})\\.torrent"
+        },
+        "category": {
+          "regex": " in ([A-Za-z -]+)</a></td>"
+        },
+        "size": {
+          "regex": "<td class=\"tdnormal\">\\s*([\\d.,]+)\\s*([KMGT]i?B|B|bytes)\\s*</td>",
+          "group": 1,
+          "unitGroup": 2,
+          "after": "name"
+        },
+        "seeders": {
+          "regex": "class=\"tdseed\">\\s*([\\d,]+)",
+          "after": "name"
+        }
+      },
+      "exclude": [
+        {
+          "field": "category",
+          "in": [
+            "Music",
+            "Games",
+            "Applications",
+            "E-books"
+          ]
+        }
+      ]
     }
   ]
 }

@@ -29,7 +29,7 @@ import Testing
     }
 
     @Test func httpErrorsNameTheSource() async throws {
-        for id in ["apibay", "yts", "knaben", "torrentscsv", "torrentgalaxy"] {
+        for id in ["apibay", "yts", "knaben", "torrentscsv", "torrentgalaxy", "limetorrents"] {
             let query = MediaQuery.movie(imdbID: "tt15239678", title: "Dune Part Two", year: 2024)
             await #expect(throws: AppError.http(service: id, status: 503)) {
                 try await Recipes.provider(id, transport: StubTransport(status: 503, json: "")).releases(for: query)
@@ -83,9 +83,9 @@ import Testing
         #expect(stub.requests.isEmpty)
     }
 
-    @Test func theRepoFileHasTheSixSources() throws {
+    @Test func theRepoFileHasItsSevenSources() throws {
         let file = try Recipes.file()
         #expect(file.problems.isEmpty)
-        #expect(file.sources.map(\.id) == ["yts", "eztv", "apibay", "knaben", "torrentscsv", "torrentgalaxy"])
+        #expect(file.sources.map(\.id) == ["yts", "eztv", "apibay", "knaben", "torrentscsv", "torrentgalaxy", "limetorrents"])
     }
 }
