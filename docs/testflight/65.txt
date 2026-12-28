@@ -1,0 +1,16 @@
+Build 65
+
+Smart Get, from your feedback
+• Making room takes one question now, not two. When put.io is full, Arcana says what it would delete and you confirm once. Tick "Don't ask again" and it does it by itself from then on. You can change this in Settings, under "When put.io is full": Ask first, Delete automatically, or Don't make room.
+• Max file size is a bar. Pick any size up to 80 GB, or No limit. It locks on to 5, 10, 20, 40 and 80 GB, and − and + move it 1 GB at a time. On Apple TV, use the buttons.
+• "Versions list shows" now means a resolution and higher, like "1080p and higher". In the list itself you can pick several resolutions at once, on Apple TV too.
+• Failed downloads have a Retry button, and Retry All when more than one failed. If several need space, you get one question for all of them.
+• Fixed: a failed download could say "Downloading" in the Library.
+
+Good to know
+• Making room can delete files from put.io for good. It never picks something you're watching, have on My List or are downloading.
+
+What to try
+• Get something when put.io is nearly full, with Ask first and with Delete automatically.
+• Retry a failed download, and use Retry All when there are several.
+• Set the max file size and the lowest resolution, then open a title's versions and check that the list matches.
