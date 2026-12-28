@@ -19,6 +19,10 @@ enum DemoMode {
     /// `-demoFull`: put.io has only 1.5 GB free and a Movies folder with two movies, so Get & Watch offers to make room.
     static var isFull: Bool { ProcessInfo.processInfo.arguments.contains("-demoFull") }
 
+    /// `-demoFailed`: three movies are being got and each fails the first time (with `-demoFull`, the last two for lack
+    /// of space); tried again, they download.
+    static var hasFailures: Bool { ProcessInfo.processInfo.arguments.contains("-demoFailed") }
+
     /// `-demoSeasonGet [N]`: Severance's Season N (2 by default) is downloading as one pack (slowly), so the season
     /// line and the episodes' clocks show.
     static var getsSeason: Bool { ProcessInfo.processInfo.arguments.contains("-demoSeasonGet") }
@@ -248,6 +252,22 @@ enum DemoMode {
             }
             await model.downloads.upsert(DownloadRecord(fileID: 4, title: "Heat", posterPath: DemoCatalog.movies[7].posterPath, tmdbID: DemoCatalog.movies[7].tmdbID,
                                                         kind: .movie, season: nil, episode: nil, state: .downloading(progress: 0.42)))
+        }
+        if hasFailures {
+            Task {
+                // Not the two in `-demoFull`'s Movies folder: what's being got is never deleted for room.
+                let movies = DemoCatalog.movies.filter { !["Arrival", "Oppenheimer", "Interstellar"].contains($0.title) }.dropFirst(2).prefix(3)
+                for (index, movie) in movies.enumerated() {
+                    let target = TransferTarget(tmdbID: movie.tmdbID, kind: .movie, title: movie.title, posterPath: movie.posterPath,
+                                                backdropPath: movie.backdropPath, season: nil, episode: nil)
+                    let release = Release(name: "\(movie.title).1080p.WEB.H264", link: "magnet:?xt=urn:btih:" + String(repeating: "\(index + 6)", count: 40),
+                                          seeders: 12, sources: [SourceTag(.direct, "Sample Source A")])
+                    for _ in 0..<30 {
+                        if (try? await model.transfers.send(release, target: target, checkingSpace: false)) != nil { break }
+                        try? await Task.sleep(for: .seconds(1))
+                    }
+                }
+            }
         }
         if getsSeason {
             Task {
@@ -559,6 +579,9 @@ final class DemoPutio: PutioService, @unchecked Sendable {
                            createdAt: "2026-05-01T10:00:00")],
         ]
     }
+    /// `-demoFailed`'s transfers and why each fails until it's retried.
+    private var failing: [Int64: String] = [:]
+    private var retried: Set<Int64> = []
     /// What `-demoFull` deletions freed.
     private var freed: Int64 = 0
     private var trashed: [PutioTrashFile] = [
@@ -742,6 +765,9 @@ final class DemoPutio: PutioService, @unchecked Sendable {
         let id = lock.withLock { () -> Int64 in
             nextID += 1
             transfersStarted[nextID] = Date()
+            if DemoMode.hasFailures, failing.count < 3 {
+                failing[nextID] = DemoMode.isFull && !failing.isEmpty ? "Not enough disk space" : "No one is sharing this right now"
+            }
             return nextID
         }
         return try await transfer(id: id)
@@ -751,6 +777,9 @@ final class DemoPutio: PutioService, @unchecked Sendable {
     func transfer(id: Int64) async throws -> PutioTransfer {
         guard let started = lock.withLock({ transfersStarted[id] }) else { throw AppError.http(service: "putio", status: 404) }
         let elapsed = Date().timeIntervalSince(started)
+        if let failure = lock.withLock({ retried.contains(id) ? nil : failing[id] }), elapsed > 1 {
+            return PutioTransfer(id: id, name: "Demo", status: "ERROR", percentDone: 0, size: 2_000_000_000, errorMessage: failure)
+        }
         // `-demoSeasonGet`: ten minutes, long enough to look at.
         let length: TimeInterval = DemoMode.getsSeason ? 600 : 8
         if elapsed < length {
@@ -768,7 +797,13 @@ final class DemoPutio: PutioService, @unchecked Sendable {
 
     func transfers() async throws -> [PutioTransfer] { [] }
     func cancelTransfers(ids: [Int64]) async throws { lock.withLock { ids.forEach { transfersStarted[$0] = nil } } }
-    func retryTransfer(id: Int64) async throws -> PutioTransfer { try await transfer(id: id) }
+    func retryTransfer(id: Int64) async throws -> PutioTransfer {
+        lock.withLock {
+            retried.insert(id)
+            transfersStarted[id] = Date()
+        }
+        return try await transfer(id: id)
+    }
 
     /// put.io's profiles folder, when there is one (`-demoProfiles`).
     private var profilesFolderID: Int64? {

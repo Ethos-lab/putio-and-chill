@@ -499,6 +499,7 @@ struct TVRootView: View {
         app.transfers.onEvent = { [router] event in
             switch event {
             case let .ready(transfer): withAnimation(.snappy) { router.ready = transfer }
+            case let .madeRoom(made): withAnimation { router.notice = made.message }
             case .replaced: withAnimation { router.notice = "Replaced the old version. It's in put.io's Trash." }
             case .failed: break
             }
@@ -515,6 +516,7 @@ struct TVRootView: View {
         case "chart": router.tab = .top250
         case "upcoming": router.tab = .upcoming
         case "library": router.tab = .library
+        case "downloads": router.tab = .transfers
         case "files":
             router.tab = .library
             router.open(.files(.root))

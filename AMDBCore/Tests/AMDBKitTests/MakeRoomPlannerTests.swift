@@ -240,7 +240,7 @@ enum RoomFixture {
         #expect(!plan.isEnough)
         #expect(plan.suggested.isEmpty)
         #expect(plan.available == 6000 + 2500 + 4100 + 1000 + 1000 + 2000 + 1500)
-        let offer = RoomOffer(title: "Dune", size: 2_000_000, avail: 1000, plan: plan, action: .retry(transferID: 1), target: nil)
+        let offer = RoomOffer(title: "Dune", size: 2_000_000, avail: 1000, plan: plan, action: .retry(transferIDs: [1]), target: nil)
         #expect(!offer.canMakeRoom)
         #expect(offer.explanation?.contains("would free only") == true)
     }
@@ -259,7 +259,7 @@ enum RoomFixture {
 
     @Test func offerWording() {
         let offer = RoomOffer(title: "Severance · Season 2", size: 7_400_000_000, avail: 2_100_000_000, plan: nil,
-                              action: .retry(transferID: 1), target: nil)
+                              action: .retry(transferIDs: [1]), target: nil)
         #expect(offer.message == "Severance · Season 2 needs 7.4 GB, you have 2.1 GB free.")
         #expect(offer.needed == Int64(7_548_000_000 - 2_100_000_000))
         #expect(offer.explanation?.contains("Settings") == true)

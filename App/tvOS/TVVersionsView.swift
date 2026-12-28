@@ -35,7 +35,13 @@ struct TVVersionsView: View {
                     sectionTitle("Versions").padding(.top, 20)
                 }
                 if let model {
-                    if model.rows.isEmpty, model.seasonRows.isEmpty, !model.isLoading {
+                    if !model.availableResolutions.isEmpty { resolutions(model) }
+                    if model.hiddenByResolution > 0, !model.isLoading {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Nothing in these resolutions, \(model.hiddenByResolution) in others.").font(.system(size: 26, weight: .semibold))
+                            Button("Show All") { model.showAll() }.tvPill().padding(.top, 8)
+                        }
+                    } else if model.rows.isEmpty, model.seasonRows.isEmpty, !model.isLoading {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(model.hasSources ? "No versions found." : "No search sources.").font(.system(size: 26, weight: .semibold))
                             Text([model.failureSummary, model.emptyHint].compactMap { $0 }.joined(separator: " "))
@@ -69,7 +75,7 @@ struct TVVersionsView: View {
             let hashes = await app.completedHashes()
             let versions = VersionsModel(query: request.query, searcher: app.releaseSearcher, playNow: request.playNow,
                                          completedHashes: hashes,
-                                         defaultResolution: app.settings.defaultResolution.flatMap(Resolution.init(rawValue:)),
+                                         minimumResolution: app.settings.defaultResolution.flatMap(Resolution.init(rawValue:)),
                                          hasSources: app.hasSearchSources)
             model = versions
             versions.start()
@@ -95,6 +101,18 @@ struct TVVersionsView: View {
         guard let model else { return "Searching sources…" }
         if model.isLoading { return model.rows.isEmpty ? "Searching sources…" : "\(model.rows.count) found · still searching…" }
         return "\(model.rows.count) version\(model.rows.count == 1 ? "" : "s") · best first"
+    }
+
+    /// The resolutions listed: any number of them, or All.
+    private func resolutions(_ model: VersionsModel) -> some View {
+        HStack(spacing: 18) {
+            Button("All") { model.showAll() }.tvChip(selected: model.resolutions.isEmpty)
+            ForEach(model.availableResolutions, id: \.self) { resolution in
+                Button(resolution.shortLabel) { model.toggle(resolution) }.tvChip(selected: model.resolutions.contains(resolution))
+            }
+        }
+        .padding(.bottom, 14)
+        .focusSection()
     }
 
     private func sectionTitle(_ text: String) -> some View {

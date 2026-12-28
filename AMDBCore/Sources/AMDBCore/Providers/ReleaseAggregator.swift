@@ -167,8 +167,9 @@ extension Array where Element == Release {
         }
     }
 
-    public func filtered(resolution: Resolution?) -> [Release] {
-        guard let resolution else { return self }
-        return filter { $0.parsed.resolution == resolution }
+    /// Only these resolutions; every release when none is picked.
+    public func filtered(resolutions: Set<Resolution>) -> [Release] {
+        guard !resolutions.isEmpty else { return self }
+        return filter { resolutions.contains($0.parsed.resolution) }
     }
 }

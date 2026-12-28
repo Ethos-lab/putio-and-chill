@@ -482,7 +482,7 @@ public final class AppModel {
     /// The parts set from the settings: where downloads go and what the library reads, Make Room, Keep One Version.
     private func applySettings() {
         transfers.layout = FolderLayout(settings: settings)
-        transfers.room.isEnabled = settings.makeRoom
+        transfers.room.mode = settings.makeRoomMode
         transfers.keepOneVersion = settings.keepOneVersion
         library.scope = LibraryScope(layout: transfers.layout)
     }

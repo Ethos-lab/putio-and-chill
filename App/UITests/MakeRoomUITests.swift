@@ -8,7 +8,7 @@ final class MakeRoomUITests: XCTestCase {
     /// the oldest movie is ticked, unticking everything disables Delete & Get, and confirming frees the room and sends.
     func testGetAndWatchOffersToMakeRoomAndAsksFirst() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-demoFull", "-demoScreen", "title"]
+        app.launchArguments = ["-demo", "-demoResetSettings", "-demoFull", "-demoScreen", "title"]
         app.launch()
         let get = app.buttons["Get & Watch"]
         XCTAssertTrue(get.waitForExistence(timeout: 20))
@@ -38,6 +38,25 @@ final class MakeRoomUITests: XCTestCase {
         XCTAssertTrue(toast.waitForExistence(timeout: 20), "the result should be shown")
         XCTAssertFalse(message.exists)
         attach(app, "make-room-done")
+    }
+
+    /// "Don't ask again": this one is confirmed, and Settings says so from then on.
+    func testDontAskAgainTurnsOnAutomatic() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoResetSettings", "-demoFull", "-demoScreen", "title"]
+        app.launch()
+        let get = app.buttons["Get & Watch"]
+        XCTAssertTrue(get.waitForExistence(timeout: 20))
+        get.tap()
+        let toggle = app.switches["makeRoom.dontAskAgain"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 30))
+        // The switch itself, at the row's end (the row's middle is its label).
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        attach(app, "make-room-dont-ask")
+        app.buttons["makeRoom.delete"].tap()
+        let toast = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Freed 4 GB")).firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 20))
     }
 
     private func attach(_ app: XCUIApplication, _ name: String) {

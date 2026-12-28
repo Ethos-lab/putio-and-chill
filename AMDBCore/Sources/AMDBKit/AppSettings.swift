@@ -21,6 +21,16 @@ public struct SmartGetRule: Codable, Sendable, Equatable, Hashable {
     public static let recommended = SmartGetRule(resolution: 1080, maxSizeGB: 10)
 }
 
+/// What happens when a download doesn't fit in put.io.
+public enum MakeRoomMode: String, Sendable, CaseIterable {
+    /// Shows what would be deleted and asks, once.
+    case ask
+    /// Deletes the suggestion by itself, then says what went.
+    case automatic
+    /// Only says there isn't enough space.
+    case off
+}
+
 /// A put.io folder picked by the user, with its path for display ("Media/Movies").
 public struct PutioFolderRef: Codable, Sendable, Hashable {
     public var id: Int64
@@ -62,7 +72,7 @@ public struct SubtitleStyle: Codable, Sendable, Hashable {
 
 public struct AppSettings: Codable, Sendable, Equatable {
     public var sources: [SourceConfig]
-    /// Resolution raw value (2160, 1080, 720, 480) preselected in the Versions sheet; nil means "All".
+    /// The lowest resolution the Versions list shows (2160, 1080, 720…: that and higher); nil means "All".
     public var defaultResolution: Int?
     public var autoPlayCountdown: Bool
     public var autoPlayNextEpisode = true
@@ -102,9 +112,16 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var episodeAlertHour = 9
     /// A video Apple's player can't play: the built-in player plays the original file, or put.io converts it.
     public var unsupportedVideoPlayer = UnsupportedVideoPlayer.builtIn
-    /// A download that doesn't fit in put.io offers to delete the oldest titles in Movies and TV Series (always
-    /// asking first). Off: just says there isn't enough space.
+    /// A download that doesn't fit in put.io makes room by deleting what's been unseen longest in Movies and TV
+    /// Series. Off: just says there isn't enough space.
     public var makeRoom = true
+    /// Makes that room without asking first (only while `makeRoom` is on).
+    public var makeRoomWithoutAsking = false
+    /// The two above as the one choice Settings shows.
+    public var makeRoomMode: MakeRoomMode {
+        get { !makeRoom ? .off : makeRoomWithoutAsking ? .automatic : .ask }
+        set { makeRoom = newValue != .off; makeRoomWithoutAsking = newValue == .automatic }
+    }
     /// Getting another version of a movie or episode replaces the one in put.io (once the new one is ready).
     public var keepOneVersion = true
     /// After a movie or an episode was watched, ask how it was (a personal setting).
@@ -121,7 +138,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case sources, defaultResolution, autoPlayCountdown, autoPlayNextEpisode, oneTapGet, smartGet, audioLanguage, subtitleLanguage, subtitleLanguages
         case autoCleanDays, autoCleanConfirmed, downloadDataSaver, subtitleStyle, libraryAutoUpdate, libraryUpdateMinutes
         case moviesFolder, tvFolder, seasonFolders, preferDownloads, episodeAlerts, episodeAlertHour, unsupportedVideoPlayer
-        case makeRoom
+        case makeRoom, makeRoomWithoutAsking
         case keepOneVersion
         case askForRating
         case skipIntros
@@ -156,6 +173,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         episodeAlertHour = min(max(try c.decodeIfPresent(Int.self, forKey: .episodeAlertHour) ?? 9, 0), 23)
         unsupportedVideoPlayer = (try? c.decodeIfPresent(UnsupportedVideoPlayer.self, forKey: .unsupportedVideoPlayer)) ?? .builtIn
         makeRoom = try c.decodeIfPresent(Bool.self, forKey: .makeRoom) ?? true
+        makeRoomWithoutAsking = (try? c.decodeIfPresent(Bool.self, forKey: .makeRoomWithoutAsking)) ?? false
         keepOneVersion = try c.decodeIfPresent(Bool.self, forKey: .keepOneVersion) ?? true
         askForRating = (try? c.decodeIfPresent(Bool.self, forKey: .askForRating)) ?? true
         skipIntros = (try? c.decodeIfPresent(Bool.self, forKey: .skipIntros)) ?? false

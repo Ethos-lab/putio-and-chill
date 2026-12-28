@@ -82,6 +82,7 @@ final class SpacePutio: PutioService, @unchecked Sendable {
             await store.update { $0.matches = matches; $0.myList = [SavedTitle(CatalogItem(tmdbID: 4, mediaType: .movie, title: "Movie 4"))] }
             library.configure(putio: putio, catalog: FakeCatalog())
             monitor.configure(putio: putio, library: library)
+            monitor.room.settleDelay = .zero
             await library.refresh()
             library.noteProgress(fileID: 131, seconds: 600)
         }
@@ -93,7 +94,7 @@ final class SpacePutio: PutioService, @unchecked Sendable {
             return RoomPlanner.plan(needed: needed, entries: library.entries, folders: Array(library.folderTree.folders.values), rules: rules)
         }
 
-        @MainActor func session(size: Int64, plan: RoomPlan, action: RoomAction = .retry(transferID: 77)) async throws -> RoomSession {
+        @MainActor func session(size: Int64, plan: RoomPlan, action: RoomAction = .retry(transferIDs: [77])) async throws -> RoomSession {
             let avail = try await putio.accountInfo().disk!.avail
             let offer = RoomOffer(title: "Dune", size: size, avail: avail, plan: plan, action: action, target: nil)
             return monitor.room.session(for: offer)
@@ -139,7 +140,7 @@ final class SpacePutio: PutioService, @unchecked Sendable {
 
     @Test func turnedOffOnlySaysSo() async throws {
         let rig = await Rig()
-        rig.monitor.room.isEnabled = false
+        rig.monitor.room.mode = .off
         let avail = try await rig.putio.accountInfo().disk!.avail
         do {
             try await rig.monitor.send(release(avail), target: dune)
@@ -177,7 +178,8 @@ final class SpacePutio: PutioService, @unchecked Sendable {
         rig.monitor.stop()
     }
 
-    @Test func deletedItemsStillInTheTrashAreRemovedOnlyAfterAskingAndOnlyThose() async throws {
+    /// One question: when put.io still counts what went, it leaves the Trash too, and nothing else does.
+    @Test func deletedItemsStillInTheTrashAreRemovedWithoutAskingAgainAndOnlyThose() async throws {
         let rig = await Rig()
         rig.putio.trashCounts = true
         // Something else is already in the Trash: it must stay.
@@ -188,25 +190,127 @@ final class SpacePutio: PutioService, @unchecked Sendable {
         #expect(session.selection == [22])
         await session.confirm()
         #expect(rig.putio.deleteCalls == [[22]])
-        guard case let .trash(items) = session.phase else { Issue.record("expected the Trash question, got \(session.phase)"); return }
-        #expect(items.map(\.id) == [22])
-        #expect(rig.putio.retried.isEmpty)
-        await session.purgeTrash()
         #expect(rig.putio.trashDeleteCalls == [[22]])
         #expect(rig.putio.base.trashed.map(\.id) == [301])
         #expect(rig.putio.retried == [77])
         if case .done = session.phase {} else { Issue.record("expected done, got \(session.phase)") }
     }
 
-    @Test func keepingThemInTheTrashSendsNothing() async throws {
+    @Test func automaticMakesRoomAndSendsWithoutAsking() async throws {
         let rig = await Rig()
+        rig.monitor.room.mode = .automatic
         rig.putio.trashCounts = true
+        var events: [TransferEvent] = []
+        rig.monitor.onEvent = { events.append($0) }
         let avail = try await rig.putio.accountInfo().disk!.avail
-        let session = try await rig.session(size: avail + 100, plan: rig.plan(SpaceCheck.required(size: avail + 100) - avail))
-        await session.confirm()
-        session.keepInTrash()
-        if case let .failed(message) = session.phase { #expect(message.contains("Trash")) } else { Issue.record("\(session.phase)") }
-        #expect(rig.putio.trashDeleteCalls.isEmpty && rig.putio.retried.isEmpty)
+        let suggested = await rig.monitor.room.plan(needed: SpaceCheck.required(size: avail + 100) - avail, target: dune)
+        _ = try await rig.monitor.send(release(avail + 100), target: dune)
+        rig.monitor.stop()
+        #expect(rig.putio.deleteCalls == [[22]] && suggested.suggested == [22])
+        #expect(rig.putio.base.added.count == 1)
+        #expect(rig.monitor.room.offer == nil && !rig.monitor.room.presentRefusal(for: dune))
+        guard case let .madeRoom(made)? = events.first else { Issue.record("expected madeRoom, got \(events)"); return }
+        #expect(made.titles.count == 1 && made.freed == 6000)
+    }
+
+    /// What's being watched, on My List or outside Movies and TV Series stays, even without asking.
+    @Test func automaticAsksNothingAndDeletesNothingWhenItCantBeEnough() async throws {
+        let rig = await Rig()
+        rig.monitor.room.mode = .automatic
+        await #expect(throws: NotEnoughSpace.self) { try await rig.monitor.send(release(1_000_000), target: dune) }
+        #expect(rig.putio.deleteCalls.isEmpty && rig.putio.base.added.isEmpty)
+        #expect(rig.monitor.room.presentRefusal(for: dune))
+        #expect(rig.monitor.room.offer?.explanation != nil)
+    }
+
+    @Test func automaticThatGoesWrongSaysWhatHappenedInsteadOfAsking() async throws {
+        let rig = await Rig()
+        rig.monitor.room.mode = .automatic
+        rig.putio.base.add(RoomFixture.video(223, "S01E03.mkv", parent: 22, size: 3000, added: "2026-10-01T00:00:00"), to: 22)
+        rig.putio.size += 3000
+        let avail = try await rig.putio.accountInfo().disk!.avail
+        await #expect(throws: NotEnoughSpace.self) { try await rig.monitor.send(release(avail + 100), target: dune) }
+        #expect(rig.putio.deleteCalls.isEmpty && rig.putio.base.added.isEmpty)
+        #expect(rig.monitor.room.presentRefusal(for: dune))
+        let offer = try #require(rig.monitor.room.offer)
+        if case let .failed(message) = rig.monitor.room.session(for: offer).phase {
+            #expect(message.contains("Nothing was deleted"))
+        } else {
+            Issue.record("expected the failure on screen")
+        }
+    }
+
+    /// Two that don't fit at once: the second plans after the first is done, so nothing is deleted twice.
+    @Test func automaticMakesRoomOneDownloadAtATime() async throws {
+        let rig = await Rig()
+        rig.monitor.room.mode = .automatic
+        let avail = try await rig.putio.accountInfo().disk!.avail
+        let other = TransferTarget(tmdbID: 999, kind: .movie, title: "Other", posterPath: nil, backdropPath: nil, season: nil, episode: nil)
+        async let first = rig.monitor.send(release(avail + 100, "1"), target: dune)
+        async let second = rig.monitor.send(release(avail + 100, "2"), target: other)
+        _ = try await (first, second)
+        rig.monitor.stop()
+        #expect(rig.putio.deleteCalls == [[22]])
+        #expect(rig.putio.base.added.count == 2)
+    }
+
+    /// Nothing is deleted for something put.io already has.
+    @Test func automaticDeletesNothingForWhatIsAlreadyThere() async throws {
+        let rig = await Rig()
+        rig.monitor.room.mode = .automatic
+        let avail = try await rig.putio.accountInfo().disk!.avail
+        rig.putio.base.setTransfer(PutioTransfer(id: 5, status: "COMPLETED", hash: release(1).infoHash))
+        await #expect(throws: AlreadyAdded.inPutio) { try await rig.monitor.send(release(avail + 100), target: dune) }
+        #expect(rig.putio.deleteCalls.isEmpty)
+    }
+
+    /// Fails `ids` for lack of space, as put.io reports it.
+    private func failForSpace(_ ids: [Int64], size: Int64?, in rig: Rig) async {
+        for id in ids {
+            rig.putio.base.setTransfer(PutioTransfer(id: id, name: "t", status: "ERROR", size: size, errorMessage: "Not enough disk space"))
+        }
+        let pending = ids.map {
+            PendingTransfer(transferID: $0, tmdbID: 693_000 + Int($0), kind: .movie, title: "Film \($0)", posterPath: nil,
+                            backdropPath: nil, season: nil, episode: nil, createdAt: Date())
+        }
+        await rig.store.update { $0.pending = pending }
+        await rig.monitor.restore()
+        rig.monitor.stop()
+    }
+
+    @Test func retryAllAsksOnceForEverythingThatDidntFit() async throws {
+        let rig = await Rig()
+        let avail = try await rig.putio.accountInfo().disk!.avail
+        // Each fits alone, but not both.
+        await failForSpace([8, 9], size: avail / 2 + 500, in: rig)
+        #expect(await rig.monitor.retryFailed() == .asking)
+        let offer = try #require(rig.monitor.room.offer)
+        #expect(offer.title == "2 downloads" && offer.message.hasPrefix("2 downloads need "))
+        #expect(offer.action == .retry(transferIDs: [8, 9]) && offer.size == (avail / 2 + 500) * 2)
+        #expect(rig.putio.retried.isEmpty)
+        await rig.monitor.room.session(for: offer).confirm()
+        rig.monitor.stop()
+        #expect(rig.putio.retried == [8, 9])
+        #expect(rig.monitor.retryable.isEmpty)
+    }
+
+    @Test func retryAllMakesTheRoomItselfWhenAutomatic() async throws {
+        let rig = await Rig()
+        rig.monitor.room.mode = .automatic
+        let avail = try await rig.putio.accountInfo().disk!.avail
+        await failForSpace([8, 9], size: avail / 2 + 500, in: rig)
+        #expect(await rig.monitor.retryFailed() == .message("Trying 2 downloads again"))
+        rig.monitor.stop()
+        #expect(rig.putio.deleteCalls == [[22]] && rig.putio.retried == [8, 9] && rig.monitor.room.offer == nil)
+    }
+
+    /// put.io never said how big it is: put.io decides (it used to be impossible to try again).
+    @Test func aRetryOfUnknownSizeIsLeftToPutio() async throws {
+        let rig = await Rig()
+        await failForSpace([9], size: nil, in: rig)
+        #expect(await rig.monitor.retryFailed([9]) == .message("Trying Film 9 again"))
+        rig.monitor.stop()
+        #expect(rig.putio.retried == [9] && rig.putio.deleteCalls.isEmpty)
     }
 
     @Test func stillNotEnoughAfterTheTrashSaysSoAndSendsNothing() async throws {
@@ -216,8 +320,6 @@ final class SpacePutio: PutioService, @unchecked Sendable {
         // put.io's free space doesn't move at all (its accounting lags), even once the Trash is cleared.
         rig.putio.size -= 6000
         await session.confirm()
-        guard case .trash = session.phase else { Issue.record("\(session.phase)"); return }
-        await session.purgeTrash()
         if case let .failed(message) = session.phase {
             #expect(message.contains("still shows only"))
         } else {
@@ -277,8 +379,9 @@ final class SpacePutio: PutioService, @unchecked Sendable {
         rig.monitor.stop()
         let failed = try #require(rig.monitor.tracked.first { $0.id == 9 })
         #expect(OutOfSpace.matches(failed))
-        guard case let .offer(offer) = await rig.monitor.room.prepareRetry(failed) else { Issue.record("expected an offer"); return }
-        #expect(offer.action == .retry(transferID: 9) && offer.title == "Dune: Part Two")
+        #expect(await rig.monitor.retryFailed([9]) == .asking)
+        let offer = try #require(rig.monitor.room.offer)
+        #expect(offer.action == .retry(transferIDs: [9]) && offer.title == "Dune: Part Two")
         let session = rig.monitor.room.session(for: offer)
         await session.confirm()
         #expect(rig.putio.retried == [9])

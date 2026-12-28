@@ -11,7 +11,8 @@ public final class VersionsModel {
     public private(set) var snapshot = ReleaseSnapshot()
     public private(set) var seasonSnapshot = ReleaseSnapshot()
     public private(set) var isLoading = false
-    public var resolution: Resolution?
+    /// The resolutions shown; empty = all of them.
+    public private(set) var resolutions: Set<Resolution>
     public var sort: ReleaseSort = .seeders
 
     @ObservationIgnored private let searcher: any ReleaseSearching
@@ -24,7 +25,7 @@ public final class VersionsModel {
     public let hasSources: Bool
 
     public init(query: MediaQuery, searcher: any ReleaseSearching, playNow: [LibraryEntry],
-                completedHashes: Set<String>, defaultResolution: Resolution?, hasSources: Bool = true) {
+                completedHashes: Set<String>, minimumResolution: Resolution?, hasSources: Bool = true) {
         self.query = query
         self.hasSources = hasSources
         if case let .episode(imdbID, title, season, _) = query {
@@ -35,12 +36,12 @@ public final class VersionsModel {
         self.searcher = searcher
         self.playNow = playNow
         self.completedHashes = completedHashes
-        self.resolution = defaultResolution
+        resolutions = minimumResolution?.andHigher ?? []
     }
 
-    public var rows: [Release] { snapshot.releases.filtered(resolution: resolution).sorted(by: sort) }
+    public var rows: [Release] { snapshot.releases.filtered(resolutions: resolutions).sorted(by: sort) }
     /// The whole season's packs, for an episode.
-    public var seasonRows: [Release] { seasonSnapshot.releases.filtered(resolution: resolution).sorted(by: sort) }
+    public var seasonRows: [Release] { seasonSnapshot.releases.filtered(resolutions: resolutions).sorted(by: sort) }
     public var failures: [ProviderFailure] { snapshot.failures }
 
     /// What to say when nothing was found.
@@ -61,6 +62,19 @@ public final class VersionsModel {
 
     public var availableResolutions: [Resolution] {
         Set((snapshot.releases + seasonSnapshot.releases).map(\.parsed.resolution)).filter { $0 != .unknown }.sorted(by: >)
+    }
+
+    public func showAll() { resolutions = [] }
+
+    /// Adds or takes away one resolution. Taking away the last one there is anything in shows all again.
+    public func toggle(_ resolution: Resolution) {
+        if resolutions.contains(resolution) { resolutions.remove(resolution) } else { resolutions.insert(resolution) }
+        if resolutions.isDisjoint(with: availableResolutions) { resolutions = [] }
+    }
+
+    /// How many versions were found when the picked resolutions hide every one of them (0 when any shows).
+    public var hiddenByResolution: Int {
+        rows.isEmpty && seasonRows.isEmpty ? snapshot.releases.count + seasonSnapshot.releases.count : 0
     }
 
     public func isInPutio(_ release: Release) -> Bool {

@@ -3,8 +3,8 @@ import AMDBKit
 import SwiftUI
 
 /// "Not enough space on put.io": what could be deleted to make room, with the suggestion ticked. Nothing is deleted
-/// until Delete & Get; when put.io still counts the deleted items in its Trash, a second question asks before
-/// removing exactly those for good.
+/// until Delete & Get, and that is the only question: when put.io still counts the deleted items in its Trash, exactly
+/// those are removed there too. "Don't ask again" makes room by itself from then on (Settings → Smart Get).
 struct MakeRoomSheet: View {
     let offer: RoomOffer
     /// Called when it closes, with what to tell the user once the download was sent ("Freed 9.8 GB · Getting Dune").
@@ -12,6 +12,7 @@ struct MakeRoomSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var session: RoomSession?
+    @State private var dontAskAgain = false
 
     var body: some View {
         NavigationStack {
@@ -54,7 +55,6 @@ struct MakeRoomSheet: View {
                 Text(text).font(.subheadline).foregroundStyle(.secondary)
             }
             .padding(.top, 80)
-        case let .trash(items): trash(session, items)
         case let .done(message): ProgressView().padding(.top, 80).task { close(message) }
         case let .failed(message):
             VStack(alignment: .leading, spacing: 16) {
@@ -76,7 +76,7 @@ struct MakeRoomSheet: View {
                         if let explanation = offer.explanation {
                             Text(explanation).font(.subheadline).foregroundStyle(Theme.poor).padding(.top, 4)
                         } else {
-                            Text("Delete these to make room? Watched titles go first, then the oldest.")
+                            Text("Delete these to make room? The ones unseen longest go first.")
                                 .font(.subheadline).foregroundStyle(.white.opacity(0.8)).padding(.top, 4)
                         }
                     }
@@ -106,14 +106,22 @@ struct MakeRoomSheet: View {
                 Spacer()
                 Text("Needs \(RoomFormat.bytes(offer.needed))").font(.subheadline).foregroundStyle(.secondary)
             }
-            Button(role: .destructive) { Task { await session.confirm() } } label: {
+            Toggle("Don't ask again, delete like this automatically", isOn: $dontAskAgain)
+                .font(.subheadline)
+                .tint(Theme.good)
+                .accessibilityIdentifier("makeRoom.dontAskAgain")
+            Button(role: .destructive) {
+                if dontAskAgain { app.makeRoomWithoutAsking() }
+                Task { await session.confirm() }
+            } label: {
                 Text(deleteLabel).foregroundStyle(Theme.poor).frame(maxWidth: .infinity)
             }
             .buttonStyle(.primaryPill)
             .tint(Theme.poor)
             .disabled(!session.canDelete)
             .accessibilityIdentifier("makeRoom.delete")
-            Text("Deleted files go to put.io's Trash first.").font(.caption).foregroundStyle(.secondary)
+            Text(MakeRoomText.trashNote).font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 20).padding(.vertical, 14)
         .background(.ultraThinMaterial)
@@ -122,32 +130,6 @@ struct MakeRoomSheet: View {
     private var deleteLabel: String {
         if case .retry = offer.action { return "Delete & Retry" }
         return "Delete & Get"
-    }
-
-    private func trash(_ session: RoomSession, _ items: [PutioTrashFile]) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Still in put.io's Trash").font(.title3.weight(.bold))
-                Text("These are in put.io's Trash and still use space. Delete them permanently?")
-                    .font(.subheadline).foregroundStyle(.white.opacity(0.8))
-                ForEach(items) { item in
-                    HStack {
-                        Image(systemName: item.isFolder ? "folder" : "film").foregroundStyle(.secondary)
-                        Text(item.name).font(.subheadline).lineLimit(2)
-                        Spacer()
-                        Text(RoomFormat.bytes(item.size ?? 0)).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Button(role: .destructive) { Task { await session.purgeTrash() } } label: {
-                    Text("Delete Permanently").foregroundStyle(Theme.poor).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.primaryPill).tint(Theme.poor)
-                .accessibilityIdentifier("makeRoom.purge")
-                Button { session.keepInTrash() } label: { Text("Keep in Trash").frame(maxWidth: .infinity) }
-                    .buttonStyle(.glassPill)
-            }
-            .padding(20)
-        }
     }
 }
 
@@ -180,9 +162,11 @@ private struct RoomCandidateRow: View {
     }
 }
 
-/// For a download put.io stopped for lack of space: offers to make room, then retries it.
-struct MakeRoomRetryButton: View {
-    let transfer: TrackedTransfer
+/// Tries failed downloads again: one, or (`transfer` nil) every one that can be. Those that failed for lack of space
+/// ask about making room first, once for all of them.
+struct RetryDownloadButton<Content: View>: View {
+    let transfer: TrackedTransfer?
+    @ViewBuilder let label: () -> Content
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @State private var working = false
@@ -192,17 +176,29 @@ struct MakeRoomRetryButton: View {
             Task {
                 working = true
                 defer { working = false }
-                switch await app.transfers.room.prepareRetry(transfer) {
-                case let .offer(offer): app.transfers.room.offer = offer
-                case .retried: router.toast = "Trying \(transfer.pending.title) again"
-                case let .failed(message): router.toast = message
-                }
+                await router.retryDownloads(transfer.map { [$0.id] }, app: app)
             }
-        } label: {
-            Label("Make Room & Retry", systemImage: "externaldrive.badge.minus")
-        }
-        .buttonStyle(.primaryPill)
+        } label: { label() }
         .disabled(working)
+        .accessibilityIdentifier(transfer == nil ? "downloads.retryAll" : "download.retry.\(transfer?.pending.title ?? "")")
+    }
+}
+
+extension RetryDownloadButton where Content == Label<Text, Image> {
+    init(transfer: TrackedTransfer) {
+        self.init(transfer: transfer) { Label("Retry", systemImage: "arrow.clockwise") }
+    }
+    static var all: Self { Self(transfer: nil) { Label("Retry All", systemImage: "arrow.clockwise") } }
+}
+
+extension Router {
+    /// Retries failed downloads (nil: all of them) and says how it went; the make-room question speaks for itself.
+    func retryDownloads(_ ids: [Int64]?, app: AppModel) async {
+        // Downloads are the account's: never from a Kids profile.
+        guard !app.isKidsActive else { return }
+        if case let .message(message) = await app.transfers.retryFailed(ids) { withAnimation { toast = message } }
+        // The banner said it failed; it's on its way again (or the question is up).
+        if let failed = banner, case .failed = failed, ids?.contains(failed.transfer.id) ?? true { withAnimation { banner = nil } }
     }
 }
 

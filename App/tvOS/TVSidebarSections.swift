@@ -160,6 +160,7 @@ struct TVTransfersView: View {
             VStack(alignment: .leading, spacing: 34) {
                 TVPageHeader(title: "Downloading to put.io",
                              subtitle: transfers.isEmpty ? "Nothing on its way. Get & Watch on any title sends it here." : "Hold Select to cancel")
+                if app.transfers.retryable.count > 1 { TVRetryDownloadButton(transfer: nil).tvPill() }
                 // Something to select on an empty page (otherwise the remote has nowhere to go).
                 if transfers.isEmpty {
                     Button { router.select(.home) } label: { Label("Find Something to Watch", systemImage: "house") }.tvPill()
@@ -180,13 +181,16 @@ struct TVTransfersView: View {
         let failed = if case .failed = transfer.phase { true } else { false }
         let pending = transfer.pending
         let episode = pending.season.map { "S\($0)" + (pending.episode.map { " E\($0)" } ?? "") + " · " } ?? ""
-        let status = ready ? "Ready to watch" : failed ? "Didn't download"
+        let status = ready ? "Ready to watch" : failed ? "Didn't download · " + (transfer.canRetry ? "select to retry" : "needs another version")
             : transfer.isStalled ? "Stalled: no peers" : ["\(transfer.percent)%", Format.speed(transfer.transfer?.downSpeed)].compactMap { $0 }.joined(separator: " · ")
         return TVWideCard(title: pending.title, subtitle: episode + status, imagePath: pending.backdropPath ?? pending.posterPath,
                           progress: ready || failed ? nil : Double(transfer.percent) / 100,
                           goTo: CatalogItem(tmdbID: pending.tmdbID, mediaType: pending.kind, title: pending.title,
                                             posterPath: pending.posterPath, backdropPath: pending.backdropPath),
                           extra: AnyView(Group {
+                              if transfer.canRetry {
+                                  Button("Retry") { Task { await router.retryDownloads([transfer.id], app: app) } }
+                              }
                               if ready || failed {
                                   Button("Remove from List") { app.transfers.dismiss(transfer.id) }
                               } else {
@@ -195,6 +199,8 @@ struct TVTransfersView: View {
                           })) {
             if ready {
                 router.playTransfer(transfer)
+            } else if transfer.canRetry {
+                Task { await router.retryDownloads([transfer.id], app: app) }
             } else {
                 router.open(CatalogItem(tmdbID: pending.tmdbID, mediaType: pending.kind, title: pending.title,
                                         posterPath: pending.posterPath, backdropPath: pending.backdropPath))

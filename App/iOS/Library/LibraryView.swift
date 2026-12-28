@@ -100,7 +100,11 @@ struct LibraryView: View {
                     }
                 }
                 if app.isSignedIn, !kids, !app.transfers.tracked.isEmpty {
-                    Text("Transfers").font(.title3.weight(.semibold))
+                    HStack {
+                        Text("Transfers").font(.title3.weight(.semibold))
+                        Spacer()
+                        if app.transfers.retryable.count > 1 { RetryDownloadButton.all.buttonStyle(.glassPill) }
+                    }
                     Shelf {
                         HStack(spacing: 12) { ForEach(app.transfers.tracked) { TransferCard(transfer: $0) } }
                     }
@@ -272,12 +276,22 @@ private struct TransferCard: View {
                 Text(transfer.pending.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 if transfer.playableFile != nil {
                     Button { router.play(transfer) } label: { Label("Play", systemImage: "play.fill") }.buttonStyle(.primaryPill)
+                } else if case let .failed(message) = transfer.phase {
+                    Text(message).font(.caption).foregroundStyle(Theme.poor).lineLimit(2)
                 } else {
                     DownloadStatus(transfer: transfer)
                 }
             }
             Spacer(minLength: 0)
+            if transfer.canRetry {
+                RetryDownloadButton(transfer: transfer) { Image(systemName: "arrow.clockwise").frame(width: 36, height: 36).contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Retry \(transfer.pending.title)")
+            }
             Menu {
+                if transfer.canRetry {
+                    Button { Task { await router.retryDownloads([transfer.id], app: app) } } label: { Label("Retry", systemImage: "arrow.clockwise") }
+                }
                 if transfer.notified {
                     Button("Dismiss") { app.transfers.dismiss(transfer.id) }
                 } else {

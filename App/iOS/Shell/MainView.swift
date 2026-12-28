@@ -522,6 +522,8 @@ struct MainView: View {
                 if !active, !app.isKidsActive { Notifier.ready(transfer) }
             case let .failed(transfer):
                 withAnimation(.snappy) { router.banner = .failed(transfer) }
+            case let .madeRoom(made):
+                withAnimation { router.toast = made.message }
             case .replaced:
                 withAnimation { router.toast = "Replaced the old version. It's in put.io's Trash." }
             }

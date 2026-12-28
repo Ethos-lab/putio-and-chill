@@ -74,6 +74,18 @@ public enum Resolution: Int, Sendable, Comparable, CaseIterable {
         }
     }
 
+    /// "4K", "8K", else the label ("1080p").
+    public var shortLabel: String {
+        switch self {
+        case .uhd2160: "4K"
+        case .uhd4320: "8K"
+        default: label
+        }
+    }
+
+    /// This one and everything above it.
+    public var andHigher: Set<Resolution> { Set(Resolution.allCases.filter { $0 >= self }) }
+
     public static func < (a: Resolution, b: Resolution) -> Bool { a.rawValue < b.rawValue }
 }
 

@@ -3,8 +3,8 @@ import AMDBKit
 import SwiftUI
 
 /// "Not enough space on put.io" on the TV: what could be deleted to make room, the suggestion ticked; select a row to
-/// tick or untick it. Nothing is deleted until Delete & Get; a second question follows when put.io still counts the
-/// deleted items in its Trash.
+/// tick or untick it. Nothing is deleted until Delete & Get, and that is the only question (what went leaves put.io's
+/// Trash too when it still counts there). "Don't ask again" makes room by itself from then on.
 struct TVMakeRoomView: View {
     let offer: RoomOffer
     /// Called when it closes, with what to tell the user once the download was sent.
@@ -12,6 +12,7 @@ struct TVMakeRoomView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var session: RoomSession?
+    @State private var dontAskAgain = false
 
     var body: some View {
         ScrollView(.vertical) {
@@ -44,17 +45,6 @@ struct TVMakeRoomView: View {
         case .choosing: choosing(session)
         case let .working(text):
             HStack(spacing: 20) { ProgressView(); Text(text).font(.system(size: 26)) }.padding(.top, 30)
-        case let .trash(items):
-            Text("These are in put.io's Trash and still use space. Delete them permanently?")
-                .font(.system(size: 28, weight: .semibold))
-            ForEach(items) { item in
-                Text("\(item.name) · \(RoomFormat.bytes(item.size ?? 0))").font(.system(size: 24)).foregroundStyle(TVMetrics.secondaryText)
-            }
-            HStack(spacing: 30) {
-                Button(role: .destructive) { Task { await session.purgeTrash() } } label: { Text("Delete Permanently") }.tvPill()
-                Button { session.keepInTrash() } label: { Text("Keep in Trash") }.tvPill()
-            }
-            .padding(.top, 20)
         case let .done(message): ProgressView().task { close(message) }
         case let .failed(message):
             Text(message).font(.system(size: 26, weight: .semibold))
@@ -67,10 +57,13 @@ struct TVMakeRoomView: View {
             Text(explanation).font(.system(size: 26, weight: .semibold))
             Button("OK") { close(nil) }.tvPill().padding(.top, 20)
         } else {
-            Text("Delete these to make room? Watched titles go first, then the oldest.")
+            Text("Delete these to make room? The ones unseen longest go first. " + MakeRoomText.trashNote)
                 .font(.system(size: 24)).foregroundStyle(TVMetrics.secondaryText)
             HStack(spacing: 30) {
-                Button(role: .destructive) { Task { await session.confirm() } } label: {
+                Button(role: .destructive) {
+                    if dontAskAgain { app.makeRoomWithoutAsking() }
+                    Task { await session.confirm() }
+                } label: {
                     Text(deleteLabel)
                 }
                 .tvPill()
@@ -81,6 +74,15 @@ struct TVMakeRoomView: View {
                     .foregroundStyle(session.isEnough ? .green : .red)
             }
             .padding(.vertical, 10)
+            Button { dontAskAgain.toggle() } label: {
+                Label("Don't ask again, delete like this automatically", systemImage: dontAskAgain ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 24, weight: .medium))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .tvRow()
+            .accessibilityAddTraits(dontAskAgain ? .isSelected : [])
+            .accessibilityIdentifier("makeRoom.dontAskAgain")
+            .padding(.bottom, 10)
             ForEach(session.candidates) { candidate in
                 Button { session.toggle(candidate.id) } label: {
                     row(candidate, selected: session.selection.contains(candidate.id))
@@ -129,9 +131,10 @@ extension View {
     }
 }
 
-/// For a download put.io stopped for lack of space: offers to make room, then retries it.
-struct TVMakeRoomRetryButton: View {
-    let transfer: TrackedTransfer
+/// Tries failed downloads again: one, or (`transfer` nil) every one that can be. Those that failed for lack of space
+/// ask about making room first, once for all of them.
+struct TVRetryDownloadButton: View {
+    let transfer: TrackedTransfer?
     @Environment(AppModel.self) private var app
     @Environment(TVRouter.self) private var router
     @State private var working = false
@@ -141,14 +144,19 @@ struct TVMakeRoomRetryButton: View {
             Task {
                 working = true
                 defer { working = false }
-                switch await app.transfers.room.prepareRetry(transfer) {
-                case let .offer(offer): app.transfers.room.offer = offer
-                case .retried: router.notice = "Trying \(transfer.pending.title) again"
-                case let .failed(message): router.notice = message
-                }
+                await router.retryDownloads(transfer.map { [$0.id] }, app: app)
             }
-        } label: { Label("Make Room & Retry", systemImage: "externaldrive.badge.minus") }
-        .tvPill()
+        } label: { Label(transfer == nil ? "Retry All" : "Retry", systemImage: "arrow.clockwise") }
         .disabled(working)
+        .accessibilityIdentifier(transfer == nil ? "downloads.retryAll" : "download.retry")
+    }
+}
+
+extension TVRouter {
+    /// Retries failed downloads (nil: all of them) and says how it went; the make-room question speaks for itself.
+    func retryDownloads(_ ids: [Int64]?, app: AppModel) async {
+        // Downloads are the account's: never from a Kids profile.
+        guard !app.isKidsActive else { return }
+        if case let .message(message) = await app.transfers.retryFailed(ids) { withAnimation { notice = message } }
     }
 }

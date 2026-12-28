@@ -339,7 +339,7 @@ struct SettingsView: View {
 
     private var smartGetSummary: String {
         let quality = switch draft.smartGet.resolution { case 4320?: "8K"; case 2160?: "4K"; case 720?: "720p"; default: "1080p" }
-        return draft.smartGet.maxSizeGB.map { "\(quality) · ≤ \(Int($0)) GB" } ?? quality
+        return draft.smartGet.maxSizeGB.map { "\(quality) · ≤ \(SizeLimit.text($0))" } ?? quality
     }
 
     private var mediaSourcesSummary: String {
@@ -487,32 +487,25 @@ struct SettingsView: View {
                     Text("720p").tag(Int?.some(720))
                 }
                 .disabled(!draft.oneTapGet)
-                Picker("Max size", selection: $draft.smartGet.maxSizeGB) {
-                    Text("5 GB").tag(Double?.some(5))
-                    Text("10 GB").tag(Double?.some(10))
-                    Text("20 GB").tag(Double?.some(20))
-                    Text("40 GB").tag(Double?.some(40))
-                    Text("No limit").tag(Double?.none)
-                }
-                .disabled(!draft.oneTapGet)
+                SizeLimitBar(limit: $draft.smartGet.maxSizeGB)
+                    .disabled(!draft.oneTapGet)
             } footer: {
                 Text("Get & Watch sends the release with the most seeders that matches. Versions is always one tap away.")
             }
             Section {
                 Picker("Versions list shows", selection: $draft.defaultResolution) {
-                    Text("All").tag(Int?.none)
-                    Text("8K").tag(Int?.some(4320))
-                    Text("4K").tag(Int?.some(2160))
-                    Text("1080p").tag(Int?.some(1080))
-                    Text("720p").tag(Int?.some(720))
+                    ForEach(LowestResolution.choices, id: \.value) { Text($0.label).tag($0.value) }
                 }
+            } footer: {
+                Text("What's picked when the list opens. The buttons above it add or take away any resolution.")
             }
             Section {
-                Toggle("Make room on put.io when a download doesn't fit", isOn: $draft.makeRoom)
-                    .accessibilityIdentifier("settings.makeRoom")
+                Picker("When put.io is full", selection: $draft.makeRoomMode) {
+                    ForEach(MakeRoomMode.allCases, id: \.self) { Text(MakeRoomText.name($0)).tag($0) }
+                }
+                .accessibilityIdentifier("settings.makeRoom")
             } footer: {
-                Text("Offers to delete what you haven't watched for the longest, a whole download at a time, and always asks first. "
-                     + "Nothing you're watching or saved to My List is ever offered. Off: just says there isn't enough space.")
+                Text(MakeRoomText.explanation(draft.makeRoomMode))
             }
             Section {
                 Toggle("Keep one version", isOn: $draft.keepOneVersion)

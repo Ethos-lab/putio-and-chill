@@ -54,7 +54,7 @@ final class ProviderCalls: @unchecked Sendable {
         #expect(model.library.generation == generation)
         #expect(!model.library.entries.isEmpty, "the update wasn't thrown away")
         #expect(model.transfers.keepOneVersion == settings.keepOneVersion)
-        #expect(model.transfers.room.isEnabled == settings.makeRoom)
+        #expect(model.transfers.room.mode == settings.makeRoomMode)
         settings.tvFolder = PutioFolderRef(id: 2, path: "Movies/Severance S02")
         model.updateSettings(settings)
         #expect(model.transfers.layout == FolderLayout(settings: settings))

@@ -17,6 +17,18 @@ public struct TransferTarget: Sendable, Hashable {
         self.tmdbID = tmdbID; self.kind = kind; self.title = title; self.posterPath = posterPath
         self.backdropPath = backdropPath; self.season = season; self.episode = episode
     }
+
+    /// The same movie, season or episode (by name when the title isn't known).
+    func isSame(as other: TransferTarget) -> Bool {
+        kind == other.kind && season == other.season && episode == other.episode
+            && (tmdbID > 0 ? tmdbID == other.tmdbID : other.tmdbID <= 0 && title == other.title)
+    }
+
+    /// What a followed download is getting.
+    public init(_ pending: PendingTransfer) {
+        self.init(tmdbID: pending.tmdbID, kind: pending.kind, title: pending.title, posterPath: pending.posterPath,
+                  backdropPath: pending.backdropPath, season: pending.season, episode: pending.episode)
+    }
 }
 
 public struct TrackedTransfer: Identifiable, Sendable, Equatable {
@@ -26,6 +38,13 @@ public struct TrackedTransfer: Identifiable, Sendable, Equatable {
     public var isStalled = false
     public var playableFile: PutioFile?
     public var notified = false
+    /// Getting this very release again would end the same way (a fake, or a season without the episode): only another
+    /// version helps.
+    public var needsAnotherVersion = false
+
+    public var isFailed: Bool { if case .failed = phase { true } else { false } }
+    /// Failed, and trying it again may work.
+    public var canRetry: Bool { isFailed && !needsAnotherVersion }
 
     public var id: Int64 { pending.transferID }
     public var percent: Int { transfer?.percentDone ?? 0 }
@@ -73,6 +92,8 @@ public enum TransferEvent: Sendable, Equatable {
     case failed(TrackedTransfer)
     /// A new version replaced `count` old copies (they're in put.io's Trash).
     case replaced(count: Int)
+    /// A download didn't fit and room was made without asking (Settings → Smart Get).
+    case madeRoom(MadeRoom)
 }
 
 @Observable @MainActor
@@ -111,9 +132,13 @@ public final class TransferMonitor {
             guard let self else { return }
             switch action {
             case let .send(release, target): try await self.send(release, target: target, checkingSpace: false)
-            case let .retry(id): try await self.retry(id)
+            case let .retry(ids):
+                // Some of several failing is reported by what stays on the list; all of them is an error.
+                let failures = await self.retryEach(ids)
+                if failures.count == ids.count, let error = failures.first { throw error }
             }
         }
+        room.onMadeRoom = { [weak self] in self?.onEvent?(.madeRoom($0)) }
     }
 
     public func configure(putio: (any PutioService)?, library: LibraryIndex?) {
@@ -141,25 +166,19 @@ public final class TransferMonitor {
     }
 
     /// Sends a release to put.io. First checks it fits (`checkingSpace`): when it doesn't, throws `NotEnoughSpace`
-    /// with what could be deleted to make room, and nothing is sent.
+    /// with what could be deleted to make room, and nothing is sent (or makes the room itself, when Settings says so).
     @discardableResult
     public func send(_ release: Release, target: TransferTarget, checkingSpace: Bool = true) async throws -> TrackedTransfer {
         guard let putio else { throw AppError.unauthorized(service: "putio") }
-        if checkingSpace { try await room.check(release, target: target) }
+        // Before the space: nothing is deleted for something put.io already has.
         try await checkNotAdded(release, target: target, putio: putio, list: nil)
+        if checkingSpace { try await room.ensureRoom(for: release, target: target) }
         if keepOneVersion { await cancelSuperseded(by: target, putio: putio) }
-        let transfer: PutioTransfer
-        do {
-            let folder = try await layout.destinationID(kind: target.kind, title: target.title, season: target.season,
-                                                        putio: putio, store: store)
-            transfer = try await add(release, to: folder, target: target, putio: putio)
-        } catch let AppError.http(_, status) where status == 404 || status == 410 {
-            // A cached folder may have been deleted in put.io; resolve again once.
-            await FolderResolver.forgetAll(store: store)
-            let folder = try await layout.destinationID(kind: target.kind, title: target.title, season: target.season,
-                                                        putio: putio, store: store)
-            transfer = try await add(release, to: folder, target: target, putio: putio)
+        let transfer = try await inFolder(for: target, putio: putio) { folder in
+            try await self.add(release, to: folder, target: target, putio: putio)
         }
+        // A failed download of the same thing is done with: Retry All must not get it as well.
+        tracked.removeAll { $0.isFailed && TransferTarget($0.pending).isSame(as: target) }
         let pending = PendingTransfer(transferID: transfer.id, tmdbID: target.tmdbID, kind: target.kind, title: target.title,
                                       posterPath: target.posterPath, backdropPath: target.backdropPath,
                                       season: target.season, episode: target.episode, createdAt: now(), link: release.link)
@@ -168,6 +187,20 @@ public final class TransferMonitor {
         await settle(transfer.id)
         startIfNeeded()
         return tracked.first { $0.id == transfer.id } ?? TrackedTransfer(pending: pending, transfer: transfer, phase: TransferPhase(transfer))
+    }
+
+    /// Runs `add` with the folder `target` is saved to.
+    private func inFolder(for target: TransferTarget, putio: any PutioService,
+                          _ add: (Int64) async throws -> PutioTransfer) async throws -> PutioTransfer {
+        do {
+            return try await add(try await layout.destinationID(kind: target.kind, title: target.title, season: target.season,
+                                                                putio: putio, store: store))
+        } catch let AppError.http(_, status) where status == 404 || status == 410 {
+            // A cached folder may have been deleted in put.io; resolve again once.
+            await FolderResolver.forgetAll(store: store)
+            return try await add(try await layout.destinationID(kind: target.kind, title: target.title, season: target.season,
+                                                                putio: putio, store: store))
+        }
     }
 
     /// Cancels the downloads still running that a Get for `target` replaces, with anything they saved so far.
@@ -271,11 +304,83 @@ public final class TransferMonitor {
         }
     }
 
-    /// Retries a failed transfer on put.io (after making room) and follows it again.
+    /// The failed downloads that may work when tried again (Retry All).
+    public var retryable: [TrackedTransfer] { tracked.filter(\.canRetry) }
+
+    /// What became of a Retry, or of Retry All.
+    public enum RetryOutcome: Sendable, Equatable {
+        /// What to tell the user ("Trying Heat again").
+        case message(String)
+        /// Not enough space: the make-room question is up (`room.offer`); it says the rest.
+        case asking
+    }
+
+    /// Tries failed downloads again: `ids`, or every one that can be. Those put.io had no space for are checked
+    /// together, so there's one question at most (none when Settings makes room without asking).
+    @discardableResult
+    public func retryFailed(_ ids: [Int64]? = nil) async -> RetryOutcome {
+        let items = retryable.filter { ids?.contains($0.id) ?? true }
+        guard !items.isEmpty else { return .message("Nothing to try again.") }
+        let short = items.filter(OutOfSpace.matches)
+        let others = items.filter { !OutOfSpace.matches($0) }
+        let failed = await retryEach(others.map(\.id)).count
+        var retried = others.count - failed
+        var problem: String?
+        if !short.isEmpty {
+            switch await room.prepareRetry(short) {
+            case let .offer(offer):
+                room.offer = offer
+                return .asking
+            case .retried: retried += short.count
+            case let .failed(message): problem = message
+            }
+        }
+        if let problem { return .message(problem) }
+        if items.count == 1 {
+            let title = RoomOffer.title(for: TransferTarget(items[0].pending))
+            return .message(retried == 1 ? "Trying \(title) again" : "Couldn't reach put.io to try \(title) again.")
+        }
+        if retried == 0 { return .message("Couldn't reach put.io to try them again.") }
+        return .message("Trying \(retried) download\(retried == 1 ? "" : "s") again" + (failed > 0 ? ". \(failed) couldn't be." : ""))
+    }
+
+    /// Retries each, carrying on past the ones that can't be. Returns why those couldn't.
+    private func retryEach(_ ids: [Int64]) async -> [any Error] {
+        var errors: [any Error] = []
+        for id in ids {
+            do { try await retry(id) } catch { errors.append(error) }
+        }
+        return errors
+    }
+
+    /// The transfer to follow for a failed download tried again: the same one when put.io has it running or finished
+    /// after all (it had only stopped answering, or the file hadn't shown up), retried when put.io says it failed, or
+    /// sent again when put.io no longer has it.
+    private func revive(_ item: TrackedTransfer, putio: any PutioService) async throws -> PutioTransfer {
+        do {
+            let current = try await putio.transfer(id: item.id)
+            guard case .failed = TransferPhase(current) else { return current }
+            return try await putio.retryTransfer(id: item.id)
+        } catch AppError.http(_, status: 404) {
+            guard let link = item.pending.link else { throw AppError.http(service: "putio", status: 404) }
+            return try await inFolder(for: TransferTarget(item.pending), putio: putio) { folder in
+                try await putio.addTransfer(url: link, saveParentID: folder)
+            }
+        }
+    }
+
+    /// Tries a failed transfer again and follows it.
     public func retry(_ id: Int64) async throws {
         guard let putio else { throw AppError.unauthorized(service: "putio") }
-        let transfer = try await putio.retryTransfer(id: id)
-        guard let old = tracked.first(where: { $0.id == id })?.pending else { return }
+        guard let item = tracked.first(where: { $0.id == id }) else {
+            _ = try await putio.retryTransfer(id: id)
+            return
+        }
+        // Tapped twice, or already on its way.
+        guard item.isFailed else { return }
+        let transfer = try await revive(item, putio: putio)
+        guard tracked.contains(where: { $0.id == id && $0.isFailed }) else { return }
+        let old = item.pending
         let pending = PendingTransfer(transferID: transfer.id, tmdbID: old.tmdbID, kind: old.kind, title: old.title,
                                       posterPath: old.posterPath, backdropPath: old.backdropPath, season: old.season,
                                       episode: old.episode, createdAt: now(), link: old.link)
@@ -290,6 +395,7 @@ public final class TransferMonitor {
             state.pending.removeAll { $0.transferID == id || $0.transferID == pending.transferID }
             state.pending.append(pending)
         }
+        await settle(pending.transferID)
         startIfNeeded()
     }
 
@@ -374,10 +480,11 @@ public final class TransferMonitor {
     }
 
     /// Shows the transfer as failed with `message`, stops following it, and tells the app once.
-    private func report(failed id: Int64, _ message: String) async {
+    private func report(failed id: Int64, _ message: String, needsAnotherVersion: Bool = false) async {
         guard let index = tracked.firstIndex(where: { $0.id == id }) else { return }
         tracked[index].phase = .failed(message: message)
         tracked[index].notified = true
+        tracked[index].needsAnotherVersion = needsAnotherVersion
         let failed = tracked[index]
         await store.update { $0.pending.removeAll { $0.transferID == id } }
         onEvent?(.failed(failed))
@@ -402,6 +509,7 @@ public final class TransferMonitor {
         guard let index = tracked.firstIndex(where: { $0.id == id }) else { return }
         tracked[index].phase = .failed(message: DownloadCheck.fakeMessage)
         tracked[index].notified = true
+        tracked[index].needsAnotherVersion = true
         onEvent?(.failed(tracked[index]))
     }
 
@@ -453,7 +561,7 @@ public final class TransferMonitor {
                         completedSince[id] = nil
                         await library?.record(episodes)
                         await report(failed: id, "Season \(pending.season ?? 0) finished, but episode \(wanted) wasn't in it. "
-                            + "The other episodes are in your library.")
+                            + "The other episodes are in your library.", needsAnotherVersion: true)
                         return
                     }
                 } else {

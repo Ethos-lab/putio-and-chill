@@ -88,6 +88,13 @@ struct VersionsSheet: View {
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity).padding(.vertical, 16)
+                        } else if model.hiddenByResolution > 0 {
+                            VStack(spacing: 8) {
+                                Text("Nothing in these resolutions").font(.headline)
+                                Text("\(model.hiddenByResolution) in others.").font(.footnote).foregroundStyle(.secondary)
+                                Button("Show All") { model.showAll() }.buttonStyle(.glassPill)
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 30)
                         } else if model.rows.isEmpty, model.seasonRows.isEmpty {
                             VStack(spacing: 8) {
                                 Text(model.hasSources ? "No versions found" : "No search sources").font(.headline)
@@ -130,7 +137,7 @@ struct VersionsSheet: View {
             let hashes = await app.completedHashes()
             let versions = VersionsModel(query: request.query, searcher: app.releaseSearcher, playNow: request.playNow,
                                          completedHashes: hashes,
-                                         defaultResolution: app.settings.defaultResolution.flatMap(Resolution.init(rawValue:)),
+                                         minimumResolution: app.settings.defaultResolution.flatMap(Resolution.init(rawValue:)),
                                          hasSources: app.hasSearchSources)
             model = versions
             versions.start()
@@ -160,17 +167,16 @@ struct VersionsSheet: View {
     }
 }
 
+/// The resolutions listed: any number of them, or All.
 private struct FilterBar: View {
-    @Bindable var model: VersionsModel
+    let model: VersionsModel
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip("All", selected: model.resolution == nil) { model.resolution = nil }
+                chip("All", selected: model.resolutions.isEmpty) { model.showAll() }
                 ForEach(model.availableResolutions, id: \.self) { resolution in
-                    chip(resolution == .uhd4320 ? "8K" : resolution == .uhd2160 ? "4K" : resolution.label, selected: model.resolution == resolution) {
-                        model.resolution = resolution
-                    }
+                    chip(resolution.shortLabel, selected: model.resolutions.contains(resolution)) { model.toggle(resolution) }
                 }
             }
         }
@@ -184,6 +190,7 @@ private struct FilterBar: View {
                 .background(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.1)), in: Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

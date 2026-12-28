@@ -3,15 +3,13 @@ import Foundation
 import Observation
 
 /// One make-room confirmation: the user ticks what may go, then `confirm` deletes exactly that. put.io keeps deleted
-/// files in its Trash for a while; when the free space didn't grow enough, `phase` asks before removing exactly those
-/// items from the Trash (`purgeTrash`). The whole Trash is never emptied.
+/// files in its Trash for a while; when the free space didn't grow enough, exactly those items are removed from the
+/// Trash too (the one question says so). Nothing else in the Trash is touched.
 @Observable @MainActor
 public final class RoomSession: Identifiable {
     public enum Phase: Sendable, Equatable {
         case choosing
         case working(String)
-        /// Deleted, but put.io still counts them: these Trash items may be removed for good.
-        case trash([PutioTrashFile])
         /// Room made and the download sent: "Freed 9.8 GB · Getting Dune: Part Two".
         case done(String)
         case failed(String)
@@ -29,6 +27,8 @@ public final class RoomSession: Identifiable {
     @ObservationIgnored private let perform: @MainActor (RoomAction) async throws -> Void
     /// Ids per put.io delete call.
     static let batchSize = 20
+    /// How long put.io gets to count the space as free before it's asked once more.
+    @ObservationIgnored var settleDelay: Duration = .seconds(2)
 
     init(offer: RoomOffer, putio: (any PutioService)?, library: LibraryIndex?, store: LocalStore,
          perform: @escaping @MainActor (RoomAction) async throws -> Void) {
@@ -38,6 +38,7 @@ public final class RoomSession: Identifiable {
         self.store = store
         self.perform = perform
         selection = offer.plan?.suggested ?? []
+        if let failure = offer.failure { phase = .failed(failure) }
     }
 
     public nonisolated var id: UUID { offer.id }
@@ -79,52 +80,44 @@ public final class RoomSession: Identifiable {
             }
         }
         await forgetDeleted()
-        await proceed(trashPurged: false)
+        await proceed()
     }
 
-    /// Removes the deleted items from put.io's Trash for good (only those), then gets the download.
-    public func purgeTrash() async {
-        guard case let .trash(items) = phase, let putio else { return }
-        let deletedIDs = Set(deleted.map(\.id))
-        let ids = items.map(\.id).filter(deletedIDs.contains)
-        phase = .working("Deleting from Trash…")
-        for start in stride(from: 0, to: ids.count, by: Self.batchSize) {
-            do {
-                try await putio.deleteFromTrash(ids: Array(ids[start..<min(start + Self.batchSize, ids.count)]))
-            } catch {
-                phase = .failed("Couldn't delete them from put.io's Trash. \(offer.title) wasn't sent.")
-                return
-            }
-        }
-        await proceed(trashPurged: true)
-    }
-
-    /// Leaves them in put.io's Trash (put.io empties it after a while); the download isn't sent.
-    public func keepInTrash() {
-        guard case .trash = phase else { return }
-        phase = .failed("They're in put.io's Trash, and put.io still counts them, so \(offer.title) wasn't sent. "
-                        + "You can restore them from Library → Files → Trash.")
-    }
-
-    private func proceed(trashPurged: Bool) async {
-        guard let putio else { return }
+    /// Gets the download once put.io has the room; when it still counts what went, that is removed from its Trash.
+    private func proceed() async {
         phase = .working("Checking free space…")
-        let avail = try? await putio.accountInfo().disk?.avail
-        // put.io not answering: let the download try (put.io decides).
-        if avail.map({ $0 >= offer.required }) ?? true {
-            await run()
-            return
-        }
-        if !trashPurged {
-            let deletedIDs = Set(deleted.map(\.id))
-            let inTrash = ((try? await putio.trash())?.files ?? []).filter { deletedIDs.contains($0.id) }
-            if !inTrash.isEmpty {
-                phase = .trash(inTrash)
-                return
+        if await hasRoom() { return await run() }
+        guard let putio else { return }
+        let deletedIDs = Set(deleted.map(\.id))
+        let ids = ((try? await putio.trash())?.files ?? []).map(\.id).filter(deletedIDs.contains)
+        if !ids.isEmpty {
+            phase = .working("Deleting from Trash…")
+            for start in stride(from: 0, to: ids.count, by: Self.batchSize) {
+                do {
+                    try await putio.deleteFromTrash(ids: Array(ids[start..<min(start + Self.batchSize, ids.count)]))
+                } catch {
+                    phase = .failed("Couldn't delete them from put.io's Trash, where they still use space. \(offer.title) wasn't sent.")
+                    return
+                }
             }
+            if await hasRoom() { return await run() }
         }
         phase = .failed("Deleted \(RoomFormat.bytes(freedSoFar)), but put.io still shows only "
-                        + "\(RoomFormat.bytes(avail ?? 0)) free, so \(offer.title) wasn't sent. Try again in a few minutes.")
+                        + "\(RoomFormat.bytes(lastAvail ?? 0)) free, so \(offer.title) wasn't sent. Try again in a few minutes.")
+    }
+
+    @ObservationIgnored private var lastAvail: Int64?
+
+    /// put.io's free space covers the download (asked twice: it can take a moment to count what was deleted).
+    /// put.io not answering: let the download try (put.io decides).
+    private func hasRoom() async -> Bool {
+        for attempt in 0..<2 {
+            if attempt > 0 { try? await Task.sleep(for: settleDelay) }
+            guard let avail = try? await putio?.accountInfo().disk?.avail else { return true }
+            lastAvail = avail
+            if avail >= offer.required { return true }
+        }
+        return false
     }
 
     private var freedSoFar: Int64 { deleted.reduce(0) { $0 + $1.size } }

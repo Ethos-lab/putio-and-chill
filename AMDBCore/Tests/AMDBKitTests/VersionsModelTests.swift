@@ -19,7 +19,7 @@ import Testing
     }
 
     @Test func streamsUntilComplete() async throws {
-        let model = VersionsModel(query: .text("x"), searcher: Self.searcher(), playNow: [], completedHashes: [], defaultResolution: nil)
+        let model = VersionsModel(query: .text("x"), searcher: Self.searcher(), playNow: [], completedHashes: [], minimumResolution: nil)
         model.start()
         #expect(model.isLoading)
         try await waitUntil { !model.isLoading }
@@ -35,7 +35,7 @@ import Testing
                          ProviderFailure(providerID: "apibay", error: .timeout(service: "apibay"))]
         let query = MediaQuery.episode(imdbID: nil, title: "Monster: The Ed Gein Story", season: 1, episode: 1)
         let model = VersionsModel(query: query, searcher: FakeSearcher(snapshots: [done]), playNow: [], completedHashes: [],
-                                  defaultResolution: nil)
+                                  minimumResolution: nil)
         model.start()
         try await waitUntil { !model.isLoading }
         #expect(model.rows.isEmpty)
@@ -43,24 +43,44 @@ import Testing
         #expect(model.emptyHint.contains("Monster The Ed Gein Story S01E01"))
         #expect(model.failureSummary == "knaben and apibay didn't answer.")
         let withID = VersionsModel(query: .episode(imdbID: "tt1", title: "X", season: 1, episode: 1), searcher: FakeSearcher(snapshots: []),
-                                   playNow: [], completedHashes: [], defaultResolution: nil)
+                                   playNow: [], completedHashes: [], minimumResolution: nil)
         #expect(!withID.emptyHint.contains("IMDb"))
         #expect(withID.failureSummary == nil)
     }
 
     @Test func filterAndSort() async throws {
-        let model = VersionsModel(query: .text("x"), searcher: Self.searcher(), playNow: [], completedHashes: [], defaultResolution: .fhd1080)
+        let model = VersionsModel(query: .text("x"), searcher: Self.searcher(), playNow: [], completedHashes: [], minimumResolution: .fhd1080)
         model.start()
         try await waitUntil { !model.isLoading }
+        // 1080p and higher.
+        #expect(model.rows.map(\.name) == ["X.2024.1080p.WEB", "X.2024.2160p.WEB"])
+        model.toggle(.uhd2160)
         #expect(model.rows.map(\.name) == ["X.2024.1080p.WEB"])
-        model.resolution = nil
+        model.toggle(.hd720)
+        #expect(model.rows.map(\.name) == ["X.2024.720p.WEB", "X.2024.1080p.WEB"])
+        model.showAll()
         model.sort = .quality
-        #expect(model.rows.first?.name == "X.2024.2160p.WEB")
+        #expect(model.rows.map(\.name).first == "X.2024.2160p.WEB" && model.rows.count == 3)
+        // From All, one tap is just that one; taking it away again is All.
+        model.toggle(.fhd1080)
+        #expect(model.rows.map(\.name) == ["X.2024.1080p.WEB"])
+        model.toggle(.fhd1080)
+        #expect(model.rows.count == 3 && model.resolutions.isEmpty)
+    }
+
+    /// Nothing in the picked resolutions isn't "nothing found".
+    @Test func saysHowManyTheFilterHides() async throws {
+        let model = VersionsModel(query: .text("x"), searcher: Self.searcher(), playNow: [], completedHashes: [], minimumResolution: .uhd4320)
+        model.start()
+        try await waitUntil { !model.isLoading }
+        #expect(model.rows.isEmpty && model.hiddenByResolution == 3)
+        model.showAll()
+        #expect(model.hiddenByResolution == 0)
     }
 
     @Test func flagsReleasesAlreadyInPutio() {
         let model = VersionsModel(query: .text("x"), searcher: Self.searcher(), playNow: [],
-                                  completedHashes: [String(repeating: "c", count: 40)], defaultResolution: nil)
+                                  completedHashes: [String(repeating: "c", count: 40)], minimumResolution: nil)
         #expect(model.isInPutio(Self.releases[2]))
         #expect(!model.isInPutio(Self.releases[0]))
     }
@@ -72,7 +92,7 @@ import Testing
         var packs = ReleaseSnapshot()
         packs.releases = [makeRelease("p", seeders: 80, name: "Old.Show.S02.1080p.WEB")]
         let searcher = FakeQuerySearcher([episode: ReleaseSnapshot(), season: packs])
-        let model = VersionsModel(query: episode, searcher: searcher, playNow: [], completedHashes: [], defaultResolution: nil)
+        let model = VersionsModel(query: episode, searcher: searcher, playNow: [], completedHashes: [], minimumResolution: nil)
         model.start()
         try await waitUntil { !model.isLoading }
         #expect(model.rows.isEmpty)
@@ -80,7 +100,7 @@ import Testing
         #expect(Set(searcher.asked) == [episode, season])
 
         let movie = VersionsModel(query: .movie(imdbID: "tt1", title: "X", year: 2024), searcher: Self.searcher(), playNow: [],
-                                  completedHashes: [], defaultResolution: nil)
+                                  completedHashes: [], minimumResolution: nil)
         #expect(movie.seasonQuery == nil)
     }
 }

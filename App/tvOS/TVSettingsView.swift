@@ -230,7 +230,7 @@ struct TVSettingsView: View {
 
     private var smartGetSummary: String {
         let quality = switch draft.smartGet.resolution { case 4320?: "8K"; case 2160?: "4K"; case 720?: "720p"; default: "1080p" }
-        return draft.smartGet.maxSizeGB.map { "\(quality) · ≤ \(Int($0)) GB" } ?? quality
+        return draft.smartGet.maxSizeGB.map { "\(quality) · ≤ \(SizeLimit.text($0))" } ?? quality
     }
 
     private var mediaSourcesSummary: String {
@@ -305,18 +305,20 @@ struct TVSettingsView: View {
                 TVChoice(title: "Quality", selection: $draft.smartGet.resolution,
                          options: [("8K", Int?.some(4320)), ("4K", 2160), ("1080p", 1080), ("720p", 720)])
                     .disabled(!draft.oneTapGet)
-                TVChoice(title: "Max size", selection: $draft.smartGet.maxSizeGB,
-                         options: [("5 GB", Double?.some(5)), ("10 GB", 10), ("20 GB", 20), ("40 GB", 40), ("No limit", nil)])
-                    .disabled(!draft.oneTapGet)
-                TVChoice(title: "Versions list shows", selection: $draft.defaultResolution,
-                         options: [("All", Int?.none), ("8K", 4320), ("4K", 2160), ("1080p", 1080), ("720p", 720)])
+                NavigationLink { TVSizeLimitPage(limit: $draft.smartGet.maxSizeGB) } label: {
+                    LabeledContent("Max size", value: SizeLimit.text(draft.smartGet.maxSizeGB))
+                }
+                .disabled(!draft.oneTapGet)
+                .accessibilityIdentifier("settings.maxSize")
+                TVChoice(title: "Versions list shows", selection: $draft.defaultResolution, options: LowestResolution.choices)
             } footer: {
                 Text("Get & Watch sends the release with the most seeders that matches. Versions is always one click away.")
             }
             Section {
-                Toggle("Make room on put.io when a download doesn't fit", isOn: $draft.makeRoom)
+                TVChoice(title: "When put.io is full", selection: $draft.makeRoomMode,
+                         options: MakeRoomMode.allCases.map { (MakeRoomText.name($0), $0) })
             } footer: {
-                Text("Offers to delete what you haven't watched for the longest, a whole download at a time, and always asks first.")
+                Text(MakeRoomText.explanation(draft.makeRoomMode))
             }
             Section {
                 Toggle("Keep one version", isOn: $draft.keepOneVersion)
@@ -613,6 +615,65 @@ struct TVChoice<Value: Hashable>: View {
         } label: {
             LabeledContent(title, value: options.first { $0.value == selection }?.label ?? "")
         }
+    }
+}
+
+/// Max size as a bar. The remote has no way to drag it (and left would open the sidebar), so − and + move it a GB at a
+/// time, faster while held, and the marks jump.
+private struct TVSizeLimitPage: View {
+    @Binding var limit: Double?
+
+    var body: some View {
+        VStack(spacing: 50) {
+            Text(SizeLimit.text(limit)).font(.system(size: 76, weight: .light)).monospacedDigit()
+                .contentTransition(.numericText())
+                .accessibilityIdentifier("size-limit-value")
+            HStack(spacing: 40) {
+                step("minus", "Smaller") { limit = SizeLimit.less(than: limit) }
+                bar
+                step("plus", "Bigger") { limit = SizeLimit.more(than: limit) }
+            }
+            .focusSection()
+            HStack(spacing: 18) {
+                ForEach(SizeLimit.marks, id: \.self) { mark in
+                    Button(SizeLimit.text(mark)) { limit = mark }.tvChip(selected: limit == mark)
+                }
+                Button(SizeLimit.text(nil)) { limit = nil }.tvChip(selected: limit == nil)
+            }
+            // As wide as the bar above, so Down from + finds it.
+            .frame(maxWidth: .infinity)
+            .focusSection()
+        }
+        .animation(.snappy(duration: 0.2), value: limit)
+        .frame(maxWidth: 1300)
+        .frame(maxWidth: .infinity)
+        .navigationTitle("Max size")
+        .modifier(TVBackGoesUp())
+    }
+
+    private func step(_ symbol: String, _ name: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol) }
+            .tvCircle()
+            .buttonRepeatBehavior(.enabled)
+            .accessibilityLabel(name)
+    }
+
+    private var bar: some View {
+        GeometryReader { space in
+            let width = space.size.width * SizeLimit.position(of: limit)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.18)).frame(height: 12)
+                Capsule().fill(.white).frame(width: max(width, 12), height: 12)
+                ForEach(SizeLimit.marks, id: \.self) { mark in
+                    Circle().fill(.black.opacity(0.35)).frame(width: 6, height: 6)
+                        .position(x: space.size.width * SizeLimit.position(of: mark), y: space.size.height / 2)
+                }
+                Circle().fill(.white).frame(width: 34, height: 34).shadow(radius: 6)
+                    .position(x: width, y: space.size.height / 2)
+            }
+        }
+        .frame(height: 40)
+        .accessibilityHidden(true)
     }
 }
 

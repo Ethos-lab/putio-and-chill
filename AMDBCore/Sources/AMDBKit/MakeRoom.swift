@@ -151,6 +151,8 @@ public enum RoomPlanner {
         public var myList: Set<String>
         /// What's being got: the same movie, or the same show's season, is kept.
         public var target: TransferTarget?
+        /// More being got with it (Retry All): kept too.
+        public var otherTargets: [TransferTarget] = []
         /// Folders downloads are saving into: they, and the folders holding them, are kept.
         public var busyFolders: Set<Int64>
         public var topLevelFolders: [String]
@@ -321,9 +323,11 @@ public enum RoomPlanner {
     }
 
     static func isTarget(_ entry: LibraryEntry, _ rules: Rules) -> Bool {
-        guard let target = rules.target, let match = entry.match, target.tmdbID > 0,
-              match.tmdbID == target.tmdbID, match.mediaType == target.kind else { return false }
-        guard target.kind == .tv, let season = target.season, let entrySeason = match.season else { return true }
-        return season == entrySeason
+        guard let match = entry.match else { return false }
+        return ([rules.target].compactMap { $0 } + rules.otherTargets).contains { target in
+            guard target.tmdbID > 0, match.tmdbID == target.tmdbID, match.mediaType == target.kind else { return false }
+            guard target.kind == .tv, let season = target.season, let entrySeason = match.season else { return true }
+            return season == entrySeason
+        }
     }
 }

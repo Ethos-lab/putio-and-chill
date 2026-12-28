@@ -141,6 +141,12 @@ struct TVLibraryView: View {
                                              title: transfer.pending.title, posterPath: transfer.pending.posterPath,
                                              backdropPath: transfer.pending.backdropPath),
                            extra: AnyView(Group {
+                               if transfer.canRetry {
+                                   Button("Retry") { Task { await router.retryDownloads([transfer.id], app: app) } }
+                               }
+                               if app.transfers.retryable.count > 1 {
+                                   Button("Retry All") { Task { await router.retryDownloads(nil, app: app) } }
+                               }
                                if ready || failed {
                                    Button("Dismiss") { app.transfers.dismiss(transfer.id) }
                                } else {
@@ -149,6 +155,8 @@ struct TVLibraryView: View {
                            })) {
                     if ready {
                         router.playTransfer(transfer)
+                    } else if transfer.canRetry {
+                        Task { await router.retryDownloads([transfer.id], app: app) }
                     } else {
                         router.open(CatalogItem(tmdbID: transfer.pending.tmdbID, mediaType: transfer.pending.kind,
                                                 title: transfer.pending.title, posterPath: transfer.pending.posterPath,
@@ -162,7 +170,7 @@ struct TVLibraryView: View {
     private func subtitle(_ transfer: TrackedTransfer, ready: Bool, failed: Bool) -> String {
         let episode = transfer.pending.season.map { "S\($0)" + (transfer.pending.episode.map { " E\($0)" } ?? "") + " · " } ?? ""
         if ready { return episode + "Ready to watch" }
-        if failed { return episode + "Failed. Hold for options" }
+        if failed { return episode + "Didn't download · " + (transfer.canRetry ? "select to retry" : "needs another version") }
         if transfer.isStalled { return episode + "Stalled: no peers" }
         return episode + ["\(transfer.percent)%", Format.speed(transfer.transfer?.downSpeed)].compactMap { $0 }.joined(separator: " · ")
     }

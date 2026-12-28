@@ -303,12 +303,16 @@ struct TVTitleActions: View {
         case let .failed(transfer):
             // A Kids profile never gets anything (so never another version or more room for one).
             if !app.isKidsActive {
-                if OutOfSpace.matches(transfer) { TVMakeRoomRetryButton(transfer: transfer) }
-                Button {
+                let another = Button {
                     app.transfers.dismiss(transfer.id)
                     openVersions()
                 } label: { Label("Try Another Version", systemImage: "arrow.triangle.2.circlepath") }.tvPill()
-                    .focused($primaryFocused)
+                if transfer.canRetry {
+                    TVRetryDownloadButton(transfer: transfer).tvPill().focused($primaryFocused)
+                    another
+                } else {
+                    another.focused($primaryFocused)
+                }
             } else {
                 TVNotInLibraryNote()
             }
@@ -589,7 +593,8 @@ struct TVEpisodes: View {
         case .play: parts.append(finished ? "Watched" : "In your library")
         case let .downloading(transfer): parts.append("Getting · \(transfer.statusText)")
         // (A Kids profile can't choose another.)
-        case .failed: parts.append(app.isKidsActive ? "Didn't download" : "Didn't download · choose another version")
+        case let .failed(transfer):
+            parts.append(app.isKidsActive ? "Didn't download" : "Didn't download · " + (transfer.canRetry ? "select to retry" : "choose another version"))
         case .get: if !app.canGet, app.isSignedIn { parts.append("Not in your library") }
         }
         // This profile's own rating of the episode.
@@ -633,7 +638,9 @@ struct TVEpisodes: View {
         case let .resume(entry, seconds): router.play(entry, from: seconds)
         case .downloading: message = "Still downloading to put.io. It plays as soon as it's ready."
         // A Kids profile never gets anything: nothing to do.
-        case .failed: if !app.isKidsActive { openVersions(season, episode) }
+        case let .failed(transfer):
+            guard !app.isKidsActive else { return }
+            if transfer.canRetry { Task { await router.retryDownloads([transfer.id], app: app) } } else { openVersions(season, episode) }
         case .get where !app.canGet:
             if app.isSignedIn { message = "Episode \(episode) isn't in your library." } else { router.showSignIn = true }
         case .get:
@@ -654,7 +661,11 @@ struct TVEpisodes: View {
             if !app.isKidsActive {
                 Button("Cancel Download", role: .destructive) { Task { try? await app.transfers.cancel(transfer.id) } }
             }
-        case .get, .failed:
+        case let .failed(transfer):
+            if transfer.canRetry, !app.isKidsActive {
+                Button("Retry") { Task { await router.retryDownloads([transfer.id], app: app) } }
+            }
+        case .get:
             if app.canGet { Button("Get & Watch") { Task { await get(season, episode) } } }
         }
         // More than one source has it: play it from a specific one.

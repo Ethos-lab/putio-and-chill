@@ -20,6 +20,21 @@ import Testing
         #expect(AppSettings.load(from: defaults) == settings)
     }
 
+    /// Saved by an older build: on asks, off stays off; automatic is a new key older builds don't read.
+    @Test func makeRoomChoiceKeepsWhatWasSaved() throws {
+        func load(_ json: String) throws -> AppSettings { try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8)) }
+        #expect(try load("{}").makeRoomMode == .ask)
+        #expect(try load(#"{"makeRoom":true}"#).makeRoomMode == .ask)
+        #expect(try load(#"{"makeRoom":false}"#).makeRoomMode == .off)
+        let defaults = testDefaults()
+        for mode in MakeRoomMode.allCases {
+            var settings = AppSettings.defaults
+            settings.makeRoomMode = mode
+            settings.save(to: defaults)
+            #expect(AppSettings.load(from: defaults).makeRoomMode == mode)
+        }
+    }
+
     @Test func subtitleStyleRoundTripsAndToleratesUnknownValues() throws {
         let defaults = testDefaults()
         var settings = AppSettings.defaults

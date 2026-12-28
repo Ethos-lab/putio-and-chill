@@ -97,12 +97,12 @@ struct PrimaryActions: View {
                     Text(failure(transfer)).font(.footnote).foregroundStyle(Theme.poor)
                     // A Kids profile never gets anything (so never another version or more room for one).
                     if !app.isKidsActive {
-                        if OutOfSpace.matches(transfer) { MakeRoomRetryButton(transfer: transfer) }
-                        Button {
+                        if transfer.canRetry { RetryDownloadButton(transfer: transfer).buttonStyle(.primaryPill) }
+                        let another = Button {
                             app.transfers.dismiss(transfer.id)
                             openVersions()
                         } label: { Label("Choose Another Version", systemImage: "arrow.triangle.2.circlepath") }
-                        .buttonStyle(.primaryPill)
+                        if transfer.canRetry { another.buttonStyle(.glassPill) } else { another.buttonStyle(.primaryPill) }
                     }
                 }
             }
@@ -283,9 +283,15 @@ struct EpisodeActionButton: View {
                     .playSourceMenu(entry: entry, resumeFrom: seconds, next: next)
             case let .downloading(transfer):
                 DownloadStatus(transfer: transfer, ringOnly: true)
-            case .failed:
+            case let .failed(transfer):
                 if !app.isKidsActive {
-                    iconButton("exclamationmark.arrow.circlepath", label: "Retry episode") { openVersions() }
+                    if transfer.canRetry {
+                        iconButton("exclamationmark.arrow.circlepath", label: "Retry episode") {
+                            Task { await router.retryDownloads([transfer.id], app: app) }
+                        }
+                    } else {
+                        iconButton("exclamationmark.triangle", label: "Choose another version") { openVersions() }
+                    }
                 }
             }
             moreMenu(action)

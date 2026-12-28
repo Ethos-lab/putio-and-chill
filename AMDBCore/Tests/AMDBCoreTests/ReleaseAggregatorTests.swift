@@ -76,7 +76,7 @@ func release(_ hash: Character, seeders: Int?, size: Int64? = nil, tag: SourceTa
         #expect(rows.sorted(by: .seeders).map(\.name) == ["B.2024.720p", "C.2024.1080p", "A.2024.2160p"])
         #expect(rows.sorted(by: .size).map(\.name) == ["A.2024.2160p", "C.2024.1080p", "B.2024.720p"])
         #expect(rows.sorted(by: .quality).map(\.name) == ["A.2024.2160p", "C.2024.1080p", "B.2024.720p"])
-        #expect(rows.filtered(resolution: .fhd1080).map(\.name) == ["C.2024.1080p"])
-        #expect(rows.filtered(resolution: nil).count == 3)
+        #expect(rows.filtered(resolutions: [.fhd1080]).map(\.name) == ["C.2024.1080p"])
+        #expect(rows.filtered(resolutions: []).count == 3)
     }
 }

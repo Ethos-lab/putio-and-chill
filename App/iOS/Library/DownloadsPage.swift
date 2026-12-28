@@ -28,7 +28,8 @@ struct DownloadsPage: View {
                 }
                 .padding(.top, sizeClass == .compact ? 44 : 70)
 
-                if downloader.canPauseAll || downloader.canResumeAll {
+                let failed = records.filter { if case .failed = $0.state { true } else { false } }
+                if downloader.canPauseAll || downloader.canResumeAll || failed.count > 1 {
                     HStack(spacing: 10) {
                         if downloader.canPauseAll {
                             Button { Task { await downloader.pauseAll() } } label: { Label("Pause All", systemImage: "pause.fill") }
@@ -39,6 +40,13 @@ struct DownloadsPage: View {
                                 Label("Resume All", systemImage: "arrow.down.circle")
                             }
                             .buttonStyle(.glassPill)
+                        }
+                        if failed.count > 1 {
+                            Button {
+                                Task { for record in failed { await downloader.start(downloader.entry(for: record)) } }
+                            } label: { Label("Retry All", systemImage: "arrow.clockwise") }
+                            .buttonStyle(.glassPill)
+                            .accessibilityIdentifier("device-downloads.retryAll")
                         }
                     }
                 }
