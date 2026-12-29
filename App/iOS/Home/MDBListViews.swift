@@ -40,7 +40,7 @@ struct MDBChartRow: View {
                                 }
                             }
                             .buttonStyle(.lift)
-                            .titleMenu(title.catalogItem)
+                            .posterMenu(title.catalogItem)
                             .accessibilityLabel(title.rank.map { "Number \($0), \(title.title)" } ?? title.title)
                         }
                     }
@@ -334,7 +334,7 @@ private struct PosterGridPage: View {
                                 .overlay(alignment: .topTrailing) { if ranked { RankChange(change: title.rankChange).padding(6) } }
                         }
                         .buttonStyle(.lift)
-                        .titleMenu(title.catalogItem)
+                        .posterMenu(title.catalogItem)
                         .onAppear { if title.id == shown.last?.id { loadMore?() } }
                     }
                     // A Kids profile: a page whose titles are all hidden adds nothing to scroll to, so the grid's end

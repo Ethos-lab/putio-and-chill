@@ -59,8 +59,7 @@ import Testing
         model.toggle(.hd720)
         #expect(model.rows.map(\.name) == ["X.2024.720p.WEB", "X.2024.1080p.WEB"])
         model.showAll()
-        model.sort = .quality
-        #expect(model.rows.map(\.name).first == "X.2024.2160p.WEB" && model.rows.count == 3)
+        #expect(model.rows.count == 3)
         // From All, one tap is just that one; taking it away again is All.
         model.toggle(.fhd1080)
         #expect(model.rows.map(\.name) == ["X.2024.1080p.WEB"])
@@ -102,5 +101,73 @@ import Testing
         let movie = VersionsModel(query: .movie(imdbID: "tt1", title: "X", year: 2024), searcher: Self.searcher(), playNow: [],
                                   completedHashes: [], minimumResolution: nil)
         #expect(movie.seasonQuery == nil)
+    }
+
+    /// What Get & Watch would take is set apart once the search is done; the rest is by resolution, highest first.
+    @Test func recommendsAndGroups() async throws {
+        let query = MediaQuery.movie(imdbID: "tt1", title: "X", year: 2024)
+        let rule = SmartGetRule(resolution: 1080, maxSizeGB: 10)
+        var done = ReleaseSnapshot()
+        done.releases = Self.releases + [makeRelease("d", seeders: 9, name: "X.2024.1080p.BluRay"), makeRelease("e", seeders: 3, name: "X.2024")]
+        let model = VersionsModel(query: query, searcher: FakeSearcher(snapshots: [done]), playNow: [], completedHashes: [],
+                                  minimumResolution: nil, rule: rule)
+        model.start()
+        #expect(model.recommends && model.recommended == nil)
+        try await waitUntil { !model.isLoading }
+        #expect(model.recommended?.name == "X.2024.1080p.WEB")
+        #expect(model.groups.map(\.title) == ["4K", "1080p", "720p", "Unknown Quality"])
+        #expect(model.groups[1].releases.map(\.name) == ["X.2024.1080p.BluRay"])
+        // The filter narrows the list, not the recommendation.
+        model.toggle(.hd720)
+        #expect(model.groups.map(\.title) == ["720p"] && model.recommended?.name == "X.2024.1080p.WEB")
+
+        // One that's in put.io already isn't recommended, and stays in the list.
+        let owned = VersionsModel(query: query, searcher: FakeSearcher(snapshots: [done]), playNow: [],
+                                  completedHashes: [String(repeating: "c", count: 40)], minimumResolution: nil, rule: rule)
+        owned.start()
+        try await waitUntil { !owned.isLoading }
+        #expect(owned.recommended == nil && owned.groups[1].releases.count == 2)
+
+        // A search by words can find any title.
+        let words = VersionsModel(query: .text("x"), searcher: FakeSearcher(snapshots: [done]), playNow: [], completedHashes: [],
+                                  minimumResolution: nil, rule: rule)
+        #expect(!words.recommends)
+    }
+
+    @Test func sortsBySize() {
+        let sizes: [Int64?] = [5, nil, 9, 2]
+        let releases = sizes.enumerated().map { Release(name: "\($0.offset)", link: "\($0.offset)", sizeBytes: $0.element, sources: []) }
+        #expect(releases.sorted(by: .largest).map(\.sizeBytes) == [9, 5, 2, nil])
+        #expect(releases.sorted(by: .smallest).map(\.sizeBytes) == [2, 5, 9, nil])
+    }
+
+    /// Long groups start with a few; one left over isn't worth a button.
+    @Test func showsAFewOfAGroup() {
+        let many = (0..<9).map { Release(name: "\($0)", link: "\($0)", sources: []) }
+        #expect(VersionGroup.shown(many, isOpen: false).count == 4)
+        #expect(VersionGroup.shown(many, isOpen: true).count == 9)
+        #expect(VersionGroup.shown(Array(many.prefix(5)), isOpen: false).count == 5)
+    }
+
+    /// A recording says 1080p too, and has the most seeders while a film is in cinemas: it's never among the real 1080p
+    /// ones, and isn't recommended while there's anything better.
+    @Test func poorVersionsAreApart() async throws {
+        var done = ReleaseSnapshot()
+        done.releases = [makeRelease("a", seeders: 9000, name: "X.2024.1080p.HDCAM.x264-ABC"), makeRelease("b", seeders: 40, name: "X.2024.720p.WEB"),
+                         makeRelease("c", seeders: 800, name: "X.2024.1080p.WEB.LiNE.AUDIO")]
+        let model = VersionsModel(query: .movie(imdbID: "tt1", title: "X", year: 2024), searcher: FakeSearcher(snapshots: [done]), playNow: [],
+                                  completedHashes: [], minimumResolution: nil, rule: .recommended)
+        model.start()
+        try await waitUntil { !model.isLoading }
+        #expect(model.recommended?.name == "X.2024.720p.WEB")
+        #expect(model.groups.map(\.title) == ["CAM & Low Quality"])
+        #expect(model.groups[0].releases.count == 2)
+    }
+
+    /// With nothing else, the poor ones are what there is: a recording last.
+    @Test func picksAPoorVersionOnlyWithoutBetter() {
+        let cam = makeRelease("a", seeders: 9000, name: "X.2024.1080p.HDTS.x264"), line = makeRelease("b", seeders: 5, name: "X.2024.720p.HDRip.LiNE")
+        #expect(SmartPicker.pick([cam, line], rule: .recommended)?.name == line.name)
+        #expect(SmartPicker.pick([cam], rule: .recommended)?.name == cam.name)
     }
 }

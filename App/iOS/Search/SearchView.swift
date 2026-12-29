@@ -185,7 +185,7 @@ private struct SearchContent: View {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Button { open(item) } label: { PosterCard(item: item, width: width) }
                     .buttonStyle(.lift)
-                    .titleMenu(item)
+                    .posterMenu(item)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     .onAppear {
                         // Infinite scroll: fetch the next TMDB page as the last row comes into view.

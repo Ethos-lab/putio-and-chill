@@ -153,17 +153,18 @@ public struct ReleaseAggregator: Sendable {
     }
 }
 
-public enum ReleaseSort: String, Sendable, CaseIterable { case seeders, size, quality }
+public enum ReleaseSort: String, Sendable, CaseIterable { case seeders, largest, smallest }
 
 extension Array where Element == Release {
     public func sorted(by sort: ReleaseSort) -> [Release] {
         switch sort {
         case .seeders:
             sorted { ($0.seeders ?? -1, $0.parsed.resolution) > ($1.seeders ?? -1, $1.parsed.resolution) }
-        case .size:
+        case .largest:
             sorted { ($0.sizeBytes ?? -1) > ($1.sizeBytes ?? -1) }
-        case .quality:
-            sorted { ($0.parsed.resolution, $0.seeders ?? -1) > ($1.parsed.resolution, $1.seeders ?? -1) }
+        case .smallest:
+            // An unknown size goes last.
+            sorted { ($0.sizeBytes ?? .max) < ($1.sizeBytes ?? .max) }
         }
     }
 

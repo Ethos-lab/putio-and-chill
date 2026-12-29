@@ -155,4 +155,21 @@ final class TVWatchedMarksUITests: XCTestCase {
         XCTAssertFalse(item(app, "Mark as Watched").exists)
         choose(app, "Mark as Unwatched")
     }
+
+    /// Hold Select on any poster (here a collection's), also for a title that isn't in put.io; and back again.
+    func testPosterMenu() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoScreen", "collection"]
+        app.launch()
+        sleep(4)
+        app.enterContent()
+        hold()
+        XCTAssertTrue(item(app, "Go to Movie").waitForExistence(timeout: 5), "a poster has the focus, not \(focused(app).label)")
+        shot("tv-poster-menu")
+        choose(app, "Mark as Watched")
+        hold()
+        XCTAssertTrue(item(app, "Mark as Unwatched").waitForExistence(timeout: 5))
+        XCTAssertFalse(item(app, "Mark as Watched").exists)
+        choose(app, "Mark as Unwatched")
+    }
 }

@@ -238,7 +238,7 @@ struct TVPosterButton: View {
     var badge: String?
     /// Hold Select offers "Go to Movie" / "Go to Show"; off where the place builds its own menu with `tvTitleMenu`.
     var goToMenu = true
-    /// Hold Select: more menu items after Go to, e.g. Mark as Watched.
+    /// Hold Select: the menu items after Go to; without any, Mark as Watched / Unwatched.
     var extra: AnyView?
     let action: () -> Void
 
@@ -270,7 +270,7 @@ private struct PosterGoToMenu: ViewModifier {
     let extra: AnyView?
 
     func body(content: Content) -> some View {
-        if let item { content.tvTitleMenu(item) { if let extra { extra } } } else { content }
+        if let item { content.tvTitleMenu(item) { if let extra { extra } else { MarkTitleItems(item: item) } } } else { content }
     }
 }
 
@@ -443,7 +443,8 @@ struct TVContinueWatchingShelf: View {
                                details: entry.titleItem.map { item in
                                    (item.mediaType == .tv ? "Go to Show" : "Go to Movie", { router.showTitle(item) })
                                },
-                               remove: { app.library.removeFromContinueWatching(card) }) {
+                               remove: { app.library.removeFromContinueWatching(card) },
+                               extra: AnyView(MarkEntryItems(entry: entry))) {
                         router.play(entry, from: resume)
                     }
                 case let .upNext(next):

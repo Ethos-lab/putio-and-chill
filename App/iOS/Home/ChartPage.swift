@@ -129,7 +129,7 @@ private struct ChartListRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.lift)
-        .titleMenu(item)
+        .posterMenu(item)
         .task(id: entry.id) { await model.item(for: entry) }
         .accessibilityLabel("Number \(entry.rank), \(entry.title)")
     }

@@ -34,6 +34,31 @@ struct MarkWatchedItems: View {
     }
 }
 
+/// Mark as Watched / Unwatched in the hold menu of a movie or show anywhere (rows, search, lists). Its state is read
+/// when the menu opens, not for every poster on screen.
+struct MarkTitleItems: View {
+    let item: CatalogItem
+    @Environment(AppModel.self) private var app
+
+    var body: some View { MarkWatchedItems(title: item, app: app) }
+}
+
+/// The same for a file being watched: the movie, or that one episode.
+struct MarkEntryItems: View {
+    let entry: LibraryEntry
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let match = entry.match, match.mediaType == .tv {
+            if let season = match.season, let episode = match.episode {
+                MarkWatchedItems(episode: EpisodeKey(tmdbID: match.tmdbID, season: season, episode: episode), watched: app.library.isWatched(entry), app: app)
+            }
+        } else if let item = entry.titleItem {
+            MarkWatchedItems(title: item, app: app)
+        }
+    }
+}
+
 extension MarkWatchedItems {
     /// A movie or a whole show (title page and Library menus).
     init(title item: CatalogItem, app: AppModel) {

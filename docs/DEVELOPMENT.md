@@ -61,7 +61,8 @@ Launch with **`-demo`** to run on built-in sample data (no accounts, no network 
 | iOS | `title`, `show`, `versions`, `search`, `library`, `files`, `movies`, `upcoming`, `person`, `collection`, `surprise`, `settings`, `chart`, `player`, `player-episode` |
 | tvOS | `title`, `show`, `person`, `collection`, `surprise`, `chart`, `upcoming`, `library`, `files`, `search`, `settings`, `movies`, `tvshows`, `player`, `player-episode` |
 
-`-demoSlowLibrary` slows TMDB matching so you can see the first-launch loading row.
+`-demoSlowLibrary` slows TMDB matching so you can see the first-launch loading row. `-demoManyVersions` gives every title a long, realistic
+list of versions, a cinema recording among them.
 
 From the command line:
 ```bash

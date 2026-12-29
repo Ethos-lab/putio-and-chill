@@ -44,4 +44,35 @@ final class TVSwitchVersionUITests: XCTestCase {
         sleep(2)
         shot("tv-switch-version-2-versions")
     }
+
+    /// The recommended version first, then a few of each resolution; the details beside the list follow the focus, and
+    /// "Show … More" goes on to the first version it adds.
+    func testVersionsAreGroupedWithDetails() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoResetSettings", "-demoScreen", "title-resume", "-demoManyVersions"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Versions"].waitForExistence(timeout: 20))
+        sleep(2)
+        app.enterContent()
+        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true AND label != ''")).firstMatch
+        let remote = XCUIRemote.shared
+        for _ in 0..<3 where focused.label != "Versions" { remote.press(.right); sleep(1) }
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Recommended"].waitForExistence(timeout: 15))
+        let details = app.descendants(matching: .any)["versions.details"].firstMatch
+        for _ in 0..<4 where !details.exists { remote.press(.down); sleep(1) }
+        XCTAssertTrue(details.exists, "a focused version shows its details")
+        shot("tv-versions-1-recommended")
+        let first = details.label
+        for _ in 0..<3 { remote.press(.down); sleep(1) }
+        XCTAssertNotEqual(details.label, first, "the details follow the focus")
+        shot("tv-versions-2-group")
+        for _ in 0..<12 where !focused.label.hasPrefix("Show ") { remote.press(.down); usleep(600_000) }
+        XCTAssertTrue(focused.label.hasPrefix("Show "), "not \(focused.label)")
+        shot("tv-versions-3-more")
+        remote.press(.select)
+        sleep(2)
+        shot("tv-versions-4-whole")
+        XCTAssertFalse(focused.label.isEmpty || focused.label.hasPrefix("Show "), "the first added version has the focus, not \(focused.label)")
+    }
 }

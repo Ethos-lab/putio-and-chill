@@ -94,7 +94,7 @@ struct LibraryView: View {
                             ForEach(saved) { item in
                                 Button { router.open(item) } label: { PosterCard(item: item, width: width * 0.8) }
                                     .buttonStyle(.lift)
-                                    .titleMenu(item)
+                                    .posterMenu(item)
                             }
                         }
                     }

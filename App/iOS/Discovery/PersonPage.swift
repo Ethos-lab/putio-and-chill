@@ -64,7 +64,7 @@ struct PersonPage: View {
                                         }
                                     }
                                     .buttonStyle(.lift)
-                                    .titleMenu(item)
+                                    .posterMenu(item)
                                 }
                             }
                         }

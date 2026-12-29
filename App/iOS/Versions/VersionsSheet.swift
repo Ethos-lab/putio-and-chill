@@ -13,108 +13,45 @@ struct VersionsSheet: View {
     @State private var errorText: String?
     /// A version that doesn't fit in put.io: what could be deleted to make room for it.
     @State private var roomOffer: RoomOffer?
+    /// The version whose file name, sources and Get button show.
+    @State private var openID: String?
+    /// The lists shown whole, not just their first few.
+    @State private var wholeLists: Set<String> = []
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+            ScrollViewReader { scroller in ScrollView {
+                LazyVStack(alignment: .leading, spacing: 22) {
                     if let note = request.note {
                         Label(note, systemImage: "info.circle")
                             .font(.footnote).foregroundStyle(.secondary)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                             .accessibilityIdentifier("versions.note")
                     }
-                    if !request.playNow.isEmpty {
-                        Text("Already in your put.io").font(.headline)
-                        ForEach(request.playNow) { entry in
-                            Button {
-                                dismiss()
-                                router.play(entry, resumeFrom: app.library.resumeSeconds(forTitleOf: entry))
-                            } label: {
-                                HStack {
-                                    Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(Theme.good)
-                                    Text(entry.file.name).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
-                                    Spacer()
-                                    Text("Play now").font(.caption.weight(.bold))
-                                }
-                                .padding(12)
-                                .background(Theme.good.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.bottom, 8)
-                    }
-                    if let model {
-                        FilterBar(model: model)
-                        ForEach(model.failures, id: \.providerID) { failure in
-                            HStack {
-                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.okay)
-                                Text("\(failure.providerID) didn't answer").font(.caption)
-                                Spacer()
-                                Button("Retry") { model.start() }.font(.caption.weight(.bold))
-                            }
-                            .padding(10)
-                            .background(Theme.okay.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-                        }
-                        ForEach(model.rows) { release in
-                            Button { send(release) } label: {
-                                ReleaseRow(release: release, inPutio: model.isInPutio(release), sending: sendingID == release.id)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(sendingID != nil)
-                        }
-                        if !model.seasonRows.isEmpty, case let .season(_, _, season)? = model.seasonQuery {
-                            Text("Whole Season \(season)").font(.headline).padding(.top, model.rows.isEmpty ? 0 : 12)
-                            ForEach(model.seasonRows) { release in
-                                Button { send(release) } label: {
-                                    ReleaseRow(release: release, inPutio: model.isInPutio(release), sending: sendingID == release.id)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(sendingID != nil)
-                            }
-                        }
-                        if !model.isLoading, model.snapshot.hiddenCount > 0 {
-                            Text(model.snapshot.hiddenCount == 1 ? "1 version that looks fake is hidden."
-                                 : "\(model.snapshot.hiddenCount) versions that look fake are hidden.")
-                                .font(.caption).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity).padding(.top, 4)
-                        }
-                        if model.isLoading {
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                Text(model.snapshot.isCheckingFiles ? "Checking files…" : "Searching \(model.snapshot.pendingProviders.count) sources…")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity).padding(.vertical, 16)
-                        } else if model.hiddenByResolution > 0 {
-                            VStack(spacing: 8) {
-                                Text("Nothing in these resolutions").font(.headline)
-                                Text("\(model.hiddenByResolution) in others.").font(.footnote).foregroundStyle(.secondary)
-                                Button("Show All") { model.showAll() }.buttonStyle(.glassPill)
-                            }
-                            .frame(maxWidth: .infinity).padding(.vertical, 30)
-                        } else if model.rows.isEmpty, model.seasonRows.isEmpty {
-                            VStack(spacing: 8) {
-                                Text(model.hasSources ? "No versions found" : "No search sources").font(.headline)
-                                Text(model.emptyHint)
-                                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                                Button("Search again") { model.start() }.buttonStyle(.glassPill)
-                            }
-                            .frame(maxWidth: .infinity).padding(.vertical, 30)
-                        }
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 30)
-                    }
+                    if !request.playNow.isEmpty { owned }
+                    if let model { found(model) } else { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 30) }
                 }
-                .padding(Metrics.gutter(sizeClass) / 2 + 8)
+                .padding(.horizontal, Metrics.gutter(sizeClass))
+                .padding(.top, 8).padding(.bottom, 32)
             }
+            // An opened version's Get button is on screen, also in the half-height sheet.
+            .onChange(of: openID) { _, id in
+                guard let id else { return }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(60))
+                    withAnimation(.snappy(duration: 0.3)) { scroller.scrollTo(id) }
+                }
+            } }
             .background(Theme.sheet)
             .navigationTitle("Choose a version")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text("Choose a version").font(.headline)
+                        if let subject { Text(subject).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    }
+                }
                 if let model {
                     ToolbarItem(placement: .primaryAction) { SortMenu(model: model) }
                 }
@@ -138,11 +75,109 @@ struct VersionsSheet: View {
             let versions = VersionsModel(query: request.query, searcher: app.releaseSearcher, playNow: request.playNow,
                                          completedHashes: hashes,
                                          minimumResolution: app.settings.defaultResolution.flatMap(Resolution.init(rawValue:)),
-                                         hasSources: app.hasSearchSources)
+                                         hasSources: app.hasSearchSources, rule: app.settings.smartGet)
             model = versions
             versions.start()
         }
         .onDisappear { model?.cancel() }
+    }
+
+    /// "Severance · S2 E5", "Club Kid".
+    private var subject: String? {
+        let title = request.target?.title ?? request.query.title
+        let place: String? = switch request.query {
+        case let .episode(_, _, season, episode): "S\(season) E\(episode)"
+        case let .season(_, _, season): "Season \(season)"
+        case let .text(text): "\u{201C}\(text)\u{201D}"
+        case .movie: nil
+        }
+        let parts = [title, place].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var owned: some View {
+        VersionSection("Already in your put.io") {
+            ForEach(Array(request.playNow.enumerated()), id: \.element.id) { index, entry in
+                if index > 0 { VersionDivider() }
+                Button {
+                    dismiss()
+                    router.play(entry, resumeFrom: app.library.resumeSeconds(forTitleOf: entry))
+                } label: {
+                    OwnedVersionRow(entry: entry)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder private func found(_ model: VersionsModel) -> some View {
+        if model.recommends {
+            if let best = model.recommended {
+                RecommendedVersion(release: best, query: request.query, sending: sendingID == best.id, disabled: sendingID != nil) { send(best) }
+            } else if model.isLoading {
+                SearchingCard(model: model)
+            }
+        } else if model.isLoading {
+            SearchingCard(model: model)
+        }
+        if model.availableResolutions.count > 1 || !model.resolutions.isEmpty { FilterBar(model: model) }
+        ForEach(model.groups) { group in
+            list(group.title, id: group.title, group.releases, model, query: model.query, showsResolution: group.isMixed)
+        }
+        if !model.seasonRows.isEmpty, let seasonQuery = model.seasonQuery, case let .season(_, _, season) = seasonQuery {
+            list("Whole Season \(season)", id: "season", model.seasonRows, model, query: seasonQuery, showsResolution: true)
+        }
+        if !model.isLoading { ending(model) }
+    }
+
+    private func list(_ title: String, id: String, _ releases: [Release], _ model: VersionsModel, query: MediaQuery,
+                      showsResolution: Bool = false) -> some View {
+        let shown = VersionGroup.shown(releases, isOpen: wholeLists.contains(id))
+        return VersionSection(title) {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, release in
+                if index > 0 { VersionDivider() }
+                VersionRow(release: release, text: VersionText(release, query: query, showsResolution: showsResolution),
+                           inPutio: model.isInPutio(release), isOpen: openID == release.id,
+                           sending: sendingID == release.id, disabled: sendingID != nil,
+                           toggle: { withAnimation(.snappy(duration: 0.25)) { openID = openID == release.id ? nil : release.id } },
+                           get: { send(release) })
+                    .id(release.id)
+            }
+            if shown.count < releases.count {
+                VersionDivider()
+                Button { withAnimation(.snappy(duration: 0.25)) { _ = wholeLists.insert(id) } } label: {
+                    Text("Show \(releases.count - shown.count) More").font(.subheadline.weight(.semibold)).foregroundStyle(Brand.amber)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.vertical, 13)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show \(releases.count - shown.count) more, \(title)")
+            }
+        }
+    }
+
+    /// Under the list once the search is done: why it's empty, which sources stayed silent, what was left out.
+    @ViewBuilder private func ending(_ model: VersionsModel) -> some View {
+        if model.hiddenByResolution > 0 {
+            EmptyVersions(title: "Nothing in these resolutions", text: "\(model.hiddenByResolution) in others.", button: "Show All") { model.showAll() }
+        } else if model.rows.isEmpty, model.seasonRows.isEmpty, model.recommended == nil {
+            EmptyVersions(title: model.hasSources ? "No versions found" : "No search sources", text: model.emptyHint, button: "Search again") { model.start() }
+        }
+        let hidden = model.snapshot.hiddenCount
+        if model.failureSummary != nil || hidden > 0 {
+            VStack(spacing: 6) {
+                if let summary = model.failureSummary {
+                    Text(summary)
+                    Button("Try Again") { model.start() }.font(.footnote.weight(.semibold)).foregroundStyle(Brand.amber).buttonStyle(.plain)
+                }
+                if hidden > 0 {
+                    Text(hidden == 1 ? "1 version that looks fake is hidden." : "\(hidden) versions that look fake are hidden.")
+                }
+            }
+            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+        }
     }
 
     private func send(_ release: Release) {
@@ -180,14 +215,16 @@ private struct FilterBar: View {
                 }
             }
         }
+        .scrollClipDisabled()
     }
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.caption.weight(.semibold))
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .foregroundStyle(selected ? .black : .white)
-                .background(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.1)), in: Capsule())
+            Text(title).font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 15).padding(.vertical, 8)
+                .foregroundStyle(selected ? Brand.ink : .white)
+                .background(selected ? AnyShapeStyle(Brand.cream) : AnyShapeStyle(.white.opacity(0.08)), in: Capsule())
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -200,63 +237,10 @@ private struct SortMenu: View {
     var body: some View {
         Menu {
             Picker("Sort", selection: $model.sort) {
-                Text("Seeders").tag(ReleaseSort.seeders)
-                Text("Size").tag(ReleaseSort.size)
-                Text("Quality").tag(ReleaseSort.quality)
+                Text("Most Seeders").tag(ReleaseSort.seeders)
+                Text("Largest First").tag(ReleaseSort.largest)
+                Text("Smallest First").tag(ReleaseSort.smallest)
             }
         } label: { Label("Sort", systemImage: "arrow.up.arrow.down") }
-    }
-}
-
-struct ReleaseRow: View {
-    let release: Release
-    let inPutio: Bool
-    let sending: Bool
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(release.parsed.resolution == .unknown ? "?" : (release.parsed.resolution == .uhd4320 ? "8K" : release.parsed.resolution == .uhd2160 ? "4K" : release.parsed.resolution.label))
-                .font(.caption.monospaced().weight(.bold))
-                .padding(.horizontal, 6).padding(.vertical, 4)
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.45)))
-                .frame(width: 60)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(release.name).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
-                FlowLayout(spacing: 5) {
-                    ForEach(release.sources.sorted(), id: \.self) { tag in
-                        Text(tag.label).font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.blue.opacity(0.22), in: Capsule())
-                    }
-                    ForEach(release.parsed.hdr, id: \.self) { flag in
-                        Text(flag).font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.white.opacity(0.12), in: Capsule())
-                    }
-                    if inPutio {
-                        Text("IN PUT.IO").font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Theme.good.opacity(0.25), in: Capsule())
-                    }
-                }
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(Format.bytes(release.sizeBytes)).font(.caption.monospacedDigit())
-                HStack(spacing: 4) {
-                    Circle().fill(Theme.seeders(release.seeders)).frame(width: 7, height: 7)
-                    Text(release.seeders.map(String.init) ?? "?").font(.caption.monospacedDigit())
-                }
-            }
-            if sending {
-                ProgressView().padding(.leading, 4)
-            } else if let running = app.transfers.following(release) {
-                DownloadMark(status: .downloading(running.statusText), size: 12).padding(.leading, 4)
-            } else if inPutio {
-                DownloadMark(status: .ready, size: 18).padding(.leading, 4)
-            }
-        }
-        .padding(12)
-        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
-        .contentShape(Rectangle())
     }
 }

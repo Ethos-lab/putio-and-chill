@@ -21,6 +21,10 @@ final class SmartGetSettingsUITests: XCTestCase {
         bar.adjust(toNormalizedSliderPosition: 1)
         XCTAssertEqual(bar.value as? String, "No limit")
         bar.adjust(toNormalizedSliderPosition: 0)
+        // The simulated drag can stop just short of the end (it does on iPad): the last step is the minus button's.
+        if bar.value as? String == "2 GB" {
+            app.buttons.matching(NSPredicate(format: "label CONTAINS 'ecrement' OR identifier CONTAINS 'ecrement'")).firstMatch.tap()
+        }
         XCTAssertEqual(bar.value as? String, "1 GB")
         // One at a time.
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'ncrement' OR identifier CONTAINS 'ncrement'")).firstMatch.tap()

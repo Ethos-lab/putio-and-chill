@@ -51,7 +51,7 @@ struct IMDbWatchlistPage: View {
                     ForEach(items) { item in
                         Button { router.open(item) } label: { PosterCard(item: item, width: width) }
                             .buttonStyle(.lift)
-                            .titleMenu(item)
+                            .posterMenu(item)
                     }
                 }
             }

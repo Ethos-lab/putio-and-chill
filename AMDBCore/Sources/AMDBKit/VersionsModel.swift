@@ -23,10 +23,18 @@ public final class VersionsModel {
 
     /// false: no search source is set up, so nothing can be found.
     public let hasSources: Bool
+    /// The Smart Get rule `recommended` follows; nil: nothing is recommended.
+    @ObservationIgnored private let rule: SmartGetRule?
 
     public init(query: MediaQuery, searcher: any ReleaseSearching, playNow: [LibraryEntry],
-                completedHashes: Set<String>, minimumResolution: Resolution?, hasSources: Bool = true) {
+                completedHashes: Set<String>, minimumResolution: Resolution?, hasSources: Bool = true, rule: SmartGetRule? = nil) {
         self.query = query
+        self.rule = switch query {
+        // Words can find any title, so none of them is "the" one.
+        case .text: nil
+        case .season: rule.map { SeasonFallback.packRule($0, episodes: nil) }
+        case .movie, .episode: rule
+        }
         self.hasSources = hasSources
         if case let .episode(imdbID, title, season, _) = query {
             seasonQuery = .season(imdbID: imdbID, title: title, season: season)
@@ -43,6 +51,21 @@ public final class VersionsModel {
     /// The whole season's packs, for an episode.
     public var seasonRows: [Release] { seasonSnapshot.releases.filtered(resolutions: resolutions).sorted(by: sort) }
     public var failures: [ProviderFailure] { snapshot.failures }
+
+    /// The version Get & Watch would take, once every source has answered. None when it's in put.io already.
+    public var recommended: Release? {
+        guard let rule, !isLoading, let best = SmartPicker.pick(snapshot.releases, rule: rule), !isInPutio(best) else { return nil }
+        return best
+    }
+
+    /// Something is recommended for this search, now or when it's done.
+    public var recommends: Bool { rule != nil }
+
+    /// The other versions by resolution, each group in the chosen order.
+    public var groups: [VersionGroup] {
+        let best = recommended?.id
+        return VersionGroup.groups(rows.filter { $0.id != best })
+    }
 
     /// What to say when nothing was found.
     public var emptyHint: String {

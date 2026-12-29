@@ -57,6 +57,8 @@ Everything Arcana does, by area. Unless noted, a feature works on iPhone, iPad a
 - **Shows**: seasons, episode list with stills, IMDb rating per episode and "Best of season", Get season, and for each
   episode a ⋯ menu: play from device or stream, start over, download, **Choose another version**, and which copy to play
   when you have several.
+- **Mark as Watched / Unwatched**: in the ⋯ of a title, episode or season, and by holding any poster (hold Select on
+  Apple TV).
 - **People**: photo, details, biography, Known For, and every movie and show.
 - **Collections**: a series in release order, with how many you already have.
 
@@ -87,7 +89,12 @@ Everything Arcana does, by area. Unless noted, a feature works on iPhone, iPad a
 
 - **Get & Watch**: searches every enabled source, picks the best release by your Smart Get rule (resolution, max size,
   most seeders), and sends it to put.io.
-- **Versions**: every release found, best first, filterable by 4K / 1080p / 720p, marked when already in put.io.
+- **Versions**: the recommended one on top (what Get & Watch would take), the rest grouped by resolution in plain words
+  ("Web · Dolby Vision"), a few of each until Show More. A tap opens one with its file name, where it was found and Get
+  (Apple TV shows this beside the list). Filterable by 4K / 1080p / 720p, marked when already in put.io.
+- **CAM and low quality**: cinema recordings (CAM, TS), early copies, files far too small for their resolution and
+  line or microphone sound are marked and listed last. Get & Watch takes one only when there is nothing better
+  (`ReleaseQuality`).
 - **Sources**: YTS, EZTV, The Pirate Bay (apibay), Knaben, Torrents.csv, TorrentGalaxy, LimeTorrents; each can be turned off or
   pointed to a new address in Settings.
 - **Transfers**: live progress, speed and peers; stalled transfers are flagged; a "Ready to watch" banner and

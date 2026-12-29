@@ -37,6 +37,9 @@ enum DemoMode {
     /// `-demoNoEpisodes`: sources have whole seasons but no single episodes, so Get asks about the season.
     static var hasNoEpisodes: Bool { ProcessInfo.processInfo.arguments.contains("-demoNoEpisodes") }
 
+    /// `-demoManyVersions`: a popular title's long list of versions, named the ways sources name them.
+    static var hasManyVersions: Bool { ProcessInfo.processInfo.arguments.contains("-demoManyVersions") }
+
     /// `-demoUpNextGet`: Severance S2 E4 is watched to the end and S2 E5 isn't in put.io, so the show's page offers
     /// "Get S2 E5" (and the whole season beside it).
     static var upNextGet: Bool { ProcessInfo.processInfo.arguments.contains("-demoUpNextGet") }
@@ -908,6 +911,7 @@ struct DemoProvider: SourceProvider {
         if case .episode = query, DemoMode.hasNoEpisodes { return [] }
         let title = query.searchText.replacingOccurrences(of: " ", with: ".")
         let tag = SourceTag(.direct, self.tag)
+        if DemoMode.hasManyVersions { return manyVersions(title, tag) }
         let variants: [(String, Int64, Int)] = [
             ("2160p.WEB-DL.DDP5.1.DV.HDR.H.265-FLUX", 18_200_000_000, 412),
             ("1080p.WEBRip.x264.AAC5.1", 2_900_000_000, 1200),
@@ -920,6 +924,24 @@ struct DemoProvider: SourceProvider {
             let hash = String(repeating: String(index), count: 40)
             return Release(name: "\(title).\(variant.0)", link: "magnet:?xt=urn:btih:\(hash)", sizeBytes: variant.1,
                            seeders: variant.2, sources: [tag])
+        }
+    }
+
+    private func manyVersions(_ title: String, _ tag: SourceTag) -> [Release] {
+        let variants: [(String, Int64, Int)] = [
+            ("1080p.WEBRip.10Bit.DDP5.1.x265-NeoNoir", 2_050_000_000, 1384), (" [1080p] [WEB] [ABC]", 2_410_000_000, 2123),
+            ("1080p.AMZN.WEB-DL.DDP5.1.H264-CHORTLE", 9_040_000_000, 667), ("1080p.BluRay.x264.DTS-SPARKS", 11_400_000_000, 88),
+            ("EXTENDED.1080p.BluRay.x265.AAC-VYTO", 3_300_000_000, 41), ("1080p.WEB.H264-KINGS", 6_100_000_000, 23),
+            ("1080p.HDCAM.x264-WORLD", 1_900_000_000, 5210), ("1080p.HDRip.LiNE.x264-ONE", 2_200_000_000, 87), ("1080p.WEB-DL.AAC.H264-EVO", 4_700_000_000, 4),
+            ("2160p.UHD.BluRay.REMUX.DV.HDR.HEVC.TrueHD.Atmos-FLUX", 61_800_000_000, 96), ("2160p.WEB-DL.DDP5.1.Atmos.DV.HDR10+.H.265-FLUX", 18_200_000_000, 412),
+            ("2160p.WEB-DL.DDP5.1.HDR.H.265-NTb", 17_300_000_000, 230), ("2160p.WEBRip.x265.AAC-RIVET", 5_600_000_000, 74),
+            ("720p.WEBRip.x264.AAC", 1_100_000_000, 312), (" [720p] [WEB] [ABC]", 1_180_000_000, 540), ("", 1_400_000_000, 2),
+        ]
+        return variants.enumerated().compactMap { index, variant in
+            guard (stableHash(id) + index) % 3 != 0 || id == "sample-a" else { return nil }
+            let name = variant.0.hasPrefix(" ") ? title.replacingOccurrences(of: ".", with: " ") + variant.0 : variant.0.isEmpty ? title : "\(title).\(variant.0)"
+            return Release(name: name, link: "magnet:?xt=urn:btih:" + String(repeating: String(index, radix: 16), count: 40),
+                           sizeBytes: variant.1, seeders: variant.2, sources: [tag])
         }
     }
 }

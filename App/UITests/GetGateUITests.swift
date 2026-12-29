@@ -29,7 +29,11 @@ final class GetGateUITests: XCTestCase {
         app.launchArguments = ["-demo", "-demoScreen", "settings", "-demoNoSourcesFile"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Media Servers"].firstMatch.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["Sources"].firstMatch.exists)
+        // Below the fold on an iPhone: the list makes its rows as they come on screen.
+        let sources = app.staticTexts["Sources"].firstMatch
+        for _ in 0..<6 where !(sources.exists && sources.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(sources.exists)
+        // It would be right above Sources.
         XCTAssertFalse(app.staticTexts["Smart Get"].firstMatch.exists)
     }
 }

@@ -36,7 +36,7 @@ struct CatalogRowView: View {
                     ForEach(items) { item in
                         Button { router.open(item) } label: { PosterCard(item: item, width: Metrics.poster(sizeClass)) }
                             .buttonStyle(.lift)
-                            .titleMenu(item)
+                            .posterMenu(item)
                     }
                 }
                 .padding(.horizontal, Metrics.gutter(sizeClass))
@@ -90,6 +90,7 @@ struct EntryCard: View {
             Button { router.play(entry, resumeFrom: resume) } label: {
                 Label(resume >= 30 ? "Resume" : "Play", systemImage: "play.fill")
             }
+            MarkEntryItems(entry: entry)
             if let remove {
                 Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive, action: remove)
             }

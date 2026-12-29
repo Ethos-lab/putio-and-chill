@@ -45,7 +45,7 @@ public enum ReleaseNameParser {
             (/(?i)\bREMUX\b/.simple, "REMUX"), (/(?i)\bWEB[ .-]?DL\b/.simple, "WEB-DL"), (/(?i)\bWEB[ .-]?Rip\b/.simple, "WEBRip"),
             (/(?i)\b(?:Blu[ .-]?Ray|BDRip|BRRip)\b/.simple, "BluRay"), (/(?i)\bHDTV\b/.simple, "HDTV"),
             (/(?i)\bDVD[ .-]?Rip\b/.simple, "DVDRip"), (/(?i)\bHDRip\b/.simple, "HDRip"),
-            (/(?i)\b(?:CAM|HDCAM|TS|TELESYNC|HDTS)\b/.simple, "CAM"), (/(?i)\bWEB\b/.simple, "WEB"),
+            (/(?i)\bWEB\b/.simple, "WEB"), (/(?i)\b(?:CAM(?:[ .-]?RIP)?|H[DQ][ .-]?CAM(?:[ .-]?RIP)?|TS|TELE[ .-]?SYNC|HD[ .-]?TS)\b/.simple, "CAM"),
         ]
         let codecRules: [(Regex<Substring>, String)] = [
             (/(?i)\b(?:x265|HEVC|H[ .]?265)\b/.simple, "H.265"), (/(?i)\b(?:x264|AVC|H[ .]?264)\b/.simple, "H.264"),
@@ -63,6 +63,8 @@ public enum ReleaseNameParser {
             return nil
         }
         r.source = firstRule(sourceRules)
+        // "HDCAM.WEB-DL": where a recording was passed on doesn't make it a web copy.
+        if ReleaseQuality.isCamera(name) { r.source = "CAM" }
         r.codec = firstRule(codecRules)
         r.audio = firstRule(audioRules)
 

@@ -5,7 +5,8 @@ import Foundation
 public enum SmartPicker {
     /// Preferred resolution first, then the nearest lower one, then higher; within a resolution, most seeders.
     /// Dead (0 seeders) and oversized releases are never picked; unknown sizes are allowed. Disc images aren't
-    /// either: put.io can't stream them.
+    /// either: put.io can't stream them. A cinema recording or other poor copy (`Release.issues`) is taken only when
+    /// there's nothing better in any resolution, a recording last of all.
     public static func pick(_ releases: [Release], rule: SmartGetRule) -> Release? {
         let live = releases.filter { leftOut($0, rule: rule) == nil }
         guard !live.isEmpty else { return nil }
@@ -16,9 +17,12 @@ public enum SmartPicker {
             if release.parsed.resolution == .unknown { return 10_000 }
             return value < preferred ? 10 + (preferred - value) : 5_000 + (value - preferred)
         }
-        return live.min { a, b in
-            (priority(a), -(a.seeders ?? 0)) < (priority(b), -(b.seeders ?? 0))
+        func poorness(_ release: Release) -> Int {
+            let issues = release.issues
+            return issues.contains(.camera) ? 2 : issues.isEmpty ? 0 : 1
         }
+        let ranked = live.map { ($0, (poorness($0), priority($0), -($0.seeders ?? 0))) }
+        return ranked.min { $0.1 < $1.1 }?.0
     }
 
     /// Why `pick` leaves releases out, counted (for saying why nothing was sent).

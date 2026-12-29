@@ -107,6 +107,26 @@ final class WatchedMarksUITests: XCTestCase {
         item(app, "Mark as Watched").tap()
     }
 
+    /// Any poster's long-press menu (here a Movies row), also for a movie that isn't in put.io; and back again.
+    func testPosterMenu() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-demoScreen", "movies"]
+        app.launch()
+        let posters = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Past Lives"))
+        XCTAssertTrue(app.staticTexts["New to Stream"].waitForExistence(timeout: 25))
+        for _ in 0..<5 where !posters.allElementsBoundByIndex.contains(where: \.isHittable) { app.swipeUp(velocity: .slow) }
+        try XCTUnwrap(posters.allElementsBoundByIndex.first { $0.isHittable }).press(forDuration: 1.2)
+        XCTAssertTrue(item(app, "Go to Movie").waitForExistence(timeout: 5))
+        XCTAssertTrue(item(app, "Mark as Watched").exists)
+        shot("ios-poster-menu")
+        item(app, "Mark as Watched").tap()
+        sleep(1)
+        try XCTUnwrap(posters.allElementsBoundByIndex.first { $0.isHittable }).press(forDuration: 1.2)
+        XCTAssertTrue(item(app, "Mark as Unwatched").waitForExistence(timeout: 5))
+        XCTAssertFalse(item(app, "Mark as Watched").exists)
+        item(app, "Mark as Unwatched").tap()
+    }
+
     /// A Library movie card's long-press menu, after Go to Movie.
     func testLibraryCardMenu() throws {
         let app = XCUIApplication()

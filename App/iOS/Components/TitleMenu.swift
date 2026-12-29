@@ -34,6 +34,11 @@ extension View {
         modifier(TitleMenu(item: item, extra: { EmptyView() }))
     }
 
+    /// A poster's menu: Go to, then Mark as Watched / Unwatched for the movie or the whole show.
+    func posterMenu(_ item: CatalogItem?) -> some View {
+        titleMenu(item) { if let item { MarkTitleItems(item: item) } }
+    }
+
     /// The same for a file in the library: its matched title, none when it isn't matched.
     func titleMenu(_ entry: LibraryEntry) -> some View {
         modifier(TitleMenu(item: entry.titleItem, extra: { EmptyView() }))

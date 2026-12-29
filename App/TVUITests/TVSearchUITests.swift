@@ -53,7 +53,8 @@ final class TVSearchUITests: XCTestCase {
             app.launch()
             XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
             sleep(2)
-            XCUIRemote.shared.press(.select)
+            // Into the page. Not a click: opened this way, the sidebar may start on Switch Profile.
+            XCUIRemote.shared.press(.right)
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
             app.typeText(sentence)
             XCTAssertTrue(app.staticTexts["Ask Arcana"].waitForExistence(timeout: 12), sentence)

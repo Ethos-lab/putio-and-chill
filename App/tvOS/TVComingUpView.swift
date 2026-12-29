@@ -97,7 +97,7 @@ struct TVComingUpView: View {
     private func datedShelf(_ title: String, _ items: [DatedItem]) -> some View {
         TVShelf(title: title) {
             ForEach(items) { dated in
-                TVPosterButton(item: dated.item, badge: ComingUpModel.shortDate(dated.date)) { router.open(dated.item) }
+                TVPosterButton(item: dated.item, badge: ComingUpModel.shortDate(dated.date), extra: AnyView(EmptyView())) { router.open(dated.item) }
             }
         }
     }
