@@ -1,0 +1,22 @@
+Build 66
+
+Ask Arcana understands what you type
+• Type a sentence in Search, like "I need a movie like Batman", "scary and gory", "scary and comedy" or "comedy with Will Smith". Results show as you type, on iPhone, iPad, Mac and Apple TV, with or without Apple Intelligence.
+• Above the results you see how it understood you. If nothing fits everything you asked for, you get the closest matches.
+
+A new list of versions
+• The recommended version is on top: the one Get & Watch would take. The rest is grouped into 4K, 1080p and 720p, a few of each until you tap Show More.
+• Versions are in plain words, like "Web · Dolby Vision", instead of file names.
+• Tapping a version now opens it, with its file name, where it was found and the Get button. On Apple TV the details show beside the list, and pressing Select still gets it.
+
+CAM and low quality versions are marked
+• Cinema recordings say CAM. Early copies and very small files say Low Quality, and bad sound says Low Quality Sound. They have their own group at the bottom.
+• Get & Watch takes one of these only when there is nothing better.
+
+Mark as Watched in more places
+• Hold a poster in search, rows, charts, collections or My List for Mark as Watched or Mark as Unwatched. In Continue Watching it marks the movie or that one episode.
+
+What to try
+• Ask for a movie in your own words, and tell us which sentences give wrong results.
+• Open Versions on a film that is still in cinemas and check that the CAM ones are marked.
+• Hold a poster and mark it as watched, then as unwatched.
